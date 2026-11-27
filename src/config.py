@@ -117,10 +117,14 @@ TMHMM_PYTHON = _resolve_python("tmhmm", "deeptmhmm")
 #                          --outdir to the app's CLI and runs blocking, which
 #                          is what fixed the 404s an earlier in-process
 #                          implementation hit on result download.
+#                          Note the worker re-checks Docker itself, so a wrong
+#                          answer from the interface's probe costs a caption,
+#                          not a bad run.
 #   tmhmm_local_worker.py  superseded; see the note in the file itself. It
-#                          drives Docker by hand and names an image that does
-#                          not exist, so it cannot work as written. Nothing
-#                          references it.
+#                          drives Docker by hand and does still run, but it
+#                          cannot obtain its own image (it names one published
+#                          version by ID), and its summary omits zero-count
+#                          region types. Nothing references it.
 TMHMM_WORKER_SCRIPT = WORKERS_DIR / "tmhmm_worker.py"
 TMHMM_LOCAL_WORKER_SCRIPT = WORKERS_DIR / "tmhmm_local_worker.py"
 

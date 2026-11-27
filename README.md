@@ -300,6 +300,37 @@ Tool files that are rewritten are backed up next to the original as
 `*.veda-orig`. `./uninstall.sh` reverses it, and `./uninstall.sh --all` also
 removes the downloaded tools.
 
+## Security
+
+VEDA runs third-party scientific tools on your own machine and has no login of
+its own. Two consequences are worth knowing before you run it anywhere but a
+trusted desktop.
+
+**The interface listens on every network interface.** `veda` runs
+`streamlit run main.py` without `--server.address`, and Streamlit's default is
+to bind `0.0.0.0` -- verified on this install: the app answered HTTP 200 on the
+machine's LAN address as well as on loopback. There is no authentication, so
+anyone who can reach that port can browse your projects, upload files, start
+tools, read every result and log, and trigger the DeepTMHMM cloud submission of
+your sequences. If the machine is on a shared or untrusted network, bind it to
+loopback:
+
+    veda --server.address 127.0.0.1
+
+The same flag is worth putting in a shell alias if you never need remote
+access. VEDA does not set it by default because doing so would silently break
+anyone who deliberately runs it on one machine and uses it from another.
+
+**The Vaxign-ML step asks for your sudo password.** It is needed only where
+your user cannot reach the Docker socket, it is passed to `sudo -S` over the
+process's stdin rather than on its command line, and it is never written to any
+log -- the activity log redacts anything credential-shaped by field name. It is
+still held in the server's memory for the lifetime of the session. If your user
+is in the `docker` group, leave the field empty; nothing needs it.
+
+Uploaded file names are reduced to a plain base name before anything is
+written, so an upload cannot place a file outside the project directory.
+
 ## Known gaps
 
 Honest list, so you do not rediscover these:
@@ -313,8 +344,26 @@ Honest list, so you do not rediscover these:
   `machine="local"`, so it needs Docker and a one-time ~7.7 GB pull, and its
   CPU-only prediction is roughly 150x slower than cloud. Both modes work
   without a BioLib account. `tmhmm_local_worker.py`, an older hand-written
-  Docker path, is superseded and unreachable: it names an image ID that does
-  not resolve anywhere (see the note at the top of the file).
+  Docker path, is superseded and unreachable from the interface -- not because
+  it fails, but because it cannot fetch its own image: it names one published
+  version of the app image by ID, and its fallback repository is inaccessible.
+  See the note at the top of that file.
+- **The activity log records sessions, not keystrokes.** Everything the app
+  does lands in `~/.veda/logs/` as both a JSON-lines event stream and a
+  readable text log, and the sidebar's "Activity log" expander shows the run
+  history, recent errors and where the files are. Credential-shaped fields are
+  redacted when written. Installation history is indexed from the installer's
+  own `install-*.log` and `doctor-*.log` rather than duplicated.
+- **`veda-doctor` reports `veda_paths.json` missing even on a working
+  install.** It looks only in the project directory, while `config.py` also
+  accepts the mirrored copy in `$VEDA_HOME`, which is what the installer writes
+  second and what an install that has been moved relies on. If every other
+  check passes, this one failing on its own does not mean the install is
+  broken.
+- **The doctor says the DeepTMHMM Docker path "will work" whenever that image
+  is cached**, which is true of the superseded worker but says nothing about
+  whether you can get the image in the first place. Local mode via step 6
+  pulls it for you.
 - **`$VEDA_HOME` must be shallow.** The DTU binaries hold their scratch path in
   a 64-byte buffer: 63 characters works, 64 aborts with
   `*** buffer overflow detected ***`. The installer refuses to proceed

@@ -1,23 +1,31 @@
 """SUPERSEDED -- do not wire this into the interface.
 
 Local DeepTMHMM now runs through tmhmm_worker.py with --machine local, which
-asks pybiolib for the app's own image and runs it. This file instead drives
-Docker by hand against `image_ref = "f18bfda34274"` with `biolib/dtu-deeptmhmm`
-as the fallback, and neither of those resolves:
+asks pybiolib for the app's own image and runs it.
 
-  - f18bfda34274 is a bare layer ID, present only on a machine where some
-    earlier biolib run happened to cache that layer.
-  - docker.io/biolib/dtu-deeptmhmm returns HTTP 404. The biolib organisation
-    publishes only c-wasm, openprotein and remote-host-proxy, and
-    biolib/openprotein was last pushed in October 2020 -- before DeepTMHMM
-    (2022) existed.
+This file does still work, and was measured doing so: given the image, it
+completes in ~53 s and its predictions match the supported path exactly. The
+reasons to prefer the other path are narrower than "it is broken".
 
-So `docker pull` fails and the run dies with a message about Docker rather than
-about the image. The real image is named after the app's UUID
-(biolib.com/app-8eca694a-...), which is why hand-written references to it do
-not survive.
+  1. It cannot provision its own image. `image_ref = "f18bfda34274"` is the
+     short image ID of biolib.com/app-8eca694a-fe5f-429d-836e-cde55d3341de,
+     the DeepTMHMM app image -- so it matches only after something else has
+     pulled that image, in practice a pybiolib local run, i.e. the path this
+     one is meant to replace. Its fallback `biolib/dtu-deeptmhmm` cannot
+     supply it either: that repository answers "denied / unauthorized", and
+     the biolib organisation publishes only c-wasm, openprotein and
+     remote-host-proxy, the newest of which predates DeepTMHMM (2022). On a
+     fresh machine `docker pull` therefore fails and the run dies with a
+     message about Docker rather than about the image.
+  2. The ID pins one published version. Image IDs are content digests, so
+     when DTU republishes the app the ID stops matching and this silently
+     falls through to the broken fallback.
+  3. Its result.json is not interchangeable. It derives the summary by
+     counting GFF regions instead of reading the app's own markdown summary,
+     so zero-count region types (TMhelix, inside, TMbeta on a globular-only
+     run) are omitted rather than reported as 0.
 
-Kept only because its parse_gff/parse_3line/generate_markdown functions are the
+Kept because its parse_gff/parse_3line/generate_markdown functions are the
 reference for the no-markdown-from-the-app case. Nothing imports it, and
 config.TMHMM_LOCAL_WORKER_SCRIPT exists only so this note is findable from
 config.py.

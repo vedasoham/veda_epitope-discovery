@@ -22,6 +22,7 @@ from backend import proteins  # Make sure proteins.py is inside /backend
 from backend import ui_logic  # Make sure ui_logic.py is inside /backend
 from backend import pipeline
 from backend import parsers
+from backend import veda_log
 from backend.workers import vaxign_worker, deeploc_worker, gibbscluster_worker
 import dashboard
 
@@ -649,6 +650,11 @@ render_resource_monitor()
 PROJECT_PATH = config.DATA_DIR
 PROJECT_PATH.mkdir(parents=True, exist_ok=True)
 
+# Open the activity log and record what this machine looks like. Streamlit
+# re-executes this script on every interaction, so init_session is idempotent;
+# it returns the existing session rather than starting a new one.
+veda_log.init_session(source="streamlit")
+
 UPLOAD_DIR = PROJECT_PATH
 INTERMEDIATE_DIR = PROJECT_PATH
 RESULTS_DIR = PROJECT_PATH
@@ -657,32 +663,132 @@ PROJECT_DATA = PROJECT_PATH / "project_data.json"
 
 # --- Standardized Background Execution ---
 def launch_background_worker(status_file, stop_signal_file, func, *args, **kwargs):
-    """Standardized background worker launcher."""
+    """Standardized background worker launcher.
+
+    The status file carries this server's PID ("running:<pid>"), not a bare
+    "running". Without it a run interrupted by a crash or a restart leaves
+    "running" on disk forever, and the step then renders its in-progress
+    branch -- which has no Run button and reruns every two seconds -- with no
+    way out but deleting the file by hand. The two MHC steps already solved
+    this for themselves; worker_status() below applies the same rule to every
+    step that goes through this launcher.
+
+    Every outcome is also recorded through veda_log, including the exception
+    path. That used to print to the server's stdout and nowhere else, so a
+    step could report failure with no reason recoverable from disk.
+    """
     status_file.parent.mkdir(parents=True, exist_ok=True)
-    with open(status_file, "w") as f: f.write("running")
+    with open(status_file, "w") as f: f.write(f"running:{os.getpid()}")
     if stop_signal_file.exists(): stop_signal_file.unlink()
-    
+
+    step_name = getattr(func, "__name__", str(func))
+    veda_log.step_start(step_name, args=[str(a) for a in args], params=kwargs)
+
     def bg_wrapper():
         start_t = time.time()
         success = False
+        failure = None
         try:
             success = func(*args, **kwargs)
         except Exception as e:
+            failure = e
             print(f"Error in background worker: {e}")
             traceback.print_exc()
-        
+            veda_log.exception("step", "crash", e, step=step_name)
+
         elapsed = time.time() - start_t
         if stop_signal_file.exists():
             with open(status_file, "w") as f: f.write("stopped")
+            veda_log.step_stopped(step_name, elapsed)
         else:
             if success:
                 with open(status_file, "w") as f: f.write(f"completed:{elapsed:.2f}")
+                veda_log.step_end(step_name, True, elapsed)
             else:
                 with open(status_file, "w") as f: f.write("failed")
-    
+                veda_log.step_end(step_name, False, elapsed,
+                                  reason="exception" if failure else "returned False")
+
     import threading
     t = threading.Thread(target=bg_wrapper)
     t.start()
+
+
+def safe_upload_path(upload_dir, filename):
+    """Resolve an uploaded file's name to a path that cannot leave upload_dir.
+
+    The name of an uploaded file is supplied by whoever made the request, not
+    by the browser's file picker: Streamlit takes it straight from the
+    multipart body (web/server/upload_file_request_handler.py) and applies only
+    an extension check, which rejects a null byte and a wrong suffix but not a
+    path. Two consequences, both verified against this Streamlit build:
+
+      "../../../../tmp/x.fasta"  ->  escapes upload_dir
+      "/etc/cron.d/x.fasta"      ->  ignores upload_dir entirely, because
+                                     Path("/a") / "/b" is "/b"
+
+    So the name is reduced to its basename and the result is then checked to
+    be inside upload_dir before anything is written. Returns None for a name
+    with no usable basename (".", "..", "" or a bare directory).
+    """
+    import posixpath
+    raw = str(filename or "")
+    # Both separators: a name coming off the wire is not bound to this OS.
+    base = raw.replace("\\", "/")
+    base = posixpath.basename(posixpath.normpath(base))
+    if base in ("", ".", "..", "/"):
+        return None
+
+    upload_dir = Path(upload_dir)
+    candidate = (upload_dir / base).resolve()
+    try:
+        candidate.relative_to(upload_dir.resolve())
+    except ValueError:
+        # normpath+basename should make this unreachable; refuse rather than
+        # trust that reasoning if the platform disagrees.
+        return None
+    return upload_dir / base
+
+
+def worker_status(status_file):
+    """Read a launcher-written status file, treating another server's run as stale.
+
+    Returns (status, is_running). A "running:<pid>" whose PID is not this
+    process came from a server that is gone, so the run cannot still be in
+    progress: report it as "stale" and let the caller reset, rather than
+    rendering an in-progress view that can never complete.
+
+    Accepts the older bare "running" too, so a status file written before this
+    change is treated as stale rather than crashing the step.
+    """
+    if not status_file.exists():
+        return "idle", False
+    try:
+        content = status_file.read_text().strip()
+    except OSError:
+        return "idle", False
+
+    if content.startswith("running"):
+        parts = content.split(":")
+        if len(parts) >= 2:
+            try:
+                if int(parts[1]) == os.getpid():
+                    return "running", True
+            except ValueError:
+                pass
+        # Another server's run, or a pre-PID status file. Heal it here rather
+        # than requiring a recovery branch in all nine steps: rewriting it to
+        # "stopped" makes the step fall through to its normal idle view, which
+        # offers the Run button. Returning "stale" lets a step say so if it
+        # wants to, and no step currently needs to.
+        try:
+            status_file.write_text("stopped")
+        except OSError:
+            pass
+        veda_log.warn("step", "stale_reset", status_file=str(status_file),
+                      found=content)
+        return "stale", False
+    return content, False
 
 def split_fasta_batches(input_fasta, output_dir, batch_size=90):
     """Splits a FASTA file into batches."""
@@ -1261,6 +1367,52 @@ with st.sidebar:
         label_visibility="collapsed"
     )
 
+    # The activity log is write-only unless it can be read without leaving the
+    # app, which is the state every per-tool log file was already in.
+    st.divider()
+    with st.expander("🧾 Activity log"):
+        _logs = veda_log.current_log_files()
+        st.caption(f"Session `{veda_log.session_id()}`")
+
+        _runs = veda_log.summarise_runs()
+        if _runs:
+            st.markdown("**Run history**")
+            st.dataframe(
+                pd.DataFrame(_runs)[
+                    [c for c in ("step", "status", "elapsed_s", "started", "error")
+                     if c in pd.DataFrame(_runs).columns]
+                ].tail(15),
+                use_container_width=True, hide_index=True,
+            )
+        else:
+            st.caption("No runs recorded yet.")
+
+        _errs = veda_log.read_events(limit=10, level="error", session_only=False)
+        if _errs:
+            st.markdown(f"**Last {len(_errs)} error(s)**")
+            for _e in reversed(_errs):
+                st.markdown(
+                    f"- `{_e.get('ts','')}` **{_e.get('step') or _e.get('category')}** — "
+                    f"{_e.get('error') or _e.get('reason') or _e.get('action')}"
+                )
+
+        _inst = veda_log.install_history()
+        if _inst:
+            _last_i = next((i["when"] for i in reversed(_inst) if i["kind"] == "install"), "unknown")
+            _last_d = next((i["when"] for i in reversed(_inst) if i["kind"] == "doctor"), "never")
+            st.caption(f"Last install: {_last_i} · last doctor: {_last_d}")
+
+        if _logs["activity"] and Path(_logs["activity"]).exists():
+            try:
+                st.download_button(
+                    "⬇️ Download activity log",
+                    data=Path(_logs["activity"]).read_bytes(),
+                    file_name="veda-activity.log", mime="text/plain",
+                )
+            except Exception:
+                pass
+        st.caption(f"Written to `{_logs['dir']}`")
+
 # ---------------------------------------------------------
 # STEP 1: Upload & Filter
 # ---------------------------------------------------------
@@ -1276,8 +1428,10 @@ if step == "1. Upload & Filter":
             
             # Check if we have an uploaded file recorded
             if "uploaded_filename" in data:
-                original_file = UPLOAD_DIR / data["uploaded_filename"]
-                if original_file.exists():
+                # Same reduction as on the way in: a project_config.json written
+                # before safe_upload_path existed can still hold a path-ish name.
+                original_file = safe_upload_path(UPLOAD_DIR, data["uploaded_filename"])
+                if original_file and original_file.exists():
                     input_type = data.get("input_type", "fragpipe")
                     
                     if input_type == "fasta":
@@ -1342,7 +1496,15 @@ if step == "1. Upload & Filter":
             if st.button("✅ Process FASTA", use_container_width=True):
                 with st.spinner("Processing FASTA..."):
                     # Save File
-                    save_path = UPLOAD_DIR / uploaded_file.name
+                    save_path = safe_upload_path(UPLOAD_DIR, uploaded_file.name)
+                    if save_path is None:
+                        st.error("Rejected upload: the file name is not a plain file name.")
+                        veda_log.warn("data", "upload_rejected", reason="unsafe filename",
+                                      name=uploaded_file.name)
+                        st.stop()
+                    veda_log.data_event("upload", dest=str(save_path),
+                                        original_name=uploaded_file.name,
+                                        bytes=getattr(uploaded_file, "size", None))
                     with open(save_path, "wb") as f: f.write(uploaded_file.getbuffer())
                     
                     # Parse
@@ -1439,7 +1601,15 @@ if step == "1. Upload & Filter":
                     else:
                         with st.spinner("Processing..."):
                             # Save File
-                            save_path = UPLOAD_DIR / uploaded_file.name
+                            save_path = safe_upload_path(UPLOAD_DIR, uploaded_file.name)
+                            if save_path is None:
+                                st.error("Rejected upload: the file name is not a plain file name.")
+                                veda_log.warn("data", "upload_rejected", reason="unsafe filename",
+                                              name=uploaded_file.name)
+                                st.stop()
+                            veda_log.data_event("upload", dest=str(save_path),
+                                                original_name=uploaded_file.name,
+                                                bytes=getattr(uploaded_file, "size", None))
                             with open(save_path, "wb") as f:
                                 f.write(uploaded_file.getbuffer())
                             
@@ -1473,7 +1643,15 @@ if step == "1. Upload & Filter":
                 if st.button("📄 Generate peptide.fasta", use_container_width=True, disabled=not is_validated):
                     with st.spinner("Generating peptide.fasta..."):
                         # Save File (ensure it exists)
-                        save_path = UPLOAD_DIR / uploaded_file.name
+                        save_path = safe_upload_path(UPLOAD_DIR, uploaded_file.name)
+                        if save_path is None:
+                            st.error("Rejected upload: the file name is not a plain file name.")
+                            veda_log.warn("data", "upload_rejected", reason="unsafe filename",
+                                          name=uploaded_file.name)
+                            st.stop()
+                        veda_log.data_event("upload", dest=str(save_path),
+                                            original_name=uploaded_file.name,
+                                            bytes=getattr(uploaded_file, "size", None))
                         with open(save_path, "wb") as f:
                             f.write(uploaded_file.getbuffer())
                         
@@ -2213,8 +2391,7 @@ elif step == "4. GibbsCluster":
         stop_file = out_dir / "STOP"
         status_file = out_dir / "status.txt"
         
-        status_content = open(status_file).read().strip() if status_file.exists() else "idle"
-        is_running = status_content == "running"
+        status_content, is_running = worker_status(status_file)
         is_completed = status_content.startswith("completed")
         
         st.markdown("#### 📂 File Status")
@@ -2424,8 +2601,7 @@ elif step == "5. DeepLoc2":
     stop_file = deeploc_dir / "STOP"
     status_file = deeploc_dir / "status.txt"
     
-    status_content = open(status_file).read().strip() if status_file.exists() else "idle"
-    is_running = status_content == "running"
+    status_content, is_running = worker_status(status_file)
     is_completed = status_content.startswith("completed")
     
     # Debug info
@@ -2662,8 +2838,7 @@ elif step == "6. DeepTMHMM":
     results_file = tmhmm_dir / "deeptmhmm" / "result.json"
     status_file = tmhmm_dir / "status.txt"
 
-    status_content = open(status_file).read().strip() if status_file.exists() else "idle"
-    is_running = status_content == "running"
+    status_content, is_running = worker_status(status_file)
     is_completed = status_content.startswith("completed")
 
     st.markdown("#### 📂 File Status")
@@ -2810,6 +2985,18 @@ elif step == "6. DeepTMHMM":
                     verb = "Processing" if machine == "local" else "Submitting"
                     st.caption(f"{verb} {valid_count} of {total_count} sequences."
                                f" Runtime scales with this count.")
+                    # Cloud mode is the only path that sends sequence data off
+                    # this machine, so it is recorded as a data event and not
+                    # merely as a step start.
+                    if machine == "cloud":
+                        veda_log.data_event(
+                            "cloud_submit", destination="BioLib DTU/DeepTMHMM",
+                            sequences=valid_count, source_file=str(input_fasta.name)
+                        )
+                    else:
+                        veda_log.data_event(
+                            "local_run", tool="DeepTMHMM", sequences=valid_count
+                        )
                     launch_background_worker(
                         status_file, stop_file, pipeline.run_deeptmhmm,
                         fasta_file=filtered_fasta, stop_file=stop_file, machine=machine
@@ -2896,8 +3083,7 @@ elif step == "7. Vaxign-ML":
         
         expected_result = vaxign_dir / f"{input_fasta.stem}.result.tsv" if input_fasta else None
         
-        status_content = open(status_file).read().strip() if status_file.exists() else "idle"
-        is_running = status_content == "running"
+        status_content, is_running = worker_status(status_file)
         is_completed = status_content.startswith("completed")
         
         st.markdown("#### 📂 File Status")
@@ -3044,8 +3230,7 @@ elif step == "8. AlgPred":
     log_file = alg_dir / "algpred" / "algpred.log"
     status_file = alg_dir / "status.txt"
     
-    status_content = open(status_file).read().strip() if status_file.exists() else "idle"
-    is_running = status_content == "running"
+    status_content, is_running = worker_status(status_file)
     is_completed = status_content.startswith("completed")
 
     show_file_info("Input FASTA", input_fasta)
@@ -3130,8 +3315,7 @@ elif step == "9. ToxinPred":
     results_file = tox_dir / "toxinpred" / "toxinpred_results.csv"
     status_file = tox_dir / "status.txt"
 
-    status_content = open(status_file).read().strip() if status_file.exists() else "idle"
-    is_running = status_content == "running"
+    status_content, is_running = worker_status(status_file)
     is_completed = status_content.startswith("completed")
 
     st.markdown("#### 📂 File Status")
@@ -3327,8 +3511,7 @@ elif step == "10. IL2Pred":
     results_file = il2_dir / "il2pred" / "il2pred_results.csv"
     status_file = il2_dir / "status.txt"
 
-    status_content = open(status_file).read().strip() if status_file.exists() else "idle"
-    is_running = status_content == "running"
+    status_content, is_running = worker_status(status_file)
     is_completed = status_content.startswith("completed")
 
     st.markdown("#### 📂 File Status")
@@ -3414,8 +3597,7 @@ elif step == "11. IL4Pred":
     results_file = il4_dir / "il4pred" / "il4pred_results.csv"
     status_file = il4_dir / "status.txt"
 
-    status_content = open(status_file).read().strip() if status_file.exists() else "idle"
-    is_running = status_content == "running"
+    status_content, is_running = worker_status(status_file)
     is_completed = status_content.startswith("completed")
 
     st.markdown("#### 📂 File Status")
@@ -3524,8 +3706,7 @@ elif step == "12. IFNEpitope":
     results_file = ifn_dir / "ifnepitope" / "ifnepitope_results.csv"
     status_file = ifn_dir / "status.txt"
     
-    status_content = open(status_file).read().strip() if status_file.exists() else "idle"
-    is_running = status_content == "running"
+    status_content, is_running = worker_status(status_file)
     is_completed = status_content.startswith("completed")
 
     st.markdown("#### 📂 File Status")
