@@ -1,3 +1,28 @@
+"""SUPERSEDED -- do not wire this into the interface.
+
+Local DeepTMHMM now runs through tmhmm_worker.py with --machine local, which
+asks pybiolib for the app's own image and runs it. This file instead drives
+Docker by hand against `image_ref = "f18bfda34274"` with `biolib/dtu-deeptmhmm`
+as the fallback, and neither of those resolves:
+
+  - f18bfda34274 is a bare layer ID, present only on a machine where some
+    earlier biolib run happened to cache that layer.
+  - docker.io/biolib/dtu-deeptmhmm returns HTTP 404. The biolib organisation
+    publishes only c-wasm, openprotein and remote-host-proxy, and
+    biolib/openprotein was last pushed in October 2020 -- before DeepTMHMM
+    (2022) existed.
+
+So `docker pull` fails and the run dies with a message about Docker rather than
+about the image. The real image is named after the app's UUID
+(biolib.com/app-8eca694a-...), which is why hand-written references to it do
+not survive.
+
+Kept only because its parse_gff/parse_3line/generate_markdown functions are the
+reference for the no-markdown-from-the-app case. Nothing imports it, and
+config.TMHMM_LOCAL_WORKER_SCRIPT exists only so this note is findable from
+config.py.
+"""
+
 import argparse
 import subprocess
 import sys

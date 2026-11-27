@@ -1,8 +1,33 @@
+"""DeepTMHMM worker -- runs the DTU/DeepTMHMM BioLib app in either mode.
+
+One worker serves both modes because the only difference is pybiolib's
+`machine` argument: the empty string runs the app on BioLib's hardware,
+"local" runs the identical app image under the local Docker daemon. Both
+produce the same three output files and the same predictions -- verified
+byte-identical on the same input -- so everything downstream of the call is
+shared.
+
+What differs is the cost, measured on this project rather than assumed:
+
+  cloud   147 B uploaded, ~1.4 KB downloaded per run, plus a BioLib queue
+          wait of 3-8 minutes. Latency-bound, not bandwidth-bound. The
+          sequences leave the machine.
+  local   one-time 7.66 GB image pull (~10 min at ~106 Mbps here), then no
+          per-run transfer at all. Compute is CPU-only and about 150x slower
+          than cloud -- the cloud machine evidently has a GPU, though
+          DeepTMHMM needs none: a local run was sampled 320 times with
+          nvidia-smi and never once held a GPU compute process.
+
+Invoked by backend.pipeline.run_deeptmhmm, never directly by the interface.
+"""
+
 import argparse
 import sys
 import os
 import json
 import re
+import shutil
+import subprocess
 from pathlib import Path
 import datetime
 import time
@@ -103,8 +128,15 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--fasta", required=True)
     parser.add_argument("--outdir", required=True)
+    parser.add_argument(
+        "--machine", choices=["cloud", "local"], default="cloud",
+        help="Where to run the prediction. 'cloud' uploads the FASTA to "
+             "BioLib; 'local' runs the same app image under the local Docker "
+             "daemon and uploads nothing."
+    )
     args = parser.parse_args()
 
+    local_mode = args.machine == "local"
     start_time = time.time()
     # Import BioLib (inside the isolated environment)
     log("Worker started.")
@@ -125,43 +157,79 @@ def main():
         log("❌ Worker Error: 'biolib' not installed in this environment.")
         sys.exit(1)
 
-    log("⚙️ Loading DeepTMHMM tool (Cloud Mode)...")
+    # Local mode runs the app image under Docker, so the daemon has to be
+    # reachable before anything is loaded -- biolib's own failure here is a
+    # bare connection error that names neither Docker nor the mode.
+    if local_mode:
+        if not shutil.which("docker"):
+            log("❌ Local mode needs Docker, and no 'docker' binary is on PATH.")
+            log("ℹ️  Install Docker, or re-run this step in cloud mode.")
+            sys.exit(1)
+        probe = subprocess.run(["docker", "info", "--format", "{{.ServerVersion}}"],
+                               capture_output=True, text=True)
+        if probe.returncode != 0:
+            log("❌ The Docker daemon is not reachable.")
+            log(f"   docker info said: {probe.stderr.strip()[:300]}")
+            log("ℹ️  Start Docker (or add your user to the 'docker' group),"
+                " or re-run this step in cloud mode.")
+            sys.exit(1)
+        log(f"✅ Docker daemon reachable (server {probe.stdout.strip()}).")
+
+    mode_name = "Local Docker Mode" if local_mode else "Cloud Mode"
+    log(f"⚙️ Loading DeepTMHMM tool ({mode_name})...")
     try:
         # Load the tool
         tool = biolib.load('DTU/DeepTMHMM:1.0.24')
         
         log(f"⚙️ Processing {Path(args.fasta).name}...")
-        log("🚀 Submitting job to BioLib Cloud. This may take time depending on queue status...")
-        log("ℹ️  If this step hangs for >10 minutes, the BioLib cloud queue might be busy.")
+
+        if local_mode:
+            log("🚀 Running DeepTMHMM locally. Nothing but app metadata leaves this machine.")
+            log("ℹ️  First run on this machine pulls the app image, which is ~7.7 GB;"
+                " later runs reuse it and need no download.")
+            log("ℹ️  Local prediction is CPU-only and roughly 150x slower than cloud,"
+                " so allow tens of minutes for a large FASTA.")
+            log("ℹ️  Repeated \"Failed to create buffer network\" lines below are"
+                " harmless: biolib logs them for a proxy it does not need in local mode.")
+        else:
+            log("🚀 Submitting job to BioLib Cloud. This may take time depending on queue status...")
+            log("ℹ️  If this step hangs for >10 minutes, the BioLib cloud queue might be busy.")
 
         # --- THE CRITICAL FIX IS HERE ---
         # 1. We ONLY send the input file. 
         # 2. We do NOT send '--outdir'. The cloud tool will just write to its own default folder.
         # Use blocking=True to avoid 404 errors on output download (race condition).
-        job = tool.cli(args=f"--fasta {args.fasta}", blocking=True)
+        #
+        # machine="" is pybiolib's own default and means "BioLib's hardware";
+        # "local" runs the same image under the local Docker daemon.
+        job = tool.cli(args=f"--fasta {args.fasta}",
+                       machine="local" if local_mode else "",
+                       blocking=True)
 
         log(f"🚀 Job finished (blocking mode).")
 
-        # Check if the cloud job crashed
+        # Check if the job crashed
+        where = "Local" if local_mode else "Remote"
         if job.get_exit_code() != 0:
-            log(f"🔍 DEBUG: Remote Job Exit Code: {job.get_exit_code()}")
-            log("❌ Worker: Remote Job FAILED!")
-            log("-" * 20 + " REMOTE STDERR " + "-" * 20)
+            log(f"🔍 DEBUG: {where} Job Exit Code: {job.get_exit_code()}")
+            log(f"❌ Worker: {where} Job FAILED!")
+            log("-" * 20 + f" {where.upper()} STDERR " + "-" * 20)
             print(job.get_stderr().decode(), flush=True)
-            log("-" * 20 + " REMOTE STDOUT " + "-" * 20)
+            log("-" * 20 + f" {where.upper()} STDOUT " + "-" * 20)
             print(job.get_stdout().decode(), flush=True)
             log("-" * 50)
             sys.exit(1)
         else:
-            log("✅ Remote Job Succeeded.")
-            log("-" * 20 + " REMOTE STDERR " + "-" * 20)
+            log(f"✅ {where} Job Succeeded.")
+            log("-" * 20 + f" {where.upper()} STDERR " + "-" * 20)
             print(job.get_stderr().decode(), flush=True)
-            log("-" * 20 + " REMOTE STDOUT " + "-" * 20)
+            log("-" * 20 + f" {where.upper()} STDOUT " + "-" * 20)
             print(job.get_stdout().decode(), flush=True)
             log("-" * 50)
 
         # 3. Save Results
-        # This grabs the files from the cloud and puts them in your local 'args.outdir'
+        # In cloud mode this downloads the outputs; in local mode it copies
+        # them out of the container's result set. Same call either way.
         log(f"✅ Job finished. Saving results to {args.outdir}...")
         job.save_files(output_dir=args.outdir, overwrite=True)
         
@@ -222,7 +290,13 @@ def main():
         e_str = str(e)
         if "compute_limit_exceeded" in e_str or "400 Error" in e_str:
             log("❌ BioLib Cloud Error: Server is busy (Compute Limit Exceeded).")
-            log("ℹ️  This is a temporary BioLib issue. Please try again later.")
+            log("ℹ️  This is a temporary BioLib issue. Please try again later,"
+                " or switch this step to local mode, which does not queue.")
+            sys.exit(1)
+        if local_mode and ("no space left" in e_str.lower() or "disk" in e_str.lower()):
+            log(f"❌ Local run failed, and the message mentions disk space: {e}")
+            log("ℹ️  The DeepTMHMM app image needs ~7.7 GB in Docker's storage"
+                " directory (plus room for Docker's own copy while it unpacks).")
             sys.exit(1)
         log(f"❌ Worker Exception: {e}")
         sys.exit(1)

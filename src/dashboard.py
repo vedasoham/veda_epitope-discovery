@@ -657,7 +657,14 @@ def render_publication_figures():
         allele_df = pd.DataFrame([
             {"Allele": a, "Strong Binders": c["Strong"]} 
             for a, c in allele_binding.items()
-        ]).sort_values("Strong Binders", ascending=False)
+        ])
+        # An empty allele_binding -- any project without NetMHCpan results yet --
+        # makes that a frame with no columns at all, and sort_values() then
+        # raises KeyError: 'Strong Binders', taking the whole Publication
+        # Figures step down before it renders anything. The "No data" guard
+        # below was already written for this case; the sort just ran first.
+        if not allele_df.empty:
+            allele_df = allele_df.sort_values("Strong Binders", ascending=False)
         data["fig4_alleles"] = allele_df["Allele"].head(3).tolist() if not allele_df.empty else ["No data"]
 
         mhc_strong_count = unique_strong

@@ -2,9 +2,7 @@ from pathlib import Path
 from typing import List, Optional
 import subprocess
 import shutil
-import math
 import os
-from concurrent.futures import ThreadPoolExecutor
 import time
 import json
 from Bio import SeqIO
@@ -12,7 +10,7 @@ import shlex
 import datetime
 import config
 
-from .workers import netmhc_worker, gibbs_worker, vaxign_worker, algpred_worker, toxinpred_worker, il2pred_worker, ifnepitope_worker
+from .workers import netmhc_worker, gibbs_worker, vaxign_worker, algpred_worker, toxinpred_worker, il2pred_worker, il4pred_worker, ifnepitope_worker
 from . import parsers
 
 # NOTE: These are placeholder functions. You will replace the logic inside them
@@ -107,141 +105,148 @@ def process_fragpipe_and_fetch_fasta(
     # TODO: Implement FragPipe filtering and UniProt FASTA fetching logic
     return True
 
-def run_deeptmhmm(fasta_file: Path, num_jobs: int = 4) -> bool:
-    """
-    Runs DeepTMHMM in parallel by splitting the input FASTA file into chunks.
+# Wall-clock ceilings per mode. Cloud is bounded by BioLib's queue plus a
+# GPU-backed prediction; local is CPU-only and about 150x slower on compute,
+# and a first local run also has to pull a 7.7 GB image, so it gets much
+# longer before being called hung.
+_TMHMM_TIMEOUTS = {"cloud": 7200, "local": 28800}
 
-    Args:
-        fasta_file: Path to the input FASTA file.
-        num_jobs: Number of parallel processes to run. Defaults to 4.
+
+def run_deeptmhmm(fasta_file: Path, stop_file: Path = None, timeout: int = None,
+                  machine: str = "cloud") -> bool:
+    """Predict transmembrane topology with DeepTMHMM.
+
+    machine="cloud" (the default) runs the prediction on BioLib's hardware,
+    which *uploads the sequences in fasta_file to BioLib's servers*.
+    machine="local" runs the same app image under the local Docker daemon and
+    uploads nothing but app metadata. Both return the same predictions --
+    verified byte-identical on the same input -- and both write the same files.
+    The caller is responsible for having told the user which one applies before
+    cloud mode sends anything; the UI step asks for consent.
+
+    Either way the prediction runs in a subprocess under config.TMHMM_PYTHON
+    rather than in this process, for two reasons. biolib belongs to the
+    veda-tmhmm environment, not to the UI environment this module is imported
+    into; and the worker that subprocess runs (config.TMHMM_WORKER_SCRIPT)
+    carries the fixes for collecting the results -- it sends no --outdir to the
+    app's CLI and waits with blocking=True, which is what stopped the 404s that
+    the in-process implementation this replaced used to hit.
+
+    Results land in <fasta_file's directory>/deeptmhmm, with the merged
+    topology in result.json.
+
+    Passing stop_file makes the run abandonable: if that path appears, the
+    subprocess (and its process group) is terminated and this returns False.
+    Note that in cloud mode this abandons the local waiter, not the remote
+    job, which BioLib goes on running to completion.
     """
-    log_file = fasta_file.parent / "deeptmhmm_pipeline.log"
+    if machine not in _TMHMM_TIMEOUTS:
+        raise ValueError(f"machine must be 'cloud' or 'local', not {machine!r}")
+    if timeout is None:
+        timeout = _TMHMM_TIMEOUTS[machine]
+    output_dir = fasta_file.parent / "deeptmhmm"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    log_file = output_dir / "deeptmhmm.log"
     start_time = time.time()
-    _log(log_file, f"BACKEND: Starting DeepTMHMM process for {fasta_file.name}")
 
-    # Check if biolib python module is available
-    try:
-        import biolib
-    except (ImportError, SyntaxError) as e:
-        _log(log_file, f"ERROR: Failed to import 'biolib'. If using Python 3.7, try: pip install pybiolib==1.1.4")
-        _log(log_file, f"Details: {e}")
+    where = "local Docker" if machine == "local" else "BioLib cloud"
+    _log(log_file, f"BACKEND: Starting DeepTMHMM ({where}) for {fasta_file.name}")
+
+    worker = Path(config.TMHMM_WORKER_SCRIPT)
+    if not worker.exists():
+        _log(log_file, f"ERROR: worker script missing: {worker}")
         return False
 
-    # 1. Check for biolib executable
-    if not shutil.which("biolib"):
-        _log(log_file, "ERROR: 'biolib' command not found. Please ensure it is installed and in your system's PATH.")
+    interpreter = Path(config.TMHMM_PYTHON)
+    if not interpreter.exists():
+        _log(log_file, f"ERROR: the veda-tmhmm interpreter is missing: {interpreter}")
+        _log(log_file, "       Run ./install.sh --only envs to create it.")
         return False
 
-    # 2. Read all protein sequences from the input file
     try:
-        records = list(SeqIO.parse(fasta_file, "fasta"))
-        if not records:
-            _log(log_file, "INFO: No sequences found in the input file for DeepTMHMM. Skipping.")
-            return True
+        n_records = sum(1 for _ in SeqIO.parse(fasta_file, "fasta"))
     except Exception as e:
-        _log(log_file, f"ERROR: Could not read or parse the FASTA file {fasta_file}: {e}")
+        _log(log_file, f"ERROR: could not parse {fasta_file}: {e}")
         return False
 
-    # 3. Split records into chunks for parallel processing
-    total_records = len(records)
-    # Use at most the number of available CPUs, but not more jobs than records
-    num_jobs = min(num_jobs, os.cpu_count() or 1, total_records)
-    chunk_size = math.ceil(total_records / num_jobs)
-    record_chunks = [records[i:i + chunk_size] for i in range(0, total_records, chunk_size)]
-
-    # Define the progress file path
-    progress_file = fasta_file.parent / "deeptmhmm_progress.json"
-
-    def update_progress(completed, total, message):
-        """Writes progress to a JSON file."""
-        with open(progress_file, 'w') as f:
-            json.dump({
-                "completed": completed,
-                "total": total,
-                "message": message
-            }, f)
-
-    update_progress(0, total_records, "Initializing DeepTMHMM jobs...")
-
-    # 4. Define a function to run one chunk
-    def run_chunk(chunk_records: List, chunk_index: int) -> str:
-        """Runs DeepTMHMM on a single chunk of sequences."""
-        base_dir = fasta_file.parent
-        chunk_fasta_path = base_dir / f"deeptmhmm_chunk_{chunk_index}.fasta"
-        output_dir = base_dir / f"deeptmhmm_results_chunk_{chunk_index}"
-        cancel_flag = base_dir / "deeptmhmm.cancel"
-        
-        SeqIO.write(chunk_records, chunk_fasta_path, "fasta")
-        output_dir.mkdir(exist_ok=True)
-
-        _log(log_file, f"  -> Running chunk {chunk_index+1}/{num_jobs} with {len(chunk_records)} proteins...")
-        
-        try:
-            if cancel_flag.exists():
-                _log(log_file, f"  -> Cancellation signal found before starting chunk {chunk_index+1}. Skipping.")
-                return "cancelled"
-
-            _log(log_file, f"  -> Submitting chunk {chunk_index+1} to BioLib Cloud...")
-
-            # Load DeepTMHMM from BioLib
-            import biolib
-            deeptmhmm = biolib.load('DTU/DeepTMHMM')
-
-            # Run the job on the cloud
-            # BioLib handles uploading the local file specified in args
-            job = deeptmhmm.cli(args=f"--fasta {chunk_fasta_path} --outdir .")
-
-            # Wait for the job to finish
-            job.wait()
-
-            if job.status != "succeeded":
-                _log(log_file, f"ERROR: BioLib Cloud job for chunk {chunk_index+1} failed.")
-                return "failed"
-
-            # Download results
-            job.save_files(str(output_dir))
-
-            _log(log_file, f"  -> Chunk {chunk_index+1} completed successfully.")
-            return "success"
-        except Exception as e:
-            _log(log_file, f"ERROR: DeepTMHMM chunk {chunk_index+1} failed. Details: {e}")
-            return "failed"
-
-    # 5. Execute all chunks in parallel using a thread pool
-    completed_count = 0
-    all_results = []
-    with ThreadPoolExecutor(max_workers=num_jobs) as executor:
-        futures = [executor.submit(run_chunk, chunk, i) for i, chunk in enumerate(record_chunks)]
-        
-        # Use as_completed to get results as they finish for progress reporting
-        from concurrent.futures import as_completed
-        for future in as_completed(futures):
-            # Find which chunk this future corresponds to
-            chunk_index = futures.index(future)
-            chunk_size = len(record_chunks[chunk_index])
-            completed_count += chunk_size
-            
-            result = future.result()
-            all_results.append(result)
-            update_progress(completed_count, total_records, f"Completed chunk {chunk_index + 1}/{num_jobs}...")
-
-    # Clean up cancellation flag if it exists
-    cancel_flag_path = fasta_file.parent / "deeptmhmm.cancel"
-    if cancel_flag_path.exists():
-        cancel_flag_path.unlink()
-
-    # Check if any job was cancelled or failed
-    if "cancelled" in all_results:
-        _log(log_file, "❌ BACKEND: DeepTMHMM process was cancelled.")
+    if n_records == 0:
+        _log(log_file, "ERROR: no sequences in the input file; nothing to submit.")
         return False
-    
-    elapsed = time.time() - start_time
-    if "failed" in all_results:
-        _log(log_file, "❌ BACKEND: One or more DeepTMHMM jobs failed.")
-        return False
+
+    if machine == "local":
+        _log(log_file, f"Running {n_records} sequence(s) locally. Nothing is uploaded."
+                       " A first run also pulls a ~7.7 GB image.")
     else:
-        _log(log_file, f"✅ BACKEND: All DeepTMHMM jobs completed successfully. Elapsed: {elapsed:.2f}s")
-        return True
+        _log(log_file, f"Submitting {n_records} sequence(s) to BioLib. Queue waits are normal.")
+
+    cmd = [str(interpreter), "-u", str(worker),
+           "--fasta", str(fasta_file), "--outdir", str(output_dir),
+           "--machine", machine]
+
+    # Drop PYTHONPATH: the UI environment's site-packages on the child's path
+    # would shadow veda-tmhmm's own biolib.
+    env = os.environ.copy()
+    env.pop("PYTHONPATH", None)
+
+    _log(log_file, f"Executing: {' '.join(cmd)}")
+
+    import signal
+
+    def _terminate(proc):
+        try:
+            os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+        except (AttributeError, ProcessLookupError, OSError):
+            try:
+                proc.terminate()
+            except Exception:
+                pass
+        try:
+            proc.wait(timeout=20)
+        except Exception:
+            try:
+                os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+            except Exception:
+                pass
+
+    try:
+        with open(log_file, "a") as lf:
+            # start_new_session so the whole job can be signalled as a group.
+            proc = subprocess.Popen(cmd, stdout=lf, stderr=subprocess.STDOUT,
+                                    env=env, start_new_session=True)
+
+        while True:
+            rc = proc.poll()
+            if rc is not None:
+                break
+            if stop_file is not None and Path(stop_file).exists():
+                _log(log_file, "🛑 Stop requested -- terminating the DeepTMHMM job.")
+                _terminate(proc)
+                return False
+            if time.time() - start_time > timeout:
+                _log(log_file, f"❌ Timed out after {timeout}s waiting for DeepTMHMM.")
+                _terminate(proc)
+                return False
+            time.sleep(2)
+
+    except Exception as e:
+        _log(log_file, f"ERROR: could not run the DeepTMHMM worker: {e}")
+        return False
+
+    elapsed = time.time() - start_time
+    result_json = output_dir / "result.json"
+
+    if rc != 0:
+        _log(log_file, f"❌ BACKEND: DeepTMHMM worker exited {rc} after {elapsed:.2f}s."
+                       " The worker's own output is above.")
+        return False
+
+    if not result_json.exists():
+        _log(log_file, "❌ BACKEND: the worker reported success but wrote no result.json.")
+        return False
+
+    _log(log_file, f"✅ BACKEND: DeepTMHMM finished. Results in {output_dir}."
+                   f" Elapsed: {elapsed:.2f}s")
+    return True
 
 def run_mhc(
     fasta_file: Path, tool: str, species: str, alleles: List[str], max_jobs: int = 16, log_file: Path = None, length: int = 8
@@ -463,6 +468,32 @@ def run_il2pred(fasta_file: Path, threshold: float = 0.38, job: int = 1, model: 
     _log(log_file, f"IL2Pred finished. Success: {success}")
     return success
 
+def run_il4pred(fasta_file: Path, threshold: float = 0.5, host: int = 1, job: int = 1) -> bool:
+    """Run IL4Pred 2.0 on a FASTA of peptides.
+
+    host: 1 = human, 2 = mouse.  job: 1 = main model, 2/3 = the alternates.
+
+    The caller must have filtered the FASTA to config.IL4PRED_MIN_LEN ..
+    config.IL4PRED_MAX_LEN: one out-of-range peptide makes IL4Pred discard the
+    whole file. The UI step does this; a programmatic caller has to as well.
+    """
+    print(f"BACKEND: Running IL4Pred on {fasta_file.name}")
+    output_dir = fasta_file.parent / "il4pred"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    log_file = output_dir / "il4pred.log"
+    _log(log_file, f"Starting IL4Pred 2.0: threshold={threshold}, host={host}, job={job}")
+
+    success = il4pred_worker.run(
+        fasta_path=fasta_file,
+        output_dir=output_dir,
+        threshold=threshold,
+        host=host,
+        job=job,
+        log_file=log_file
+    )
+    _log(log_file, f"IL4Pred finished. Success: {success}")
+    return success
+
 def run_ifnepitope(fasta_file: Path, threshold: float = 0.49, host: int = 1, job: int = 1, window: int = 8) -> bool:
     print(f"BACKEND: Running IFNEpitope on {fasta_file.name}")
     output_dir = fasta_file.parent / "ifnepitope"
@@ -482,10 +513,10 @@ def run_ifnepitope(fasta_file: Path, threshold: float = 0.49, host: int = 1, job
     _log(log_file, f"IFNEpitope finished. Success: {success}")
     return success
 
-def run_cytokine_tool(fasta_file: Path, tool_name: str) -> bool:
-    print(f"BACKEND: Running {tool_name} on {fasta_file.name}")
-    # TODO: Implement IL4Pred2/IFNEpitope execution logic
-    return True
+# run_cytokine_tool() stood here. Its TODO was "implement IL4Pred2/IFNEpitope
+# execution logic"; both now exist as run_il4pred() and run_ifnepitope(), so
+# the stub is gone rather than left to report success for work it never did.
+# It had no callers.
 
 def generate_report(csv_files: List[Path]) -> bool:
     print(f"BACKEND: Generating report from {len(csv_files)} CSVs.")

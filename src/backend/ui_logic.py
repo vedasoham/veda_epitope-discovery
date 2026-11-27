@@ -220,6 +220,62 @@ def render_toxinpred_results(file_path: Path):
     else:
         st.error("Failed to parse ToxinPred results.")
 
+def render_deeptmhmm_results(file_path: Path):
+    """
+    Renders DeepTMHMM topology results from the worker's result.json.
+    """
+    st.subheader("🧬 DeepTMHMM Transmembrane Topology")
+
+    if not file_path.exists():
+        st.warning("Result file not found.")
+        return
+
+    df = parsers.parse_deeptmhmm_results(file_path)
+
+    if df.empty:
+        st.error("Failed to parse DeepTMHMM results.")
+        return
+
+    # DeepTMHMM's own labels. SP+ means a signal peptide was predicted as well.
+    tm_classes = {"TM", "SP+TM"}
+    membrane = df[df["Class"].isin(tm_classes)]
+    signal_peptide = df[df["Class"].str.startswith("SP")]
+
+    st.success(
+        f"✅ {len(membrane)} of {len(df)} proteins are predicted membrane-spanning."
+    )
+
+    col1, col2, col3 = st.columns(3)
+    col1.metric("Proteins", len(df))
+    col2.metric("Membrane-spanning", len(membrane))
+    col3.metric("With signal peptide", len(signal_peptide))
+
+    counts = df["Class"].value_counts()
+    if not counts.empty:
+        st.markdown("**Predicted classes**")
+        st.bar_chart(counts)
+
+    st.dataframe(df, width='stretch')
+
+    with st.expander("What the classes mean"):
+        st.markdown(
+            "- **TM** — transmembrane, no signal peptide\n"
+            "- **SP+TM** — signal peptide and transmembrane region(s)\n"
+            "- **GLOB** — globular (soluble), no membrane region\n"
+            "- **SP+GLOB** — globular with a signal peptide\n"
+            "- **BETA** — beta-barrel transmembrane protein\n\n"
+            "`Topology` is DeepTMHMM's per-residue string: `I` inside, "
+            "`O` outside, `M` membrane, `S` signal peptide, `B` beta-barrel."
+        )
+
+    st.download_button(
+        label="📥 Download DeepTMHMM Results (CSV)",
+        data=df.to_csv(index=False).encode('utf-8'),
+        file_name="deeptmhmm_results.csv",
+        mime="text/csv"
+    )
+
+
 def render_il4pred_results(file_path: Path):
     """
     Renders IL4Pred 2.0 results.
@@ -233,13 +289,16 @@ def render_il4pred_results(file_path: Path):
     df = parsers.parse_il4pred_results(file_path)
     
     if not df.empty:
-        # Filter for Inducers
+        # il4pred2.py writes exactly "IL4-inducing" / "IL4 non-inducing" (see
+        # its save_results). This compared against 'IL4-Inducer', which the
+        # tool never emits, so the count was always 0 of N however many
+        # inducers were found.
         if 'Prediction' in df.columns:
-            inducers = df[df['Prediction'] == 'IL4-Inducer']
+            inducers = df[df['Prediction'] == 'IL4-inducing']
             st.success(f"✅ Found {len(inducers)} IL4-Inducing Candidates out of {len(df)} total.")
             
             col1, col2 = st.columns(2)
-            col1.metric("Total Proteins", len(df))
+            col1.metric("Peptides Scored", len(df))
             col2.metric("IL4 Inducers", len(inducers))
         
         st.dataframe(df, width='stretch')

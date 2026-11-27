@@ -21,6 +21,7 @@ from backend import PipelineManager
 from backend import proteins  # Make sure proteins.py is inside /backend
 from backend import ui_logic  # Make sure ui_logic.py is inside /backend
 from backend import pipeline
+from backend import parsers
 from backend.workers import vaxign_worker, deeploc_worker, gibbscluster_worker
 import dashboard
 
@@ -766,6 +767,47 @@ def filter_fasta_by_length(input_path, output_dir, min_len=None, max_len=None):
         st.error(f"❌ Error preparing input file: {e}")
         return None, 0, 0
 
+@st.cache_data(ttl=30, show_spinner=False)
+def deeptmhmm_local_readiness():
+    """Can DeepTMHMM run locally on this machine, and is the image already here?
+
+    Advisory: it decides what the step tells the user, never whether the run is
+    allowed. The worker re-checks Docker itself and fails with its own message,
+    so a wrong answer here costs a misleading caption and nothing more.
+
+    Returns (docker_ok, reason, image_present, image_size).
+    """
+    if not shutil.which("docker"):
+        return False, "No 'docker' binary on PATH.", False, None
+    try:
+        probe = subprocess.run(["docker", "info", "--format", "{{.ServerVersion}}"],
+                               capture_output=True, text=True, timeout=15)
+    except Exception as e:
+        return False, f"Could not run docker: {e}", False, None
+    if probe.returncode != 0:
+        detail = (probe.stderr or "").strip().splitlines()
+        return False, (detail[-1][:200] if detail else "Docker daemon not reachable."), False, None
+
+    image_present, image_size = False, None
+    try:
+        # Repository, not tag: biolib tags the image with a version UUID that
+        # changes whenever DTU republishes the app.
+        imgs = subprocess.run(
+            ["docker", "images", "--format", "{{.Repository}}\t{{.Size}}",
+             config.TMHMM_LOCAL_IMAGE_PREFIX],
+            capture_output=True, text=True, timeout=15
+        )
+        for line in (imgs.stdout or "").strip().splitlines():
+            if line.strip():
+                image_present = True
+                parts = line.split("\t")
+                image_size = parts[1] if len(parts) > 1 else None
+                break
+    except Exception:
+        pass
+
+    return True, f"Docker {probe.stdout.strip()}", image_present, image_size
+
 def run_batched_mhc(tool_name, input_fasta, output_dir, alleles, species="human", batch_size=90, threads=4, length=9):
     """Runs MHC prediction in batches to save RAM."""
     start_t = time.time()
@@ -1205,14 +1247,15 @@ with st.sidebar:
             "3. NetMHCIIpan",
             "4. GibbsCluster",
             "5. DeepLoc2",
-            # "6. DeepTMHMM",  # Temporarily disabled
+            "6. DeepTMHMM",
             "7. Vaxign-ML",
             "8. AlgPred",
             "9. ToxinPred",
             "10. IL2Pred",
-            "11. IFNEpitope",
-            # "12. Dashboard",  # Temporarily disabled
-            "13. Publication Figures"
+            "11. IL4Pred",
+            "12. IFNEpitope",
+            # "13. Dashboard",  # Temporarily disabled
+            "14. Publication Figures"
         ],
         key="pipeline_step_radio",
         label_visibility="collapsed"
@@ -2597,16 +2640,216 @@ elif step == "5. DeepLoc2":
     st.divider()
     _, col_proceed = st.columns([3, 2])
     with col_proceed:
-        st.button("➡️ Proceed to Vaxign-ML", on_click=set_step, args=("7. Vaxign-ML",), use_container_width=True)
+        st.button("➡️ Proceed to DeepTMHMM", on_click=set_step, args=("6. DeepTMHMM",), use_container_width=True)
 
 # ---------------------------------------------------------
-# STEP 6: DeepTMHMM (Temporarily Disabled)
+# STEP 6: DeepTMHMM
 # ---------------------------------------------------------
 elif step == "6. DeepTMHMM":
-    st.warning("⚠️ DeepTMHMM is currently disabled.")
-    if st.button("➡️ Skip to Vaxign-ML"):
-        set_step("7. Vaxign-ML")
-        safe_rerun()
+    st.header("Step 6: DeepTMHMM (Transmembrane Topology)")
+    st.markdown("Predicts transmembrane regions and signal peptides for candidate proteins.")
+
+    st.subheader("Run Prediction")
+    prot_options = [f for f in ["inputs/deeploc_filtered_proteins.fasta", "inputs/safe_proteins.fasta", "inputs/SB_proteins.fasta", "inputs/WB_proteins.fasta", "inputs/NB_proteins.fasta", "master_proteins.fasta"] if (PROJECT_PATH / f).exists() or (INTERMEDIATE_DIR / f).exists()]
+    if prot_options:
+        selected_input = st.selectbox("Select Input Proteins:", prot_options, key="tmhmm_input")
+        input_fasta = INTERMEDIATE_DIR / selected_input
+    else:
+        input_fasta = INTERMEDIATE_DIR / "master_proteins.fasta"
+
+    tmhmm_dir = INTERMEDIATE_DIR / "deeptmhmm"
+    log_file = tmhmm_dir / "deeptmhmm" / "deeptmhmm.log"
+    results_file = tmhmm_dir / "deeptmhmm" / "result.json"
+    status_file = tmhmm_dir / "status.txt"
+
+    status_content = open(status_file).read().strip() if status_file.exists() else "idle"
+    is_running = status_content == "running"
+    is_completed = status_content.startswith("completed")
+
+    st.markdown("#### 📂 File Status")
+    show_file_info("Input FASTA", input_fasta)
+    show_file_info("Log File", log_file)
+
+    # DeepTMHMM can run either on BioLib's servers or, through the same
+    # pybiolib app, under the local Docker daemon. The two give identical
+    # predictions but have opposite costs, so this is the user's call rather
+    # than ours -- and in cloud mode the sequences leave the machine, which has
+    # to be said plainly instead of happening as a side effect of pressing Run.
+    st.markdown("#### 🌐 Where to run")
+
+    # While a job is in flight the radio must not imply the running job's mode,
+    # so read it back from the log the backend writes rather than from session
+    # state, which a browser refresh would silently reset.
+    logged_mode = None
+    if log_file.exists():
+        try:
+            head = log_file.read_text(errors="replace")[:4000]
+            if "DeepTMHMM (local Docker)" in head:
+                logged_mode = "local"
+            elif "DeepTMHMM (BioLib cloud)" in head:
+                logged_mode = "cloud"
+        except Exception:
+            pass
+    running_mode = logged_mode if is_running else None
+
+    mode_label = st.radio(
+        "Execution mode",
+        ["☁️ Cloud (BioLib servers)", "💻 Local (Docker on this machine)"],
+        horizontal=True,
+        key="tmhmm_mode",
+        disabled=is_running,
+        help="Both modes run the same DTU/DeepTMHMM app and give the same "
+             "predictions. Cloud is far faster but uploads your sequences; "
+             "local keeps them here but is CPU-only and much slower, and the "
+             "first local run downloads a ~7.7 GB image."
+    )
+    machine = "local" if "Local" in mode_label else "cloud"
+
+    with st.expander("How the two modes compare (measured on this project)"):
+        st.markdown(
+            "| | ☁️ Cloud | 💻 Local |\n"
+            "|---|---|---|\n"
+            "| Sequences leave this machine | **Yes** | No |\n"
+            "| Data moved per run | ~1.4 KB down, <1 KB up | none |\n"
+            "| One-time download | none | **~7.7 GB** |\n"
+            "| Needs network every run | **Yes** | No (app metadata only) |\n"
+            "| Queue wait | 3-8 min typical | none |\n"
+            "| Prediction speed | fast (GPU-backed) | ~150x slower, CPU-only |\n"
+            "| Needs Docker | No | **Yes** |\n"
+        )
+        st.caption(
+            "Figures measured on this project, not estimated. Cloud transfers "
+            "kilobytes per run, so a slow connection barely affects it — the "
+            "queue wait is latency, not bandwidth. Local front-loads the whole "
+            "network cost into one image pull (~10 min at ~106 Mbps here, "
+            "~1.7 h on a 10 Mbps link) and then needs no per-run transfer. "
+            "Predictions were byte-identical between the two modes."
+        )
+
+    docker_ok, docker_reason, image_present, image_size = (True, "", False, None)
+
+    if machine == "cloud":
+        st.warning(
+            "⚠️ **This mode sends your sequences to a third party.** The "
+            "selected FASTA is uploaded to BioLib's servers (`DTU/DeepTMHMM`) "
+            "and processed there. Do not use it for sequences you may not share "
+            "externally — switch to local mode instead."
+        )
+    else:
+        docker_ok, docker_reason, image_present, image_size = deeptmhmm_local_readiness()
+        if not docker_ok:
+            st.error(
+                f"❌ Local mode needs a reachable Docker daemon, and this machine "
+                f"has none: {docker_reason}"
+            )
+            st.caption(
+                "Start Docker (or add your user to the `docker` group), or use cloud mode."
+            )
+        elif image_present:
+            st.success(
+                f"✅ Local mode ready, and the DeepTMHMM app image is already here"
+                f"{f' ({image_size})' if image_size else ''} — this run downloads nothing."
+            )
+        else:
+            st.info(
+                f"ℹ️ Local mode ready ({docker_reason}). The app image is not on this "
+                "machine yet, so **this run will first download ~7.7 GB** and needs "
+                "roughly twice that free in Docker's storage directory while it unpacks. "
+                "Later runs reuse it."
+            )
+        st.caption(
+            "Nothing but app metadata leaves this machine in local mode. Prediction "
+            "is CPU-only; allow tens of minutes for a large FASTA."
+        )
+
+    if not input_fasta.exists():
+        st.info("Please generate a protein FASTA in an earlier step to run DeepTMHMM.")
+    else:
+        # Consent is asked for only where there is something to consent to.
+        if machine == "cloud":
+            consent = st.checkbox(
+                "I understand these sequences will be uploaded to BioLib and want to continue",
+                key="tmhmm_cloud_consent"
+            )
+            blocked_reason = None if consent else "Tick the box above to enable the run."
+        else:
+            consent = True
+            blocked_reason = None if docker_ok else "Docker is not available, so local mode cannot run."
+
+        tmhmm_dir.mkdir(parents=True, exist_ok=True)
+        stop_file = tmhmm_dir / "STOP"
+
+        if is_running:
+            if running_mode == "local":
+                st.info("⏳ DeepTMHMM is running locally. CPU-only prediction is slow;"
+                        " a first run is also pulling a ~7.7 GB image.")
+            elif running_mode == "cloud":
+                st.info("⏳ DeepTMHMM is running in the BioLib cloud."
+                        " Queue waits of several minutes are normal.")
+            else:
+                st.info("⏳ DeepTMHMM is running.")
+            if st.button("🛑 Stop DeepTMHMM"):
+                with open(stop_file, "w") as f: f.write("stop")
+                st.warning("Stop signal sent.")
+                if running_mode == "cloud":
+                    st.caption("Note: this stops waiting locally. BioLib goes on running the"
+                               " remote job to completion.")
+            if log_file.exists():
+                with st.expander("Live Logs", expanded=True):
+                    with open(log_file, "r") as f: st.code("".join(f.readlines()[-50:]))
+            time.sleep(2); safe_rerun()
+        else:
+            run_label = "🔄 Re-run DeepTMHMM" if is_completed else "🚀 Run DeepTMHMM"
+            if machine == "local":
+                run_label += " (local)"
+            if st.button(run_label, disabled=blocked_reason is not None):
+                filtered_fasta, valid_count, total_count = filter_fasta_by_length(input_fasta, tmhmm_dir)
+                if valid_count == 0:
+                    st.error(f"No usable sequences in `{input_fasta.name}`.")
+                else:
+                    verb = "Processing" if machine == "local" else "Submitting"
+                    st.caption(f"{verb} {valid_count} of {total_count} sequences."
+                               f" Runtime scales with this count.")
+                    launch_background_worker(
+                        status_file, stop_file, pipeline.run_deeptmhmm,
+                        fasta_file=filtered_fasta, stop_file=stop_file, machine=machine
+                    )
+                    safe_rerun()
+            if blocked_reason:
+                st.caption(blocked_reason)
+
+        if is_completed:
+            elapsed = status_content.split(":")[1] if ":" in status_content else "N/A"
+            st.success("✅ DeepTMHMM Results Available.")
+            mode_note = {"local": " · ran locally", "cloud": " · ran in the BioLib cloud"}.get(logged_mode, "")
+            st.caption(f"⏱️ Elapsed Time: {elapsed} seconds{mode_note}")
+            show_file_info("Result JSON", results_file)
+            if results_file.exists():
+                try:
+                    tm_df = parsers.parse_deeptmhmm_results(results_file)
+                    n_tm = int(tm_df["Class"].isin(["TM", "SP+TM"]).sum()) if not tm_df.empty else 0
+                    config.update_project_metadata(PROJECT_PATH, "deeptmhmm",
+                        inputs={"input_file": str(input_fasta)}, outputs={"result_file": str(results_file)},
+                        parameters={"elapsed_seconds": elapsed, "proteins": len(tm_df), "membrane_spanning": n_tm,
+                                    # from the log, not the radio: the radio may
+                                    # have been moved since this result was made.
+                                    "mode": logged_mode or "unknown"}
+                    )
+                except Exception:
+                    pass
+            ui_logic.render_deeptmhmm_results(results_file)
+        elif status_content == "failed":
+            st.error("❌ DeepTMHMM failed. Check logs.")
+            if log_file.exists():
+                with st.expander("Logs", expanded=True):
+                    with open(log_file, "r") as f: st.code("".join(f.readlines()[-60:]))
+        elif status_content == "stopped":
+            st.warning("🛑 The last DeepTMHMM run was stopped.")
+
+    st.divider()
+    _, col_proceed = st.columns([3, 2])
+    with col_proceed:
+        st.button("➡️ Proceed to Vaxign-ML", on_click=set_step, args=("7. Vaxign-ML",), use_container_width=True)
 
 # ---------------------------------------------------------
 # STEP 7: Vaxign-ML
@@ -3149,13 +3392,124 @@ elif step == "10. IL2Pred":
     st.divider()
     _, col_proceed = st.columns([3, 2])
     with col_proceed:
-        st.button("➡️ Proceed to IFNEpitope", on_click=set_step, args=("11. IFNEpitope",), use_container_width=True)
+        st.button("➡️ Proceed to IL4Pred", on_click=set_step, args=("11. IL4Pred",), use_container_width=True)
 
 # ---------------------------------------------------------
-# STEP 11: IFNEpitope
+# STEP 11: IL4Pred
 # ---------------------------------------------------------
-elif step == "11. IFNEpitope":
-    st.header("Step 11: IFNEpitope")
+elif step == "11. IL4Pred":
+    st.header("Step 11: IL4Pred")
+    st.markdown("Predicts IL-4 inducing peptides for a human or mouse host.")
+
+    st.subheader("Run Predictions")
+    pep_options = [f for f in ["inputs/safe_peptides.fasta", "inputs/vaxign_sb_peptides.fasta", "inputs/vaxign_peptides.fasta", "inputs/SB_peptides.fasta", "inputs/WB_peptides.fasta", "inputs/NB_peptides.fasta", "peptide.fasta"] if (PROJECT_PATH / f).exists() or (INTERMEDIATE_DIR / f).exists()]
+    if pep_options:
+        selected_input = st.selectbox("Select Input Peptides:", pep_options, key="il4pred_input")
+        input_fasta = INTERMEDIATE_DIR / selected_input
+    else:
+        input_fasta = INTERMEDIATE_DIR / "safe_peptides.fasta"
+
+    il4_dir = INTERMEDIATE_DIR / "il4pred"
+    log_file = il4_dir / "il4pred" / "il4pred.log"
+    results_file = il4_dir / "il4pred" / "il4pred_results.csv"
+    status_file = il4_dir / "status.txt"
+
+    status_content = open(status_file).read().strip() if status_file.exists() else "idle"
+    is_running = status_content == "running"
+    is_completed = status_content.startswith("completed")
+
+    st.markdown("#### 📂 File Status")
+    show_file_info("Input FASTA", input_fasta)
+    show_file_info("Log File", log_file)
+
+    # Unlike the other predictors, IL4Pred rejects the entire input file if a
+    # single peptide falls outside 9-22 aa, so the run below filters first.
+    # Say so before the run rather than letting the count change silently.
+    st.caption(
+        f"ℹ️ IL4Pred only accepts peptides of {config.IL4PRED_MIN_LEN}-{config.IL4PRED_MAX_LEN} "
+        "amino acids. Anything outside that range is dropped from the input before the run, "
+        "and the counts below report how many were kept."
+    )
+
+    if not input_fasta.exists():
+        st.info("Please generate the input FASTA file above to run cytokine predictions.")
+    else:
+        col1, col2, col3 = st.columns(3)
+        with col1: il4_thresh = st.slider("Threshold", 0.0, 1.0, 0.5, key="il4_thresh")
+        with col2: il4_host = st.selectbox("Host", [1, 2], format_func=lambda x: "Human" if x == 1 else "Mouse", key="il4_host")
+        with col3: il4_job = st.selectbox("Model", [1, 2, 3], format_func=lambda x: {1: "Main", 2: "Alternate 1", 3: "Alternate 2"}[x], key="il4_job")
+
+        il4_dir.mkdir(parents=True, exist_ok=True)
+        stop_file = il4_dir / "STOP"
+
+        if is_running:
+            st.info("⏳ IL4Pred is running...")
+            if st.button("🛑 Stop IL4Pred"):
+                with open(stop_file, "w") as f: f.write("stop")
+                st.warning("Stop signal sent.")
+            if log_file.exists():
+                with st.expander("Live Logs", expanded=True):
+                    with open(log_file, "r") as f: st.code("".join(f.readlines()[-50:]))
+            time.sleep(2); safe_rerun()
+        else:
+            run_label = "🔄 Re-run IL4Pred" if is_completed else "🚀 Run IL4Pred"
+            if st.button(run_label):
+                filtered_fasta, valid_count, total_count = filter_fasta_by_length(
+                    input_fasta, il4_dir,
+                    min_len=config.IL4PRED_MIN_LEN, max_len=config.IL4PRED_MAX_LEN
+                )
+                if valid_count == 0:
+                    st.error(
+                        f"None of the {total_count} sequences in `{input_fasta.name}` are "
+                        f"{config.IL4PRED_MIN_LEN}-{config.IL4PRED_MAX_LEN} aa, so there is nothing "
+                        "for IL4Pred to score. Pick a peptide FASTA rather than whole proteins."
+                    )
+                else:
+                    dropped = total_count - valid_count
+                    if dropped:
+                        st.warning(f"⚠️ Skipped {dropped} of {total_count} sequences outside {config.IL4PRED_MIN_LEN}-{config.IL4PRED_MAX_LEN} aa; running on the remaining {valid_count}.")
+                    launch_background_worker(status_file, stop_file, pipeline.run_il4pred, fasta_file=filtered_fasta, threshold=il4_thresh, host=il4_host, job=il4_job)
+                    safe_rerun()
+
+        if is_completed:
+            elapsed = status_content.split(":")[1] if ":" in status_content else "N/A"
+            st.success("✅ IL4Pred Results Available.")
+            st.caption(f"⏱️ Elapsed Time: {elapsed} seconds")
+            show_file_info("Result CSV", results_file)
+            if results_file.exists():
+                try:
+                    import csv
+                    total, n_ind = 0, 0
+                    with open(results_file, 'r') as f:
+                        reader = csv.DictReader(f)
+                        for row in reader:
+                            total += 1
+                            # il4pred2.py writes "IL4-inducing" / "IL4 non-inducing".
+                            if row.get('Prediction') == 'IL4-inducing': n_ind += 1
+                    st.info(f"📊 **Result Summary:** Found {n_ind} IL-4 Inducers out of {total}.")
+                    config.update_project_metadata(PROJECT_PATH, "il4pred",
+                        inputs={"input_file": str(input_fasta)}, outputs={"result_file": str(results_file)},
+                        parameters={"threshold": il4_thresh, "host": il4_host, "job": il4_job, "elapsed_seconds": elapsed, "inducer_count": n_ind}
+                    )
+                except Exception:
+                    pass
+            ui_logic.render_il4pred_results(results_file)
+        elif status_content == "failed":
+            st.error("❌ IL4Pred failed. Check logs.")
+            if log_file.exists():
+                with st.expander("Logs", expanded=True):
+                    with open(log_file, "r") as f: st.code("".join(f.readlines()[-50:]))
+
+    st.divider()
+    _, col_proceed = st.columns([3, 2])
+    with col_proceed:
+        st.button("➡️ Proceed to IFNEpitope", on_click=set_step, args=("12. IFNEpitope",), use_container_width=True)
+
+# ---------------------------------------------------------
+# STEP 12: IFNEpitope
+# ---------------------------------------------------------
+elif step == "12. IFNEpitope":
+    st.header("Step 12: IFNEpitope")
     st.markdown("Predicts IFN-γ inducing epitopes.")
     
     pep_options = [f for f in ["inputs/safe_peptides.fasta", "inputs/vaxign_sb_peptides.fasta", "inputs/vaxign_peptides.fasta", "inputs/SB_peptides.fasta", "inputs/WB_peptides.fasta", "inputs/NB_peptides.fasta", "peptide.fasta"] if (PROJECT_PATH / f).exists() or (INTERMEDIATE_DIR / f).exists()]
@@ -3239,22 +3593,22 @@ elif step == "11. IFNEpitope":
     st.divider()
     _, col_proceed = st.columns([3, 2])
     with col_proceed:
-        st.button("➡️ Proceed to Publication Figures", on_click=set_step, args=("13. Publication Figures",), use_container_width=True)
+        st.button("➡️ Proceed to Publication Figures", on_click=set_step, args=("14. Publication Figures",), use_container_width=True)
 
 # ---------------------------------------------------------
-# STEP 12: Results Dashboard
+# STEP 13: Results Dashboard
 # ---------------------------------------------------------
-# elif step == "12. Dashboard":
+# elif step == "13. Dashboard":
 #     st.warning("⚠️ Dashboard is currently disabled.")
 #     # dashboard.render_dashboard()
 #     
 #     st.divider()
 #     _, col_proceed = st.columns([3, 2])
 #     with col_proceed:
-#         st.button("➡️ Proceed to Publication Figures", on_click=set_step, args=("13. Publication Figures",), use_container_width=True)
+#         st.button("➡️ Proceed to Publication Figures", on_click=set_step, args=("14. Publication Figures",), use_container_width=True)
 
 # ---------------------------------------------------------
-# STEP 13: Publication Figures
+# STEP 14: Publication Figures
 # ---------------------------------------------------------
-elif step == "13. Publication Figures":
+elif step == "14. Publication Figures":
     dashboard.render_publication_figures()

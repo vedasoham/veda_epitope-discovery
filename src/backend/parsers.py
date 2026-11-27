@@ -1,3 +1,5 @@
+import json
+
 import pandas as pd
 
 def parse_netmhc_output(file_path):
@@ -210,6 +212,55 @@ def parse_il4pred_results(file_path):
     except Exception as e:
         print(f"❌ Parse Error (IL4Pred): {e}")
         return pd.DataFrame()
+
+def parse_deeptmhmm_results(file_path):
+    """Parses the result.json that backend/workers/tmhmm_worker.py writes.
+
+    That file is the worker's own merge of DeepTMHMM's three outputs
+    (predicted_topologies.3line, TMRs.gff3 and the markdown summary), not
+    something DeepTMHMM emits directly, and the worker deletes the raw files
+    afterwards. Shape:
+
+        {"summary":  {"protein_types": {...}, "region_types": {...}},
+         "proteins": [{"id", "class", "sequence", "topology",
+                       "length", "num_tmrs", "gff_entries": [...]}, ...]}
+
+    Returns one row per protein. "class" is DeepTMHMM's own label -- TM,
+    SP+TM, GLOB, SP+GLOB or BETA.
+    """
+    try:
+        with open(file_path, "r", encoding="utf-8") as f:
+            payload = json.load(f)
+
+        rows = []
+        for prot in payload.get("proteins", []):
+            rows.append({
+                "ID": prot.get("id", ""),
+                "Class": prot.get("class", "UNKNOWN"),
+                "Length": prot.get("length", len(prot.get("sequence", "")) or 0),
+                "TM_Helices": prot.get("num_tmrs", 0),
+                "Topology": prot.get("topology", ""),
+            })
+
+        return pd.DataFrame(rows)
+    except Exception as e:
+        print(f"❌ Parse Error (DeepTMHMM): {e}")
+        return pd.DataFrame()
+
+
+def parse_deeptmhmm_summary(file_path):
+    """Returns the summary block of the same result.json, or {} if absent.
+
+    Kept separate so parse_deeptmhmm_results kept the one-DataFrame signature
+    the rest of this module uses.
+    """
+    try:
+        with open(file_path, "r", encoding="utf-8") as f:
+            return json.load(f).get("summary", {}) or {}
+    except Exception as e:
+        print(f"❌ Parse Error (DeepTMHMM summary): {e}")
+        return {}
+
 
 def parse_ifnepitope_results(file_path):
     """

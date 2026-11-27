@@ -41,10 +41,10 @@ WORKERS_DIR = BACKEND_DIR / "workers"
 # 2. TOOL ENVIRONMENTS ("The Specialists")
 # =============================================================================
 
-# [DeepTMHMM] 
+# [DeepTMHMM]
 # The Python executable inside the environment that has 'biolib' installed.
-# If you haven't created this env yet, run: conda create -n deeptmhmm_env python=3.7
-# Then replace the path below with the output of: conda run -n deeptmhmm_env which python
+# install.sh creates it as veda-tmhmm (Python 3.9); there is no need to make
+# one by hand. Note this env deliberately has no numpy -- see SEQ2LOGO_PYTHON.
 # Interpreter paths are machine-specific, so they are not hardcoded here.
 # install.sh writes them to veda_paths.json; this block reads that file and
 # falls back to the legacy Anaconda layout, then to the running interpreter,
@@ -105,6 +105,36 @@ def _resolve_bin(key, default=None):
 
 # [DeepTMHMM] Python with 'biolib' installed  (installer env: veda-tmhmm)
 TMHMM_PYTHON = _resolve_python("tmhmm", "deeptmhmm")
+
+# DeepTMHMM is driven out-of-process, by TMHMM_PYTHON rather than the UI
+# interpreter, because biolib belongs to veda-tmhmm. See
+# backend.pipeline.run_deeptmhmm().
+#
+#   tmhmm_worker.py        both modes. pybiolib's own machine= argument is the
+#                          only difference between them: "" runs the app on
+#                          BioLib's hardware, "local" runs the identical image
+#                          under the local Docker daemon. The worker sends no
+#                          --outdir to the app's CLI and runs blocking, which
+#                          is what fixed the 404s an earlier in-process
+#                          implementation hit on result download.
+#   tmhmm_local_worker.py  superseded; see the note in the file itself. It
+#                          drives Docker by hand and names an image that does
+#                          not exist, so it cannot work as written. Nothing
+#                          references it.
+TMHMM_WORKER_SCRIPT = WORKERS_DIR / "tmhmm_worker.py"
+TMHMM_LOCAL_WORKER_SCRIPT = WORKERS_DIR / "tmhmm_local_worker.py"
+
+# Advisory only, for the interface's "this run will download ~7.7 GB" hint.
+# biolib names the images it pulls after the app's UUID rather than after the
+# app, so there is nothing human-readable to match on; this is DeepTMHMM's.
+# Nothing depends on it being right -- a miss just means the hint is not shown.
+TMHMM_LOCAL_IMAGE_PREFIX = "biolib.com/app-8eca694a-fe5f-429d-836e-cde55d3341de"
+
+# backend/proteins.py calls this the "sidecar" script. It was referenced as
+# config.TMHMM_STANDALONE_SCRIPT but never defined, so proteins.run_deeptmhmm
+# raised AttributeError on the line that builds its command. Nothing in the
+# interface reaches that method, which is why it went unnoticed.
+TMHMM_STANDALONE_SCRIPT = BACKEND_DIR / "tmhmm_runner.py"
 
 # [Shared Tool Environment] AlgPred2 and ToxinPred2, on scikit-learn 1.2.x.
 # Also owns blastp: the workers look for BLAST at Path(TOOL_PYTHON).parent,
@@ -189,6 +219,34 @@ TOXINPRED_SCRIPT = TOXINPRED_DIR / "toxinpred2.py"
 # [IL2Pred]
 IL2PRED_DIR = PROJECT_ROOT / "resources/tools/il2pred-main"
 IL2PRED_SCRIPT = IL2PRED_DIR / "il2pred.py"
+
+# [IL4Pred 2.0]
+#
+# Shares TOOL_PYTHON (veda-tools) rather than taking an env of its own: all six
+# of its joblib models unpickle and predict on that env's scikit-learn 1.2.2
+# (checked for every host/job pair), so the conflict that forces IL2Pred onto a
+# separate interpreter does not apply here.
+#
+# The interpreter still matters, for a different reason. il4pred2.py's
+# generate_features() shells out to a bare "python3" for its bundled Pfeature
+# instead of reusing sys.executable, so whatever python3 comes first on PATH
+# generates the features. On 3.13+ that fails inside Pfeature at
+# csv.writer(delimiter='\n') -- accepted through 3.12, a ValueError from 3.13 --
+# and il4pred2.py reports it only as "ERROR: Feature generation failed", naming
+# neither the interpreter nor the real error. The worker therefore prepends
+# Path(IL4PRED_PYTHON).parent to PATH; see backend/workers/il4pred_worker.py.
+IL4PRED_DIR = PROJECT_ROOT / "resources/tools/il4pred2-main"
+IL4PRED_SCRIPT = IL4PRED_DIR / "il4pred2.py"
+IL4PRED_PYTHON = TOOL_PYTHON
+
+# IL4Pred is trained on 9-22mers and enforces it in read_sequences(): one
+# out-of-range peptide aborts the entire file with "Invalid sequence length N"
+# and no output at all -- it does not skip the offending record the way the
+# other predictors do. Callers must filter to this range first, which is why
+# the UI step passes these to filter_fasta_by_length() instead of relying on
+# its no-argument default.
+IL4PRED_MIN_LEN = 9
+IL4PRED_MAX_LEN = 22
 
 # [IFNEpitope]
 IFNEPITOPE_DIR = PROJECT_ROOT / "resources/tools/ifnepitope2-main"
@@ -881,6 +939,7 @@ def check_paths():
         ("AlgPred2", ALGPRED_SCRIPT),
         ("ToxinPred2", TOXINPRED_SCRIPT),
         ("IL2Pred", IL2PRED_SCRIPT),
+        ("IL4Pred2", IL4PRED_SCRIPT),
         ("IFNEpitope2", IFNEPITOPE_SCRIPT),
         ("Vaxign-ML", VAXIGN_SCRIPT),
     ]

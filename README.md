@@ -35,8 +35,11 @@ veda
 | Cytokine induction | IL2Pred, IL4Pred 2.0, IFNEpitope 2.0 | does it induce IL-2, IL-4 or IFN-γ? |
 | Figures | — | publication-ready summaries |
 
-Transmembrane topology via DeepTMHMM is wired up but disabled in the
-interface; see [Known gaps](#known-gaps).
+Transmembrane topology via DeepTMHMM is step 6, which you can run either way:
+on BioLib's servers, which is much faster but uploads your sequences, or
+locally under Docker, which uploads nothing. The step asks which, defaults to
+cloud, and will not start a cloud run until you confirm the upload. See
+[A note on data](#a-note-on-data).
 
 Every step writes its raw tool output alongside the parsed table, so results
 are auditable rather than a black box.
@@ -247,10 +250,38 @@ versions VEDA pins.
 
 ### A note on data
 
-The DeepTMHMM step, if you enable it, runs in cloud mode and **uploads your
-sequences to BioLib's servers**. Everything else runs entirely on your machine.
-If you work with unpublished or patient-derived sequences, know this before
-enabling that step.
+Every step runs on your machine except one: DeepTMHMM (step 6) in **cloud
+mode**, which **uploads your sequences to BioLib's servers**. The step says so
+in the interface and will not start a cloud run until you tick a box
+confirming it; no other step asks, because no other step sends anything
+anywhere.
+
+If you work with unpublished or patient-derived sequences, switch step 6 to
+**local mode**, where the same prediction runs under your own Docker daemon and
+nothing but app metadata leaves the machine. The two modes gave byte-identical
+predictions on the same input when we checked. The trade-off, measured rather
+than estimated:
+
+| | Cloud | Local |
+|---|---|---|
+| Sequences leave the machine | **yes** | no |
+| Data moved per run | ~1.4 KB down, <1 KB up | none |
+| One-time download | none | **~7.7 GB app image** |
+| Needs network every run | **yes** | no (app metadata only) |
+| Queue wait | 3-8 minutes typical | none |
+| Prediction speed | fast | ~150x slower, CPU-only |
+| Needs Docker | no | **yes** |
+
+Note which way the network cost falls. Cloud moves kilobytes per run, so a
+slow link barely affects it -- the queue wait is latency, not bandwidth. Local
+front-loads the entire network cost into one image pull (about 10 minutes on a
+100 Mbps link, closer to two hours on 10 Mbps) and then needs no per-run
+transfer at all. A poor connection is an argument *for* cloud per run, and
+makes local's one-time cost the part that hurts.
+
+DeepTMHMM itself needs no GPU in either mode: a local run sampled 320 times
+with `nvidia-smi` never once held a GPU compute process. Cloud is faster
+because BioLib's machine has one, not because the tool requires one.
 
 ## What installing changes
 
@@ -273,23 +304,29 @@ removes the downloaded tools.
 
 Honest list, so you do not rediscover these:
 
-- **DeepTMHMM is disabled in the interface.** Cloud mode through pybiolib
-  works and is verified by `veda doctor`. The local Docker path cannot be
-  provisioned: there is no public DeepTMHMM image to pull, and the code refers
-  to a bare image ID that only resolves where a previous biolib run cached it.
+- **Stopping a cloud DeepTMHMM run does not cancel it at BioLib.** Step 6's
+  Stop button ends the local wait; the remote job runs to completion on their
+  side. The interface says so when you press it. Local runs stop for real,
+  because stopping the worker stops the container.
+- **DeepTMHMM's local mode is slow and bulky, not broken.** It runs the same
+  `DTU/DeepTMHMM` app image that cloud mode runs, through pybiolib's own
+  `machine="local"`, so it needs Docker and a one-time ~7.7 GB pull, and its
+  CPU-only prediction is roughly 150x slower than cloud. Both modes work
+  without a BioLib account. `tmhmm_local_worker.py`, an older hand-written
+  Docker path, is superseded and unreachable: it names an image ID that does
+  not resolve anywhere (see the note at the top of the file).
 - **`$VEDA_HOME` must be shallow.** The DTU binaries hold their scratch path in
   a 64-byte buffer: 63 characters works, 64 aborts with
   `*** buffer overflow detected ***`. The installer refuses to proceed
   otherwise. The default `~/.veda` is 15 characters.
 - **x86-64 only**, as above.
-- **IL4Pred 2.0 is installed and verified but not wired into the pipeline.**
-  The installer fetches it and `veda doctor` runs a real prediction through
-  it, so the tool itself works. What is missing is the worker that would call
-  it during an analysis: the results parser and display code exist
-  (`parse_il4pred_results`, `render_il4pred_results`) but nothing invokes the
-  tool, so no IL-4 step appears in the interface. To get IL-4 predictions
-  today, run it directly from `resources/tools/il4pred2-main` with the
-  `veda-tools` interpreter.
+- **IL4Pred 2.0 only scores peptides of 9-22 amino acids.** That is the range
+  it was trained on, and it enforces it strictly: a single sequence outside the
+  range makes it reject the *whole* input file with
+  `Invalid sequence length N` and write no results, rather than skipping the
+  offending record the way the other predictors do. Step 11 therefore filters
+  the input to 9-22 aa before running and reports how many sequences it
+  dropped. Feed it peptides, not whole proteins.
 - The Vaxign-ML image name is inconsistent in one code path; the installer
   pulls the image the workers use.
 
