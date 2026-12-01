@@ -452,37 +452,34 @@ st.markdown("""
 <style>
     /* Logo Styling */
     .institute-logo {
-        width: 128px;
-        height: 128px;
+        /* A flex item, not an absolutely positioned one: the banner is a
+           three-column row (logo | text | logos) so the title can never be
+           pushed under a logo, whatever the window width. */
+        width: clamp(68px, 7vw, 128px);
+        height: clamp(68px, 7vw, 128px);
+        flex: 0 0 auto;
         object-fit: contain;
         padding: 3px;
         background-color: rgba(255,255,255,1.0);
         border-radius: 50%;
         box-shadow: 0 4px 15px rgba(0,0,0,0.5);
-        position: absolute;
-        left: 26px;
-        top: 58%;
-        transform: translateY(-50%);
         z-index: 2;
     }
 
     /* Right Logos Styling */
     .right-logo-container {
-        position: absolute;
-        right: 30px;
-        top: 50%;
-        transform: translateY(-50%);
         display: flex;
-        gap: 20px;
+        align-items: center;
+        flex: 0 0 auto;
+        gap: clamp(8px, 1.2vw, 20px);
         z-index: 2;
     }
     .right-logo {
-        width: 115px;
-        height: 115px;
-        object-fit: full;
+        width: clamp(58px, 6.2vw, 115px);
+        height: clamp(58px, 6.2vw, 115px);
+        object-fit: fill;
         background-color: rgba(255,255,255,0.1);
         border-radius: 12px; /* Square with rounded corners */
-        margin-top: 20px;
         box-shadow: 0 4px 10px rgba(0,0,0,0.2);
     }
 
@@ -490,15 +487,17 @@ st.markdown("""
     .main-header {
         position: relative;
         background: linear-gradient(135deg, #00acc1 0%, #00796b 100%); /* Deeper Teal Gradient */
-        min-height: 160px;
+        min-height: 180px;
         border-radius: 15px;
         display: flex;
         align-items: center;
-        justify-content: center;
+        justify-content: space-between;
+        gap: clamp(10px, 1.5vw, 28px);
+        padding: 16px clamp(14px, 1.8vw, 30px);
+        box-sizing: border-box;
         box-shadow: 0 10px 25px rgba(0, 121, 107, 0.3); /* Colored shadow match */
         overflow: hidden;
         margin-bottom: 2rem;
-        min-height: 180px;
     }
     
     /* Background Pattern (Optional Aesthetic) */
@@ -514,16 +513,19 @@ st.markdown("""
 
     /* Text Container */
     .header-text-container {
+        /* No negative margin: it only centred the text at one window width,
+           and below ~1600px it dragged the title off the left edge and under
+           the right-hand logos. Flex centres it at every width instead. */
         text-align: center;
         z-index: 1;
-        margin-top: 30px;
-        margin-left: -160px;
+        flex: 1 1 auto;
+        min-width: 0;
     }
 
     /* VEDA Text (Fixed Color) */
     .IEL-logo {
         font-family: 'Orbitron';
-        font-size: 3rem;
+        font-size: clamp(1.6rem, 2.6vw, 3rem);
         font-weight: 950;
         letter-spacing: 6px;
         color: #ffffff !important;
@@ -538,7 +540,7 @@ st.markdown("""
     /* Full Title (Increased Size) */
     .main-header h1 {
         font-family: 'Lato';
-        font-size: 2.5rem !important; /* Increased from default */
+        font-size: clamp(0.95rem, 2.1vw, 2.5rem) !important; /* scales down with the window */
         font-weight: 500; /* Lighter weight for elegance */
         color: #e0f2f1 !important; /* Soft white */
         margin: 5;
@@ -546,6 +548,18 @@ st.markdown("""
         letter-spacing: 1px;
         text-shadow: 0 2px 4px rgba(0,0,0,0.2);
         text-transform: uppercase;
+        overflow-wrap: normal;   /* wrap between words, never inside one */
+    }
+
+    /* Narrow windows: stack the banner instead of squeezing three columns. */
+    @media (max-width: 900px) {
+        .main-header {
+            flex-direction: column;
+            justify-content: center;
+            gap: 10px;
+            padding: 18px 14px;
+        }
+        .header-text-container { width: 100%; }
     }
 
     /* Sidebar styling */
@@ -748,6 +762,31 @@ def safe_upload_path(upload_dir, filename):
         # trust that reasoning if the platform disagrees.
         return None
     return upload_dir / base
+
+
+def render_log_viewer(log_file, *, running=False, failed=False,
+                      title="Live Logs", tail_lines=50):
+    """Render the tail of a tool's log file.
+
+    Every step used to show its log only inside the `if is_running:` branch,
+    which ends in a rerun -- so the moment a run finished, or failed, the
+    viewer disappeared. That is exactly when a user who has just been told
+    "Check logs" needs it, and the only remaining way to read the file was a
+    terminal. Render it whenever the log exists instead, opened by default
+    only when there is something to watch or something to explain.
+    """
+    if log_file is None:
+        return
+    log_file = Path(log_file)
+    if not log_file.exists():
+        return
+    with st.expander(title if running else "📜 Run log", expanded=(running or failed)):
+        try:
+            with open(log_file, "r", errors="replace") as f:
+                lines = f.readlines()[-tail_lines:]
+            st.code("".join(lines) if lines else "(log file is empty)")
+        except OSError as exc:
+            st.caption(f"Could not read {log_file.name}: {exc}")
 
 
 def worker_status(status_file):
@@ -1364,7 +1403,13 @@ with st.sidebar:
             "14. Publication Figures"
         ],
         key="pipeline_step_radio",
-        label_visibility="collapsed"
+        label_visibility="collapsed",
+        # Streamlit renders option labels as Markdown, and "1. " at the start
+        # of a line is an ordered-list marker -- so every step number was
+        # being parsed away and the sidebar showed bare names. Escaping the
+        # dot restores the number without touching the option values, which
+        # the `step == "..."` branches below compare against.
+        format_func=lambda s: s.replace(". ", r"\. ", 1),
     )
 
     # The activity log is write-only unless it can be read without leaving the
@@ -2088,13 +2133,7 @@ elif step == "2. NetMHCpan":
             with open(stop_file, "w") as f: f.write("stop")
             st.warning("Stopping...")
         
-        if log_file.exists():
-            with st.expander("View Live Log", expanded=True):
-                with open(log_file, "r") as f: 
-                    lines = f.readlines()
-                    # Show last 50 lines to prevent UI lag
-                    content = "".join(lines[-50:]) if len(lines) > 50 else "".join(lines)
-                    st.code(content)
+        render_log_viewer(log_file, running=True, title="View Live Log")
         time.sleep(2)
         safe_rerun()
 
@@ -2165,6 +2204,10 @@ elif step == "2. NetMHCpan":
         file_size_mb = json_out.stat().st_size / (1024 * 1024)
         st.success("✅ NetMHCpan Results Available.")
         display_netmhc_stats("netmhcpan", json_out, res_dir, parameters={"alleles": selected_alleles, "threads": num_threads, "length": pep_length})
+
+    if not is_running:
+        render_log_viewer(log_file, running=False,
+                          failed=(status_content == "failed"))
 
     st.divider()
     _, col_proceed = st.columns([3, 2])
@@ -2286,15 +2329,7 @@ elif step == "3. NetMHCIIpan":
             with open(stop_file_ii, "w") as f: f.write("stop")
             st.warning("Stopping...")
         
-        st.markdown("### 📜 Live Logs")
-        log_container = st.container()
-        if log_file_ii.exists():
-            with log_container:
-                with open(log_file_ii, "r") as f: 
-                    lines = f.readlines()
-                    # Show last 50 lines to prevent UI lag
-                    content = "".join(lines[-50:]) if len(lines) > 50 else "".join(lines)
-                    st.code(content, language="bash")
+        render_log_viewer(log_file_ii, running=True)
         time.sleep(2)
         safe_rerun()
     
@@ -2364,6 +2399,10 @@ elif step == "3. NetMHCIIpan":
         st.success("✅ NetMHCIIpan Results Available.")
         display_netmhc_stats("netmhciipan", json_out_ii, res_dir_ii, parameters={"alleles": selected_alleles_ii, "threads": num_threads_ii, "length": pep_length_ii})
 
+    if not is_running:
+        render_log_viewer(log_file_ii, running=False,
+                          failed=(status_content == "failed"))
+
     st.divider()
     _, col_proceed = st.columns([3, 2])
     with col_proceed:
@@ -2408,9 +2447,7 @@ elif step == "4. GibbsCluster":
             if st.button("🛑 Stop GibbsCluster"):
                 with open(stop_file, "w") as f: f.write("stop")
                 st.warning("Stop signal sent.")
-            if log_file.exists():
-                with st.expander("Live Logs", expanded=True):
-                    with open(log_file, "r") as f: st.code("".join(f.readlines()[-50:]))
+            render_log_viewer(log_file, running=True)
             time.sleep(2); safe_rerun()
         else:
             run_btn_label_gibbs = "🔄 Re-run GibbsCluster" if is_completed else "🚀 Run GibbsCluster"
@@ -2462,6 +2499,10 @@ elif step == "4. GibbsCluster":
             config.update_project_metadata(PROJECT_PATH, "gibbscluster", inputs={"input_file": str(input_fasta)}, outputs={"output_dir": str(out_dir)}, parameters={"clusters": n_clusters, "motif_len": motif_len, "elapsed_seconds": elapsed})
         elif status_content == "failed":
             st.error("❌ GibbsCluster failed. Check logs.")
+
+    if not is_running:
+        render_log_viewer(log_file, running=False,
+                          failed=(status_content == "failed"))
 
     st.divider()
     _, col_proceed = st.columns([3, 2])
@@ -2618,9 +2659,7 @@ elif step == "5. DeepLoc2":
             if st.button("🛑 Stop DeepLoc2"):
                 with open(stop_file, "w") as f: f.write("stop")
                 st.warning("Stop signal sent.")
-            if log_file.exists():
-                with st.expander("Live Logs", expanded=True):
-                    with open(log_file, "r") as f: st.code("".join(f.readlines()[-50:]))
+            render_log_viewer(log_file, running=True)
             time.sleep(2); safe_rerun()
         else:
             run_label = "🔄 Re-run DeepLoc2" if is_completed else "🚀 Run DeepLoc2"
@@ -2813,6 +2852,10 @@ elif step == "5. DeepLoc2":
             except Exception as e:
                 st.error(f"Error extracting proteins: {e}")
 
+    if not is_running:
+        render_log_viewer(log_file, running=False,
+                          failed=(status_content == "failed"))
+
     st.divider()
     _, col_proceed = st.columns([3, 2])
     with col_proceed:
@@ -2969,9 +3012,7 @@ elif step == "6. DeepTMHMM":
                 if running_mode == "cloud":
                     st.caption("Note: this stops waiting locally. BioLib goes on running the"
                                " remote job to completion.")
-            if log_file.exists():
-                with st.expander("Live Logs", expanded=True):
-                    with open(log_file, "r") as f: st.code("".join(f.readlines()[-50:]))
+            render_log_viewer(log_file, running=True)
             time.sleep(2); safe_rerun()
         else:
             run_label = "🔄 Re-run DeepTMHMM" if is_completed else "🚀 Run DeepTMHMM"
@@ -3032,6 +3073,10 @@ elif step == "6. DeepTMHMM":
                     with open(log_file, "r") as f: st.code("".join(f.readlines()[-60:]))
         elif status_content == "stopped":
             st.warning("🛑 The last DeepTMHMM run was stopped.")
+
+    if not is_running:
+        render_log_viewer(log_file, running=False,
+                          failed=(status_content == "failed"))
 
     st.divider()
     _, col_proceed = st.columns([3, 2])
@@ -3096,9 +3141,7 @@ elif step == "7. Vaxign-ML":
             if st.button("🛑 Stop Vaxign-ML"):
                 with open(stop_file, "w") as f: f.write("stop")
                 st.warning("Stop signal sent.")
-            if log_file.exists():
-                with st.expander("Live Logs", expanded=True):
-                    with open(log_file, "r") as f: st.code("".join(f.readlines()[-50:]))
+            render_log_viewer(log_file, running=True)
             time.sleep(2); safe_rerun()
         else:
             run_label = "🔄 Re-run Vaxign-ML" if is_completed else "🚀 Run Vaxign-ML"
@@ -3203,6 +3246,10 @@ elif step == "7. Vaxign-ML":
         elif status_content == "failed":
             st.error("❌ Vaxign-ML failed. Check logs.")
 
+    if not is_running:
+        render_log_viewer(log_file, running=False,
+                          failed=(status_content == "failed"))
+
     st.divider()
     _, col_proceed = st.columns([3, 1])
     with col_proceed:
@@ -3254,9 +3301,7 @@ elif step == "8. AlgPred":
             if st.button("🛑 Stop AlgPred"):
                 with open(stop_file, "w") as f: f.write("stop")
                 st.warning("Stop signal sent.")
-            if log_file.exists():
-                with st.expander("Live Logs", expanded=True):
-                    with open(log_file, "r") as f: st.code("".join(f.readlines()[-50:]))
+            render_log_viewer(log_file, running=True)
             time.sleep(2); safe_rerun()
         else:
             run_label = "🔄 Re-run AlgPred 2.0" if is_completed else "🚀 Run AlgPred 2.0"
@@ -3290,6 +3335,10 @@ elif step == "8. AlgPred":
                 except: pass
         elif status_content == "failed":
             st.error("❌ AlgPred failed. Check logs.")
+
+    if not is_running:
+        render_log_viewer(log_file, running=False,
+                          failed=(status_content == "failed"))
 
     st.divider()
     _, col_proceed = st.columns([3, 2])
@@ -3337,9 +3386,7 @@ elif step == "9. ToxinPred":
             if st.button("🛑 Stop ToxinPred"):
                 with open(stop_file, "w") as f: f.write("stop")
                 st.warning("Stop signal sent.")
-            if log_file.exists():
-                with st.expander("Live Logs", expanded=True):
-                    with open(log_file, "r") as f: st.code("".join(f.readlines()[-50:]))
+            render_log_viewer(log_file, running=True)
             time.sleep(2); safe_rerun()
         else:
             run_label = "🔄 Re-run ToxinPred 2.0" if is_completed else "🚀 Run ToxinPred 2.0"
@@ -3373,6 +3420,10 @@ elif step == "9. ToxinPred":
                 except: pass
         elif status_content == "failed":
             st.error("❌ ToxinPred failed. Check logs.")
+
+    if not is_running:
+        render_log_viewer(log_file, running=False,
+                          failed=(status_content == "failed"))
 
     st.divider()
     _, col_proceed = st.columns([3, 2])
@@ -3536,9 +3587,7 @@ elif step == "10. IL2Pred":
             if st.button("🛑 Stop IL2Pred"):
                 with open(stop_file, "w") as f: f.write("stop")
                 st.warning("Stop signal sent.")
-            if log_file.exists():
-                with st.expander("Live Logs", expanded=True):
-                    with open(log_file, "r") as f: st.code("".join(f.readlines()[-50:]))
+            render_log_viewer(log_file, running=True)
             time.sleep(2); safe_rerun()
         else:
             run_label = "🔄 Re-run IL2Pred" if is_completed else "🚀 Run IL2Pred"
@@ -3571,6 +3620,10 @@ elif step == "10. IL2Pred":
                 except: pass
         elif status_content == "failed":
             st.error("❌ IL2Pred failed. Check logs.")
+
+    if not is_running:
+        render_log_viewer(log_file, running=False,
+                          failed=(status_content == "failed"))
 
     st.divider()
     _, col_proceed = st.columns([3, 2])
@@ -3629,9 +3682,7 @@ elif step == "11. IL4Pred":
             if st.button("🛑 Stop IL4Pred"):
                 with open(stop_file, "w") as f: f.write("stop")
                 st.warning("Stop signal sent.")
-            if log_file.exists():
-                with st.expander("Live Logs", expanded=True):
-                    with open(log_file, "r") as f: st.code("".join(f.readlines()[-50:]))
+            render_log_viewer(log_file, running=True)
             time.sleep(2); safe_rerun()
         else:
             run_label = "🔄 Re-run IL4Pred" if is_completed else "🚀 Run IL4Pred"
@@ -3682,6 +3733,10 @@ elif step == "11. IL4Pred":
                 with st.expander("Logs", expanded=True):
                     with open(log_file, "r") as f: st.code("".join(f.readlines()[-50:]))
 
+    if not is_running:
+        render_log_viewer(log_file, running=False,
+                          failed=(status_content == "failed"))
+
     st.divider()
     _, col_proceed = st.columns([3, 2])
     with col_proceed:
@@ -3731,11 +3786,7 @@ elif step == "12. IFNEpitope":
             if st.button("🛑 Stop IFNEpitope"):
                 with open(stop_file, "w") as f: f.write("stop")
                 st.warning("Stop signal sent.")
-            if log_file.exists():
-                with st.expander("Live Logs", expanded=True):
-                    try:
-                        with open(log_file, "r") as f: st.code("".join(f.readlines()[-50:]))
-                    except: pass
+            render_log_viewer(log_file, running=True)
             time.sleep(2); safe_rerun()
         else:
             run_label = "🔄 Re-run IFNEpitope" if is_completed else "🚀 Run IFNEpitope"
@@ -3770,6 +3821,10 @@ elif step == "12. IFNEpitope":
                 except: pass
         elif status_content == "failed":
             st.error("❌ IFNEpitope failed. Check logs.")
+
+    if not is_running:
+        render_log_viewer(log_file, running=False,
+                          failed=(status_content == "failed"))
 
     st.divider()
     _, col_proceed = st.columns([3, 2])
