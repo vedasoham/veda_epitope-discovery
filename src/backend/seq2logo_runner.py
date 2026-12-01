@@ -186,9 +186,16 @@ def run_seq2logo(gibbscluster_base_dir, output_subdir="logos"):
             # Extract group number from name (e.g., "Alignment cores for group 1" -> "1")
             group_num = group_name.split("group")[-1].strip() if "group" in group_name.lower() else str(group_idx)
             
-            # Create output filename
+            # Seq2Logo's -o is a basename PREFIX, not a filename: its own
+            # --help says "-o OUTPUTFILE  Output file name eg. 'mylogo'", and
+            # it appends a per-format suffix, so "-o foo.png --format PNG"
+            # writes foo.png-001.png (plus .eps, .txt and _freq.mat). Passing
+            # a full filename therefore put every logo under a name the
+            # existence check below could never match, and a run that produced
+            # complete output for all 15 core files reported 15/15 failed.
             base_name = core_file.stem  # e.g., "gibbs.3g"
-            output_file = output_dir / f"{base_name}_group{group_num}.png"
+            output_prefix = output_dir / f"{base_name}_group{group_num}"
+            output_file = output_dir / f"{output_prefix.name}-001.png"
             
             # Create temporary FASTA file
             temp_fasta = tempfile.NamedTemporaryFile(mode='w', suffix='.fa', delete=False)
@@ -213,7 +220,7 @@ def run_seq2logo(gibbscluster_base_dir, output_subdir="logos"):
                     # called from a numpy-bearing env (see config.SEQ2LOGO_PYTHON).
                     seq2logo_python, str(seq2logo_path),
                     "-f", temp_fasta.name,
-                    "-o", str(output_file),
+                    "-o", str(output_prefix),
                     "-I", "2",           # Kullback-Leibler divergence
                     "-C", "0",           # CRITICAL: Disable Hobohm clustering
                     "-u", "Bits",        # Y-axis in bits
@@ -227,7 +234,10 @@ def run_seq2logo(gibbscluster_base_dir, output_subdir="logos"):
                     result = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
                     
                     if result.returncode == 0:
-                        if output_file.exists():
+                        # Multi-page input numbers beyond -001, so glob.
+                        produced = sorted(output_dir.glob(f"{output_prefix.name}-*.png"))
+                        if produced:
+                            output_file = produced[0]
                             file_size = output_file.stat().st_size / 1024  # KB
                             print(f"      ✅ SUCCESS - Generated logo ({file_size:.1f} KB)")
                             stats["success"] += 1

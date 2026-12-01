@@ -1,5 +1,7 @@
 import pandas as pd
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 import re
 from io import StringIO
 from datetime import datetime
@@ -343,13 +345,30 @@ def fetch_sequences_batch(df, log_file_path=None, progress_callback=None):
     was_cancelled = False
     failed_ids = []
     
+    # UniProt rate-limits, and a bare loop over the accession list trips it:
+    # fetching 635 proteins earned HTTP 429 on 489 of them plus 6 read
+    # timeouts, after which this function dropped the failures with a warning
+    # and let the pipeline run on 140 proteins -- 22% of the input -- with
+    # nothing downstream able to tell. Retrying on 429/5xx with exponential
+    # backoff (urllib3 honours Retry-After when the server sends one) fixes
+    # the throttling; the timeout goes from 5s to 30s because a throttled
+    # response is slow rather than absent.
+    #
+    # The URL is rest.uniprot.org directly rather than the legacy
+    # www.uniprot.org/uniprot/ path, which 302s to exactly this endpoint and
+    # so doubled both the latency and the request count.
+    retry = Retry(total=5, backoff_factor=1.0,
+                  status_forcelist=(429, 500, 502, 503, 504),
+                  allowed_methods=frozenset(["GET"]),
+                  respect_retry_after_header=True, raise_on_status=False)
     with requests.Session() as s:
+        s.mount("https://", HTTPAdapter(max_retries=retry))
         for i, uid in enumerate(ids_to_fetch):
             fetched_count = i + 1
             _log_to_file(log_file_path, f"Fetching {uid}...")
             start_time = time.time()
             try:
-                r = s.get(f"https://www.uniprot.org/uniprot/{uid}.fasta", timeout=5)
+                r = s.get(f"https://rest.uniprot.org/uniprotkb/{uid}.fasta", timeout=30)
                 
                 # Measure time and size for speed calculation
                 end_time = time.time()

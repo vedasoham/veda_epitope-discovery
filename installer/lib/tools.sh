@@ -312,6 +312,103 @@ veda::_lfs_resolve() {
 # Docker image, against whatever scikit-learn that image ships; patching the
 # copy on the host would have no effect on the container and would make the
 # host copy disagree with the image.
+# pandas 2 fix-ups for the Raghava-lab tools
+#
+# veda-tools pins pandas 2.3.1; these tools were written against pandas 1.x
+# and use two things it removed or changed. Neither is reachable by a small
+# smoke test, which is why the doctor passed all five tools while a real run
+# of 1369 peptides failed:
+#
+#  1. DataFrame.append -- deprecated in 1.4, REMOVED in 2.0.
+#       algpred2.py:151, toxinpred2.py:147   df3 = df3.append(...)
+#       ifnepitope2.py:151 and :174          df2 = df2.append(...tolist())
+#     All sit inside a BLAST_processor guarded by
+#     `os.stat(blast_result).st_size != 0`, so a few synthetic peptides find
+#     no BLAST hit, skip the branch, and the tool reports success.
+#     .append(x).reset_index(drop=True) is pd.concat([df, x],
+#     ignore_index=True); a list of rows has to be wrapped in a DataFrame
+#     first, because concat takes only pandas objects.
+#
+#  2. DataFrame.sum(axis=1) -- `numeric_only` defaulted to None in 1.x and
+#     silently skipped non-numeric columns. In 2.0 it defaults to False, so
+#       algpred2.py:206, toxinpred2.py:198   df8['Hybrid Score'] = df8.sum(axis=1)
+#     tries to add the string 'Subject' column to the float scores and dies
+#     with "can only concatenate str (not float) to str". Restoring
+#     numeric_only=True restores the 1.x result exactly. It is a no-op on an
+#     all-numeric frame, so il4pred2's pfeature matrices are unaffected, and
+#     il2pred already subsets its columns by hand.
+#
+# Each rule carries its own marker, so adding a rule later still reaches a
+# file an earlier rule already touched.
+veda::_fix_pandas2() {
+    local id=$1 path=$2 py="" cand=""
+    if declare -F env_python >/dev/null 2>&1; then
+        cand=$(env_python veda-tools 2>/dev/null || true)
+        [[ -n "$cand" && -x "$cand" ]] && py="$cand"
+    fi
+    [[ -n "$py" ]] || py=$(command -v python3 || true)
+    [[ -n "$py" ]] || return 0
+
+    local fixed
+    fixed=$("$py" - "$path" <<'PYFIX'
+import io, re, sys, pathlib
+
+APPEND_MARK = "# VEDA: pandas 2 removed DataFrame.append"
+SUM_MARK    = "# VEDA: pandas 2 sums non-numeric columns unless told not to"
+
+# Anchored on "name = name.append(...)", so a plain list .append() is safe.
+LINE_RULES = [
+    (APPEND_MARK,
+     re.compile(r'^(\s*)(\w+) = \2\.append\((.+?)\)\.reset_index\(drop=True\)\s*$'),
+     r'\1\2 = pd.concat([\2, \3], ignore_index=True)'),
+    (APPEND_MARK,
+     re.compile(r'^(\s*)(\w+) = \2\.append\((.+?\.values\.tolist\(\))\)\s*$'),
+     r'\1\2 = pd.concat([\2, pd.DataFrame(\3)], ignore_index=True)'),
+]
+SUM_RX = re.compile(r'\.sum\(\s*axis\s*=\s*1\s*\)')
+
+changed = 0
+for p in sorted(pathlib.Path(sys.argv[1]).rglob("*.py")):
+    try:
+        src = io.open(p, encoding="utf-8", errors="replace").read()
+    except OSError:
+        continue
+    out, hit = [], 0
+    for line in src.splitlines(keepends=True):
+        bare, nl = line.rstrip("\n"), ("\n" if line.endswith("\n") else "")
+        done = False
+        for mark, rx, rep in LINE_RULES:
+            if rx.match(bare):
+                indent = rx.match(bare).group(1)
+                out.append(f"{indent}{mark}\n")
+                out.append(rx.sub(rep, bare) + nl)
+                hit += 1
+                done = True
+                break
+        if done:
+            continue
+        if SUM_RX.search(bare) and "numeric_only" not in bare:
+            indent = bare[:len(bare) - len(bare.lstrip())]
+            out.append(f"{indent}{SUM_MARK}\n")
+            out.append(SUM_RX.sub(".sum(axis=1, numeric_only=True)", bare) + nl)
+            hit += 1
+            continue
+        out.append(line)
+    if hit:
+        io.open(p, "w", encoding="utf-8").write("".join(out))
+        changed += hit
+print(changed)
+PYFIX
+    ) || return 0
+
+    if [[ "${fixed:-0}" -gt 0 ]]; then
+        log_ok "${id}: applied $fixed pandas-2 fix-up(s) (DataFrame.append / sum numeric_only)"
+    else
+        log_debug "${id}: no pandas-2 fix-ups needed"
+    fi
+    return 0
+}
+
 veda::_fix_sklearn_joblib() {
     local id=$1 path=$2
 
@@ -505,6 +602,7 @@ veda::_tool_repair() {
 
     # Applies to every tool VEDA runs with its own interpreters.
     veda::_fix_sklearn_joblib "$id" "$path"
+    veda::_fix_pandas2 "$id" "$path"
 
     # Tool-specific fix-ups.
     case "$id" in
