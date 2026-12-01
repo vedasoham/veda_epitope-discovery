@@ -54,6 +54,7 @@ veda::verify() {
     veda::_chk tool "IFNEpitope 2.0"    veda::_t_ifnepitope
     veda::_chk tool "DeepLoc 2.1"       veda::_t_deeploc
     veda::_chk tool "DeepTMHMM (biolib)" veda::_t_biolib
+    veda::_chk tool "Vaxign-ML wrapper" veda::_t_vaxign_wrapper
     veda::_chk tool "Vaxign-ML image"   veda::_t_vaxign_image
     veda::_chk tool "DeepTMHMM image"   veda::_t_tmhmm_image
     veda::_chk tool "launcher"          veda::_t_launcher
@@ -99,6 +100,14 @@ veda::_chk() {
 
 skip() { printf '%s' "$1"; return 77; }
 
+# The last line of a tool log that is worth repeating: not blank, not a
+# comment, not one of the banner rules these tools like to print. A check
+# reports this when it has nothing better, so a failure says something.
+veda::_last_line() {
+    grep -viE '^[[:space:]]*$|^[[:space:]]*#|^[=-]{5,}$' "$1" 2>/dev/null \
+        | tail -1 | cut -c1-160
+}
+
 # --- fixtures ---------------------------------------------------------------
 
 # Keep the work directory when a check failed.
@@ -132,12 +141,37 @@ veda::_verify_cleanup() {
 
 veda::_mk_fixtures() {
     local w=$VEDA_VERIFY_WORK
+    # Every fixture is real sequence, short enough that each check costs about
+    # a second. Which check eats which:
+    #
+    #   pep9.txt   NetMHCpan            three 9-mers, one per line
+    #   pep.fa     the five Raghava-lab tools (never one sequence: they build a
+    #              1-D feature array from a single peptide and sklearn then
+    #              rejects it with "Expected 2D array, got 1D array instead")
+    #   pep15.fa   NetMHCIIpan          15-mers, MHC-II's binding core plus flanks
+    #   pep20.txt  GibbsCluster         a population, not a handful: clustering
+    #              three peptides is not a test of anything
+    #   msa9.fa    Seq2Logo             the same nonamers as an aligned FASTA.
+    #              Seq2Logo takes an alignment, so every sequence must be the
+    #              same length -- mixing in an 8-mer makes it exit non-zero
+    #              having written nothing.
+    #   prot.fa    DeepLoc / DeepTMHMM, if either is ever run for real
+    #
     # 9-mers: valid input for MHC-I, AlgPred, ToxinPred, IL2Pred.
     printf 'AAAWYLWEV\nSLYNTVATL\nGILGFVFTL\n' >"$w/pep9.txt"
     # Short FASTA for the peptide-level predictors.
     printf '>pep1\nAAAWYLWEV\n>pep2\nSLYNTVATL\n>pep3\nGILGFVFTL\n' >"$w/pep.fa"
     # 15-mers for MHC-II.
     printf '>mhc2_1\nPKYVKQNTLKLATGM\n>mhc2_2\nAGFKGEQGPKGEPGP\n' >"$w/pep15.fa"
+    # 20 nonamers, all exactly 9 residues -- well-known HLA-A*02:01 ligands.
+    printf '%s\n' AAAWYLWEV SLYNTVATL GILGFVFTL NLVPMVATV YLLEMLWRL \
+                  ILKEPVHGV LLFGYPVYV RMFPNAPYL VLQAGFFLL ALWGFFPVL \
+                  YMLDLQPET TLGIVCPIC KVAELVHFL MLDLQPETT FLPSDFFPS \
+                  GLCTLVAML CLGGLLTMV SLLMWITQC KLVALGINA ITDQVPFSV \
+        >"$w/pep20.txt"
+    # The same peptides as an alignment, generated from the list so the two
+    # cannot drift apart.
+    awk '{ print ">p" NR "\n" $0 }' "$w/pep20.txt" >"$w/msa9.fa"
     # A short protein for DeepLoc / DeepTMHMM.
     printf '>sp_test\nMKTIIALSYIFCLVFAQKLPGNDNSTATLCLGHHAVPNGTLVKTITDDQIEVTNATELVQ\n' >"$w/prot.fa"
 
@@ -412,38 +446,79 @@ veda::_t_netmhciipan() {
     echo "predicted $n MHC-II binding rows"
 }
 
+# Cluster twenty peptides, rather than ask the wrapper for its usage text.
+#
+# -h proved only that Perl could parse the script. GibbsCluster also needs a
+# data/ payload -- blosum62.freq_rownorm and friends -- that ships separately
+# from the wrapper and the binary. Without it the run still prints "Clustering
+# complete!", then divides by zero and writes a cluster file holding nothing
+# but its header. A check that stops at -h calls that installation healthy.
 veda::_t_gibbs() {
-    local d="$VEDA_TOOLS_DIR/gibbscluster-2.0"
+    local d="$VEDA_TOOLS_DIR/gibbscluster-2.0" w=$VEDA_VERIFY_WORK
     [[ -f "$d/GibbsCluster-2.0e_SA.pl" ]] || skip "not installed" || return 77
     [[ -x "$d/bin/gibbs_cluster_1.2.2_DB.Linux_x86_64" ]] \
         || { echo "core binary missing or not executable"; return 1; }
-    local out
-    out=$(cd "$d" && GIBBS="$d" perl GibbsCluster-2.0e_SA.pl -h 2>&1 | head -5)
-    printf '%s' "$out" | grep -qiE 'usage|gibbscluster|option' \
-        || { echo "perl wrapper did not respond to -h"; return 1; }
-    echo "wrapper + binary present"
+
+    local out="$w/gibbs" log="$w/gibbscluster.log"
+    rm -rf "$out"; mkdir -p "$out"
+    ( cd "$d" && GIBBS="$d" timeout 300 perl GibbsCluster-2.0e_SA.pl \
+        -f "$w/pep20.txt" -g 1 -P chk -R "$out" ) >"$log" 2>&1 || true
+
+    local ds rows
+    ds=$(find "$out" -name '*.ds.out' -print -quit 2>/dev/null)
+    [[ -n "$ds" ]] || { echo "wrote no cluster file: $(veda::_last_line "$log")"; return 1; }
+
+    # A data row starts with the group number; the single header line does not.
+    rows=$(grep -cE '^[[:space:]]*[0-9]' "$ds" 2>/dev/null || true)
+    if (( rows == 0 )); then
+        local miss
+        miss=$(grep -oE 'Unable to open\(r\) file [^ ]+' "$log" | head -1 || true)
+        if [[ -n "$miss" ]]; then
+            echo "clustered nothing -- its data/ payload is missing ($miss);" \
+                 "re-stage the tool from the original download"
+        else
+            echo "clustered nothing: $(veda::_last_line "$log")"
+        fi
+        return 1
+    fi
+    echo "clustered $rows of 20 peptides"
 }
 
+# Build a logo from an alignment, rather than ask for usage text.
+#
+# Seq2Logo is step 4's output stage, and its failure mode is to exit non-zero
+# with the matrix unwritten -- which -h cannot see.
 veda::_t_seq2logo() {
-    local d="$VEDA_TOOLS_DIR/seq2logo-2.2"
+    local d="$VEDA_TOOLS_DIR/seq2logo-2.2" w=$VEDA_VERIFY_WORK
     [[ -f "$d/Seq2Logo.py" ]] || skip "not installed" || return 77
     local py; py=$(env_python veda-ui)
     [[ -x "$py" ]] || { echo "interpreter missing: $py"; return 1; }
-    local out
-    out=$(cd "$d" && "$py" Seq2Logo.py -h 2>&1 | head -5)
-    printf '%s' "$out" | grep -qiE 'usage|seq2logo|option' \
-        || { echo "Seq2Logo.py did not respond to -h: $(printf '%s' "$out" | tail -1)"; return 1; }
-    echo "responds to -h"
+
+    local base="$w/logo" log="$w/seq2logo.log"
+    rm -f "$base".* "${base}"_freq.mat
+    ( cd "$d" && timeout 300 "$py" Seq2Logo.py -f "$w/msa9.fa" -o "$base" ) >"$log" 2>&1 || true
+
+    [[ -s "$base.txt" ]] \
+        || { echo "wrote no weight matrix: $(veda::_last_line "$log")"; return 1; }
+    # Rows are "<position> <consensus residue> <20 scores>"; two header lines.
+    local pos; pos=$(grep -cE '^[[:space:]]*[0-9]+[[:space:]]+[A-Z]' "$base.txt" || true)
+    (( pos > 0 )) || { echo "weight matrix holds no positions"; return 1; }
+    local logo=""; [[ -s "$base.eps" ]] && logo=" + logo"
+    echo "$pos-position matrix from 20 nonamers$logo"
 }
 
 veda::_t_deeploc() {
     local b; b=$(env_bin veda-ui deeploc2)
     [[ -x "$b" ]] || skip "not installed in veda-ui" || return 77
-    # --help only: a real run downloads several GB of ESM weights.
+    # --help only, deliberately. The other tools here are checked by running
+    # them on a fixture; DeepLoc is not, because its first real prediction
+    # downloads several GB of ESM weights, and a health check has no business
+    # doing that to someone's connection or disk. The message says what this
+    # did and did not prove, so the tick is not read as "predictions work".
     local out; out=$("$b" --help 2>&1 | head -5)
     printf '%s' "$out" | grep -qiE 'usage|deeploc|fasta' \
         || { echo "deeploc2 --help failed: $(printf '%s' "$out" | tail -1)"; return 1; }
-    echo "console script works (weights download on first real run)"
+    echo "console script loads; no prediction run (first one fetches ~GB of ESM weights)"
 }
 
 # --- Raghava-lab predictors -------------------------------------------------
@@ -516,11 +591,21 @@ veda::_t_ifnepitope() { veda::_t_raghava ifnepitope2-main ifnepitope2.py "$(env_
 
 # --- DeepTMHMM / Docker -----------------------------------------------------
 
+# Import only, deliberately -- and the message says so.
+#
+# The two ways to make this a real check both cost more than a health check
+# should: cloud mode would upload the fixture to a third party and sit in
+# BioLib's queue for minutes, and local mode would pull 7.66 GB on a machine
+# that has not cached the app image. The DeepTMHMM image check below reports
+# which of those a local run would face.
 veda::_t_biolib() {
-    local py; py=$(env_python veda-tmhmm)
+    local py ver
+    py=$(env_python veda-tmhmm)
     [[ -x "$py" ]] || { echo "veda-tmhmm missing"; return 1; }
-    "$py" -I -c 'import biolib; print("pybiolib", biolib.__version__ if hasattr(biolib,"__version__") else "ok")' 2>&1 | tail -1 \
+    ver=$("$py" -I -c 'import biolib; print(getattr(biolib, "__version__", "ok"))' 2>&1 | tail -1) \
         || { echo "biolib will not import"; return 1; }
+    [[ -n "$ver" ]] || { echo "biolib will not import"; return 1; }
+    echo "pybiolib $ver imports; no prediction run (would queue on BioLib or pull the image)"
 }
 
 veda::_t_image() {
@@ -536,6 +621,33 @@ veda::_t_image() {
 }
 
 veda::_t_vaxign_image() { veda::_t_image "e4ong1031/vaxign-ml:latest"; }
+
+# The half of Vaxign-ML that is not the image.
+#
+# The container holds the models and the runtime; the entry scripts live on
+# the host and are bind-mounted in, from a repo the tools stage clones. So a
+# present image proves nothing on its own -- with the repo missing, step 7
+# fails while the image check still reports several GB sitting happily in
+# Docker. Keep them as two separate lines so the report says which half is
+# missing.
+#
+# No prediction is run here: a real Vaxign-ML run is minutes of BLAST and
+# feature building, and may need sudo for Docker.
+veda::_t_vaxign_wrapper() {
+    local d="$VEDA_TOOLS_DIR/Vaxign-ML-docker"
+    [[ -d "$d" ]] || skip "not installed" || return 77
+    [[ -f "$d/VaxignML.sh" ]] || {
+        echo "incomplete: VaxignML.sh missing from $d --" \
+             "./install.sh --only tools --only-tool vaxign --force"
+        return 1
+    }
+    # virus_predict.py and model/ are the virus organism path only; a bacterial
+    # run never touches them, so say so rather than failing the whole check.
+    local note=""
+    [[ -f "$d/virus_predict.py" ]] || note="; no virus_predict.py (gram+/gram- only)"
+    [[ -d "$d/model" ]] || note="$note; no model/ (virus path needs it)"
+    echo "VaxignML.sh present$note"
+}
 # Whether DeepTMHMM's local mode would have to download before it could run.
 #
 # This check used to report "no public image exists", which was true of Docker
