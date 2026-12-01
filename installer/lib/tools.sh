@@ -804,6 +804,50 @@ veda::_fix_vaxign() {
     local path=$1
     local f
     for f in "$path"/*.sh; do [[ -f "$f" ]] && chmod u+x "$f"; done
+
+    # VaxignML.sh hardcodes `sudo docker`, which breaks an unattended run:
+    # sudo has no terminal to prompt on and exits immediately with
+    # "sudo: A terminal is required to authenticate". It is also redundant
+    # here -- the docker stage adds the invoking user to the docker group
+    # precisely so the daemon is reachable without sudo.
+    #
+    # Resolving the command at run time rather than install time matters,
+    # because group membership only takes effect in a new login session:
+    # a user patched at install time may still need sudo until they log
+    # back in, and will not need it afterwards. The fallback keeps today's
+    # behaviour for anyone who genuinely has no docker group, and the
+    # worker's own `sudo -S` path still works -- `docker info` simply
+    # succeeds as root, so the inner sudo is skipped as a no-op.
+    local vs="$path/VaxignML.sh"
+    [[ -f "$vs" ]] || return 0
+    if grep -q 'VEDA: resolve the docker command' "$vs"; then
+        log_debug "vaxign: VaxignML.sh already resolves its docker command"
+        return 0
+    fi
+    grep -q 'sudo docker' "$vs" || return 0
+
+    backup_once "$vs"
+    local tmp="$vs.veda-tmp"
+    {
+        head -1 "$vs"
+        cat <<'SH'
+
+# VEDA: resolve the docker command instead of assuming sudo is both
+# available and necessary. See installer/lib/tools.sh:_fix_vaxign.
+VEDA_DOCKER=${VEDA_DOCKER:-}
+if [ -z "$VEDA_DOCKER" ]; then
+    if docker info >/dev/null 2>&1; then
+        VEDA_DOCKER="docker"
+    else
+        VEDA_DOCKER="sudo docker"
+    fi
+fi
+SH
+        tail -n +2 "$vs" | sed 's/sudo docker run/$VEDA_DOCKER run/g'
+    } >"$tmp" && mv "$tmp" "$vs" && chmod u+x "$vs" || {
+        rm -f "$tmp"; log_warn "vaxign: could not patch VaxignML.sh"; return 0
+    }
+    log_ok "vaxign: VaxignML.sh now uses docker directly when sudo is not needed"
     return 0
 }
 
