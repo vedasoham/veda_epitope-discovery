@@ -379,7 +379,7 @@ Start here — it names the failing component and the fix:
 | Anything behaving differently after a system update | `veda-doctor --system` first. It reports a changed driver, a newly activated Anaconda, and packages a distro upgrade renamed. |
 | `*** buffer overflow detected ***` from a DTU tool | The scratch path is over 63 characters. Reinstall with a shorter `VEDA_HOME`. The probe now refuses to proceed in this case. |
 | `Unable to open(r) file .../data/version` | The tool's data payload is missing — NetMHCpan ships a 190 MB `data/` tree and NetMHCIIpan a 125 MB one, separate from the wrapper script. Re-stage the tool from the original download. `./install.sh --only tools` now detects this instead of reporting the tool present. |
-| DeepTMHMM's Docker step is greyed out | Expected. There is no public DeepTMHMM image — `biolib/dtu-deeptmhmm` is not a real Docker Hub repository and DTU does not publish one. DeepTMHMM runs in cloud mode through pybiolib, which the installer sets up and verifies. The local Docker path needs an image you supply yourself. |
+| The doctor reports the DeepTMHMM image as not cached | Not a problem, and not a greyed-out step. It only means local mode has not downloaded yet. Step 6 offers both modes: cloud submits to BioLib and transfers almost nothing, local runs under your own Docker and has pybiolib fetch the app image on its first run — 7.66 GB and roughly ten minutes when measured, then nothing per run after that. There is no image to pull by hand; `biolib/dtu-deeptmhmm` is not a real Docker Hub repository, and pybiolib names what it fetches after the app's UUID. |
 
 Logs: `~/.veda/logs/install-latest.log` (and one per doctor run).
 

@@ -360,10 +360,6 @@ Honest list, so you do not rediscover these:
   second and what an install that has been moved relies on. If every other
   check passes, this one failing on its own does not mean the install is
   broken.
-- **The doctor says the DeepTMHMM Docker path "will work" whenever that image
-  is cached**, which is true of the superseded worker but says nothing about
-  whether you can get the image in the first place. Local mode via step 6
-  pulls it for you.
 - **`$VEDA_HOME` must be shallow.** The DTU binaries hold their scratch path in
   a 64-byte buffer: 63 characters works, 64 aborts with
   `*** buffer overflow detected ***`. The installer refuses to proceed

@@ -536,22 +536,41 @@ veda::_t_image() {
 }
 
 veda::_t_vaxign_image() { veda::_t_image "e4ong1031/vaxign-ml:latest"; }
-# DeepTMHMM's local Docker path, which has no image anyone can pull.
+# Whether DeepTMHMM's local mode would have to download before it could run.
 #
-# Reported as "unavailable by design" rather than a failure: cloud mode via
-# pybiolib is the supported route and is checked separately. See the header of
-# installer/lib/dockerize.sh for why no image exists.
+# This check used to report "no public image exists", which was true of Docker
+# Hub -- `biolib/dtu-deeptmhmm` answers "denied / unauthorized" -- but it read
+# as "local mode is unavailable", and that is wrong. pybiolib fetches the app
+# image itself when the worker passes machine="local", so local mode works on
+# any machine with Docker. What differs is only the first run: measured here,
+# 7.66 GB and about ten minutes, after which no run transfers anything.
+#
+# So this is never a failure. It answers one question -- pull first, or not?
+#
+# Matched by the app image's repository name rather than a layer ID, because
+# an ID pins one published version and names nothing on a machine that cached
+# a different one. The name is config.TMHMM_LOCAL_IMAGE_PREFIX; keep the two
+# in step.
 veda::_t_tmhmm_image() {
-    local id
-    # tmhmm_local_worker.py's hardcoded image ID, present only if some earlier
-    # biolib run left that layer in this machine's Docker cache.
-    for id in "f18bfda34274" "biolib/dtu-deeptmhmm:latest"; do
-        if have docker && docker image inspect "$id" >/dev/null 2>&1; then
-            echo "local image $id present; the Docker path will work"
-            return 0
-        fi
-    done
-    skip "no public image exists; DeepTMHMM runs in cloud mode via pybiolib" || return 77
+    have docker || { skip "no docker, so local mode is out; cloud mode is unaffected"; return 77; }
+    docker info >/dev/null 2>&1 \
+        || { skip "docker daemon unreachable, so local mode is out; cloud mode is unaffected"; return 77; }
+
+    local app="biolib.com/app-8eca694a-fe5f-429d-836e-cde55d3341de"
+    local size
+    size=$(docker images --format '{{.Repository}} {{.Size}}' 2>/dev/null \
+           | awk -v a="$app" '$1 == a { print $2; exit }') || true
+    if [[ -n "$size" ]]; then
+        echo "app image cached ($size); local mode runs without downloading"
+        return 0
+    fi
+    # The image ID tmhmm_local_worker.py hardcodes, in case only that is cached.
+    if docker image inspect f18bfda34274 >/dev/null 2>&1; then
+        echo "app image cached (f18bfda34274); local mode runs without downloading"
+        return 0
+    fi
+    skip "not cached; local mode downloads ~7.7 GB once, cloud mode needs nothing"
+    return 77
 }
 
 veda::_t_launcher() {

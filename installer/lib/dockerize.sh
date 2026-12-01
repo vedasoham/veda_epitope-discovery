@@ -18,8 +18,12 @@
 # run happened to leave that layer in the local Docker cache. It is a
 # developer-machine artefact, not something an installer can reproduce.
 #
-# So: DeepTMHMM runs in cloud mode through pybiolib. The local Docker path
-# stays unavailable unless the user supplies an image themselves.
+# So this stage pulls nothing for DeepTMHMM -- but local mode is not therefore
+# unavailable. When the worker passes machine="local", pybiolib fetches the app
+# image itself, so the only cost is a one-time download on the first local run
+# (7.66 GB, about ten minutes when measured). There is simply nothing for an
+# installer to pre-pull by name, and pre-pulling GBs nobody has asked for would
+# be the wrong default anyway.
 VEDA_DOCKER_IMAGES=(
     "e4ong1031/vaxign-ml:latest"
 )
