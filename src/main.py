@@ -23,6 +23,7 @@ from backend import proteins  # Make sure proteins.py is inside /backend
 from backend import ui_logic  # Make sure ui_logic.py is inside /backend
 from backend import pipeline
 from backend import parsers
+from backend import results as tool_results
 from backend import veda_log
 from backend.workers import vaxign_worker, deeploc_worker, gibbscluster_worker
 import dashboard
@@ -1437,6 +1438,7 @@ with st.sidebar:
             "11. IL4Pred",
             "12. IFNEpitope",
             # "13. Dashboard",  # Temporarily disabled
+            "13. Results",
             "14. Publication Figures"
         ],
         key="pipeline_step_radio",
@@ -3902,7 +3904,7 @@ elif step == "12. IFNEpitope":
     st.divider()
     _, col_proceed = st.columns([3, 2])
     with col_proceed:
-        st.button("➡️ Proceed to Publication Figures", on_click=set_step, args=("14. Publication Figures",), use_container_width=True)
+        st.button("➡️ Proceed to Results", on_click=set_step, args=("13. Results",), use_container_width=True)
 
 # ---------------------------------------------------------
 # STEP 13: Results Dashboard
@@ -3915,6 +3917,126 @@ elif step == "12. IFNEpitope":
 #     _, col_proceed = st.columns([3, 2])
 #     with col_proceed:
 #         st.button("➡️ Proceed to Publication Figures", on_click=set_step, args=("14. Publication Figures",), use_container_width=True)
+
+# ---------------------------------------------------------
+# STEP 13: Results
+# ---------------------------------------------------------
+elif step == "13. Results":
+    st.header("Step 13: Results")
+    st.markdown(
+        "One main results file per tool. Each step writes its output under its "
+        "own conventions and no two agree \u2014 DeepLoc writes `results.csv`, "
+        "DeepTMHMM `result.json`, Vaxign-ML `<input>.result.tsv`, the Raghava "
+        "tools nest one directory deeper than their own name, GibbsCluster "
+        "writes one `.ds.out` per group count. This page resolves all of them."
+    )
+
+    collected_dir = PROJECT_PATH / "results"
+    summary_df = tool_results.summary(PROJECT_PATH)
+    n_found = int(summary_df["Found"].sum())
+    errors = summary_df[summary_df["Error"] != ""]
+
+    # Rows and Size_KB hold None for tools that have not run, which makes them
+    # object columns; .fillna(0) on those warns about downcasting under pandas
+    # 2 and is slated to change behaviour, so coerce to numeric first.
+    n_rows = pd.to_numeric(summary_df["Rows"], errors="coerce").fillna(0)
+    n_kb = pd.to_numeric(summary_df["Size_KB"], errors="coerce").fillna(0)
+
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Tools with results", f"{n_found} / {len(summary_df)}")
+    c2.metric("Total rows", f"{int(n_rows.sum()):,}")
+    c3.metric("On disk", f"{n_kb.sum()/1024:.1f} MB")
+
+    show = summary_df.copy()
+    show["Found"] = show["Found"].map({True: "\u2705", False: "\u2014"})
+    show["Rows"] = show["Rows"].map(lambda v: "" if pd.isna(v) else f"{int(v):,}")
+    show["Size_KB"] = show["Size_KB"].map(lambda v: "" if pd.isna(v) else f"{v:,.1f}")
+    st.dataframe(show[["Step", "Tool", "Found", "Rows", "Size_KB", "Source", "Note"]],
+                 use_container_width=True, hide_index=True)
+
+    if not errors.empty:
+        st.warning("Some results could not be parsed:")
+        for _, r in errors.iterrows():
+            st.caption(f"\u2022 **{r['Tool']}** (`{r['Source']}`): {r['Error']}")
+
+    if n_found == 0:
+        st.info("No tool results in this project yet. Run some steps first.")
+    else:
+        st.divider()
+        st.subheader("Collect")
+        st.caption(
+            "Writes a tidy copy into `results/` with consistent, step-numbered "
+            "names, and a single workbook with one sheet per tool. Each tool's "
+            "own output stays exactly where it is \u2014 this is a copy, not a move."
+        )
+
+        if st.button("\U0001F4E6 Collect results", use_container_width=True,
+                     key="collect_results"):
+            with st.spinner("Collecting\u2026"):
+                try:
+                    written = tool_results.write_canonical(PROJECT_PATH, collected_dir)
+                    wb = collected_dir / "veda_all_results.xlsx"
+                    sheets, skipped = tool_results.write_workbook(PROJECT_PATH, wb)
+                    st.session_state["results_collected"] = {
+                        "files": [(t.label, str(path), rows) for t, path, rows in written],
+                        "workbook": str(wb),
+                        "sheets": len(sheets),
+                        "skipped": skipped,
+                    }
+                except Exception as exc:
+                    st.error(f"Collection failed: {type(exc).__name__}: {exc}")
+
+        collected = st.session_state.get("results_collected")
+        if collected:
+            st.success(
+                f"\u2705 Wrote {len(collected['files'])} result files and a "
+                f"{collected['sheets']}-sheet workbook into `results/`"
+            )
+            for label, msg in collected.get("skipped", []):
+                st.caption(f"\u2022 skipped **{label}**: {msg}")
+
+            wb_path = Path(collected["workbook"])
+            if wb_path.exists():
+                with open(wb_path, "rb") as f:
+                    st.download_button(
+                        "\U0001F4D7 Download all results (one .xlsx, one sheet per tool)",
+                        f, file_name=wb_path.name, use_container_width=True,
+                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    )
+
+            zip_path = collected_dir / "veda_results.zip"
+            try:
+                with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
+                    for _label, path_str, _rows in collected["files"]:
+                        zf.write(path_str, Path(path_str).name)
+                with open(zip_path, "rb") as f:
+                    st.download_button("\U0001F5C2\uFE0F Download all results (zip of CSVs)",
+                                       f, file_name=zip_path.name, mime="application/zip",
+                                       use_container_width=True)
+            except Exception as exc:
+                st.caption(f"Could not build the zip: {type(exc).__name__}: {exc}")
+
+        st.divider()
+        st.subheader("Individual files")
+        for _, row in summary_df[summary_df["Found"]].iterrows():
+            tool = tool_results.BY_KEY[row["Key"]]
+            dest = collected_dir / tool.canonical
+            cols = st.columns([3, 1.4, 1.6])
+            cols[0].markdown(f"**{row['Step']}. {row['Tool']}**  \n`{row['Source']}`")
+            cols[1].caption("" if pd.isna(row["Rows"]) else f"{int(row['Rows']):,} rows")
+            if dest.exists():
+                with open(dest, "rb") as f:
+                    cols[2].download_button("\u2b07 CSV", f, file_name=tool.canonical,
+                                            mime="text/csv", use_container_width=True,
+                                            key=f"dl_result_{tool.key}")
+            else:
+                cols[2].caption("Collect first")
+
+    st.divider()
+    _, col_proceed = st.columns([3, 2])
+    with col_proceed:
+        st.button("\u27a1\ufe0f Proceed to Publication Figures", on_click=set_step,
+                  args=("14. Publication Figures",), use_container_width=True)
 
 # ---------------------------------------------------------
 # STEP 14: Publication Figures
