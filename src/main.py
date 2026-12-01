@@ -1,5 +1,6 @@
 import streamlit as st
 import os
+import re
 from pathlib import Path
 import json
 import base64
@@ -1193,6 +1194,30 @@ def run_batched_mhc(tool_name, input_fasta, output_dir, alleles, species="human"
     with open(status_file, "w") as f: f.write("completed")
     return True
 
+def build_peptide_protein_index(wanted=None):
+    """Project-scoped wrapper around proteins.build_peptide_protein_index.
+
+    Supplies this project's peptide.fasta and, when project_config.json records
+    one, the uploaded FragPipe workbook with the same species keywords step 1
+    filtered on -- so gene and description come from exactly the rows the run
+    was built from.
+    """
+    workbook, keywords = None, None
+    try:
+        if PROJECT_CONFIG.exists():
+            with open(PROJECT_CONFIG, "r") as f:
+                cfg = json.load(f)
+            src = safe_upload_path(UPLOAD_DIR, cfg.get("uploaded_filename", ""))
+            if src and src.exists() and src.suffix.lower() in (".xlsx", ".xls"):
+                workbook = src
+                keywords = cfg.get("selected_organisms_keywords", [])
+    except Exception:
+        pass
+    return proteins.build_peptide_protein_index(
+        PROJECT_PATH / "peptide.fasta", workbook=workbook,
+        keywords=keywords, wanted=wanted)
+
+
 def generate_mhc_filtered_sets(binding_types, mhc_tools, use_promiscuity, promiscuity_threshold):
     """
     Parses NetMHC(II)pan JSON results to generate separate SB, WB, and NB
@@ -1258,17 +1283,11 @@ def generate_mhc_filtered_sets(binding_types, mhc_tools, use_promiscuity, promis
         st.warning("No peptides matched the selected criteria.")
         return False
 
-    # 3. Get original headers for the final peptides
-    peptide_to_header = {}
-    pep_fasta_path = PROJECT_PATH / "peptide.fasta"
-    if pep_fasta_path.exists():
-        with open(pep_fasta_path, 'r') as f:
-            curr_h = None
-            for line in f:
-                line = line.strip()
-                if line.startswith(">"): curr_h = line[1:]
-                elif curr_h and line in peptide_data: peptide_to_header[line] = curr_h
-    
+    # 3. Get original headers -- and the protein each peptide came from
+    pep_index = build_peptide_protein_index(wanted=set(peptide_data))
+    peptide_to_header = {pep: rec["headers"][0]
+                         for pep, rec in pep_index.items() if rec["headers"]}
+
     def write_pep_fasta(pep_set, filename):
         if not pep_set: return 0
         path = INTERMEDIATE_DIR / filename
@@ -1333,8 +1352,26 @@ def generate_mhc_filtered_sets(binding_types, mhc_tools, use_promiscuity, promis
         
         levels = [lvl for lvl, p_set in [("SB", sb_peps), ("WB", wb_peps), ("NB", nb_peps)] if pep in p_set]
         
+        # Carry the source protein across. Without these columns the summary
+        # names a peptide and nothing else, so there was no way to get from a
+        # strong binder back to the protein it came out of without re-deriving
+        # the mapping by hand from peptide.fasta.
+        ann = pep_index.get(pep, {})
+        # UniProt_ID is the accession the rest of the pipeline is keyed on, so
+        # this CSV joins straight onto the DeepLoc, DeepTMHMM and Vaxign-ML
+        # results. Header_Accession is what NetMHC itself saw, and differs
+        # wherever FragPipe's "Mapped Proteins" overrode the protein column.
+        uniprot = ann.get("uniprot_ids", [])
+        header_acc = ann.get("accessions", [])
         summary_rows.append({
             "Peptide": pep,
+            "UniProt_ID": "; ".join(uniprot),
+            "Header_Accession": "; ".join(header_acc) if header_acc != uniprot else "",
+            "Entry_Name": "; ".join(ann.get("entries", [])),
+            "Gene": "; ".join(ann.get("genes", [])),
+            "Protein_Description": "; ".join(ann.get("descriptions", [])),
+            "FASTA_Header": "; ".join(ann.get("headers", [])),
+            "N_Source_Proteins": len(ann.get("proteins", [])),
             "Binding_Levels": ", ".join(levels),
             "SB_Allele_Count": len(data['SB_alleles']),
             "SB_Allele_List": ", ".join(sorted(data['SB_alleles'])),
@@ -2596,20 +2633,56 @@ elif step == "5. DeepLoc2":
                                 df_filtered = df_filtered.drop(columns=['S.No.'])
                             df_filtered.insert(0, 'S.No.', range(1, 1 + len(df_filtered)))
                             
-                            display_cols = ['Peptide', count_col, list_col]
+                            # Show the source protein alongside the peptide.
+                            # Older summary files have no annotation columns, so
+                            # only include the ones this file actually has.
+                            display_cols = ['Peptide']
+                            display_cols += [c for c in ('UniProt_ID', 'Entry_Name', 'Gene')
+                                             if c in df_filtered.columns]
+                            display_cols += [count_col, list_col]
                             if 'S.No.' in df_filtered.columns:
                                 display_cols.insert(0, 'S.No.')
-                            
+
                             df_display = df_filtered[display_cols].rename(columns={count_col: 'Binding Events', list_col: 'Alleles'})
                             st.dataframe(df_display, use_container_width=True, hide_index=True)
+                            if 'UniProt_ID' not in df_filtered.columns:
+                                st.caption(
+                                    "This summary predates the UniProt annotation. "
+                                    "Re-run **Generate Filtered Files** to add "
+                                    "UniProt ID, entry name, gene and description."
+                                )
                         else:
                             st.info(f"No peptides found for the '{filter_choice}' category with the selected criteria.")
                     else:
                         st.warning(f"Summary file is missing required columns for '{filter_choice}'. Please regenerate the files.")
 
-                    # Keep the download button for the full summary
+                    # Downloads: the annotated table, the matching peptide
+                    # FASTA (original headers, so the accession travels with
+                    # the sequence) and the proteins those peptides came from.
+                    level_tag = {"Strong Binders (SB)": "SB",
+                                 "Weak Binders (WB)": "WB",
+                                 "Non-Binders (NB)": "NB"}[filter_choice]
+                    d1, d2, d3 = st.columns(3)
                     with open(summary_file, "rb") as f:
-                        st.download_button("📥 Download Full Summary CSV", f, file_name="mhc_binding_summary.csv", mime="text/csv")
+                        d1.download_button("📥 Summary CSV", f,
+                                           file_name="mhc_binding_summary.csv",
+                                           mime="text/csv", use_container_width=True)
+                    pep_fa = INTERMEDIATE_DIR / "inputs" / f"{level_tag}_peptides.fasta"
+                    if pep_fa.exists():
+                        with open(pep_fa, "rb") as f:
+                            d2.download_button(f"🧬 {level_tag} peptides FASTA", f,
+                                               file_name=pep_fa.name, mime="text/plain",
+                                               use_container_width=True)
+                    else:
+                        d2.caption(f"No {level_tag}_peptides.fasta yet")
+                    prot_fa = INTERMEDIATE_DIR / "inputs" / f"{level_tag}_proteins.fasta"
+                    if prot_fa.exists():
+                        with open(prot_fa, "rb") as f:
+                            d3.download_button(f"🧬 {level_tag} proteins FASTA", f,
+                                               file_name=prot_fa.name, mime="text/plain",
+                                               use_container_width=True)
+                    else:
+                        d3.caption(f"No {level_tag}_proteins.fasta yet")
     
     # --- DeepLoc2 Execution (Conditional) ---
     if can_proceed:

@@ -601,3 +601,122 @@ class Experiment:
 
         except Exception as e:
             return False, f"Vaxign Failed: {e}"
+
+
+# Headers in peptide.fasta are written by generate_peptide_fasta below as
+# "<protein column value>pep<n>", e.g. "sp|O75822|EIF3J_HUMANpep1". The UniProt
+# accession is therefore already sitting in every header -- the MHC binder
+# summary just never carried it across, so that CSV named peptides with no way
+# to tell which protein each one came from.
+_PEP_HEADER_SUFFIX = re.compile(r"pep\d+$")
+
+
+def split_fragpipe_header(header):
+    """'sp|O75822|EIF3J_HUMANpep1' -> ('sp|O75822|EIF3J_HUMAN', 'O75822', 'EIF3J_HUMAN')."""
+    protein = _PEP_HEADER_SUFFIX.sub("", str(header).strip())
+    accession, entry = "", ""
+    parts = protein.split("|")
+    if len(parts) >= 3:
+        accession, entry = parts[1].strip(), parts[2].strip()
+    elif len(parts) == 2:
+        accession = parts[1].strip()
+    else:
+        accession = protein
+    return protein, accession, entry
+
+
+def build_peptide_protein_index(pep_fasta, workbook=None, keywords=None, wanted=None):
+    """Map each peptide to the protein(s) it came from, for annotating results.
+
+    peptide.fasta is the authority for what was actually submitted to NetMHC,
+    and its headers already carry the accession. `workbook` (the uploaded
+    FragPipe file) is then used, when given and readable, to add gene and
+    description -- the columns that only exist upstream.
+
+    A peptide can legitimately map to more than one protein, because
+    generate_peptide_fasta de-duplicates per protein rather than globally, so
+    every field is a list; callers join them for display.
+
+    `wanted`, if given, restricts the index to that set of peptide sequences.
+    """
+    pep_fasta = Path(pep_fasta)
+    index = {}
+
+    if pep_fasta.exists():
+        header = None
+        with open(pep_fasta, "r") as f:
+            for line in f:
+                line = line.strip()
+                if line.startswith(">"):
+                    header = line[1:]
+                elif line and header:
+                    if wanted is not None and line not in wanted:
+                        continue
+                    protein, accession, entry = split_fragpipe_header(header)
+                    rec = index.setdefault(line, {"headers": [], "proteins": [],
+                                                  "accessions": [], "entries": [],
+                                                  "genes": [], "descriptions": [],
+                                                  "uniprot_ids": []})
+                    if header not in rec["headers"]:
+                        rec["headers"].append(header)
+                    for key, val in (("proteins", protein),
+                                     ("accessions", accession),
+                                     ("entries", entry)):
+                        if val and val not in rec[key]:
+                            rec[key].append(val)
+
+    # Optional enrichment: gene and description live only in the workbook.
+    # Annotation is a bonus, so a failure here must never take the caller's
+    # summary down with it.
+    if workbook:
+        try:
+            df, _logs, _stats = load_and_filter_fragpipe(Path(workbook), keywords or [])
+            if df is not None and not df.empty:
+                pep_col = next((c for c in df.columns
+                                if "peptide" in c and "seq" in c), None)
+                gene_col = next((c for c in df.columns if c.strip() == "gene"), None)
+                desc_col = next((c for c in df.columns if "description" in c), None)
+                # load_and_filter_fragpipe collapses the workbook to one row
+                # per UniProtID and hangs every peptide of that protein off
+                # Initial_Peptides. Reading only the single peptide column
+                # therefore annotates one peptide per protein -- 635 of 1369 on
+                # the human run -- and leaves the rest blank. Walk the list.
+                for _, row in df.iterrows():
+                    peps = row.get("Initial_Peptides")
+                    if not isinstance(peps, (list, tuple, set)):
+                        peps = [row[pep_col]] if pep_col else []
+                    fields = []
+                    for col, key in ((gene_col, "genes"),
+                                     (desc_col, "descriptions"),
+                                     ("UniProtID", "uniprot_ids")):
+                        if not col or col not in df.columns:
+                            continue
+                        val = str(row.get(col, "")).strip()
+                        if val and val.lower() != "nan":
+                            fields.append((key, val))
+                    if not fields:
+                        continue
+                    for pep in peps:
+                        rec = index.get(str(pep).strip())
+                        if not rec:
+                            continue
+                        for key, val in fields:
+                            if val not in rec[key]:
+                                rec[key].append(val)
+        except Exception:
+            pass
+
+    # extract_uniprot above resolves 'mapped proteins' ahead of the main protein
+    # column, but generate_peptide_fasta writes the main protein column into the
+    # peptide header. On the 1369-peptide human run those two disagree for 106
+    # rows, so the accession in a peptide's header can name a protein that was
+    # never fetched, while the protein that WAS fetched appears in no header.
+    # uniprot_ids therefore holds the downstream key -- the one that joins to
+    # proteins.fasta, DeepLoc, DeepTMHMM and Vaxign-ML results -- and accessions
+    # holds what NetMHC actually saw. Where there is no workbook to consult they
+    # are the same thing.
+    for rec in index.values():
+        if not rec["uniprot_ids"]:
+            rec["uniprot_ids"] = list(rec["accessions"])
+
+    return index
