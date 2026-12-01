@@ -104,8 +104,14 @@ skip() { printf '%s' "$1"; return 77; }
 # comment, not one of the banner rules these tools like to print. A check
 # reports this when it has nothing better, so a failure says something.
 veda::_last_line() {
-    grep -viE '^[[:space:]]*$|^[[:space:]]*#|^[=-]{5,}$' "$1" 2>/dev/null \
-        | tail -1 | cut -c1-160
+    local line
+    line=$(grep -viE '^[[:space:]]*$|^[[:space:]]*#|^[=-]{5,}$' "$1" 2>/dev/null | tail -1)
+    # GibbsCluster writes a log in which EVERY line is a #-comment, so the
+    # filter above leaves nothing and the caller reported "clustered nothing:"
+    # with no reason after the colon at all. A commented reason beats a blank
+    # one: fall back to the last non-blank line, whatever it looks like.
+    [[ -n "$line" ]] || line=$(grep -vE '^[[:space:]]*$' "$1" 2>/dev/null | tail -1)
+    printf '%s' "${line:0:160}"
 }
 
 # --- fixtures ---------------------------------------------------------------
@@ -468,8 +474,13 @@ veda::_t_gibbs() {
     ds=$(find "$out" -name '*.ds.out' -print -quit 2>/dev/null)
     [[ -n "$ds" ]] || { echo "wrote no cluster file: $(veda::_last_line "$log")"; return 1; }
 
-    # A data row starts with the group number; the single header line does not.
-    rows=$(grep -cE '^[[:space:]]*[0-9]' "$ds" 2>/dev/null || true)
+    # EVERY line of a .ds.out starts with a literal "G", the header included
+    # ("G Gn  Num   Sequence  Core ..."). What marks a data row is the group
+    # NUMBER in the second column, so the digit has to be anchored after that
+    # G. Matching a leading digit counted zero rows on a flawless run -- and
+    # the check only looked correct while the tool was genuinely broken, so
+    # the first install that fixed the tool was the one that exposed this.
+    rows=$(grep -cE '^G[[:space:]]+[0-9]' "$ds" 2>/dev/null || true)
     if (( rows == 0 )); then
         local miss
         miss=$(grep -oE 'Unable to open\(r\) file [^ ]+' "$log" | head -1 || true)

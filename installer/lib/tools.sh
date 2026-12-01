@@ -47,6 +47,18 @@ veda::tools_install() {
         veda::_tool_one "$id" "$kind" "$dir" "$sentinel" "$source" "$help" "$label"
     done <"$manifest"
 
+    # DeepLoc 2.1 is pip-installed into veda-ui, but its package only exists
+    # once THIS stage has unpacked the licence-gated bundle -- and this stage
+    # runs after envs. So on a machine whose resources/tools/ was already
+    # populated the envs stage found deeploc2_package and installed it, while
+    # on a genuinely fresh checkout it found nothing: DeepLoc was skipped
+    # every time, leaving one WARN in the log and a greyed-out step 11.
+    # Install it here, where both the environment and the package exist.
+    if [[ -f "$VEDA_TOOLS_DIR/deeploc-2.1.All/deeploc2_package/setup.py" ]] \
+       && [[ -x "$(env_python veda-ui)" ]]; then
+        veda::_envs_install_deeploc
+    fi
+
     veda::_tools_summary
 }
 
