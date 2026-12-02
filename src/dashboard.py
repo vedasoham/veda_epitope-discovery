@@ -28,12 +28,12 @@ def _data():
     This module bound DATA_DIR at import time, which was correct when the app
     worked on one flat project folder. Runs made that wrong: the dashboard and
     the figures have to follow whichever run the user opened, so the directory
-    is resolved per call. Imported inside the function because backend.runs
+    is resolved per call. Imported inside the function because backend.projects
     reads Streamlit session state, and this module is imported before there is
     one.
     """
-    from backend import runs as _runs
-    return _runs.active_dir()
+    from backend import projects as _projects
+    return _projects.active_dir()
 
 
 # =============================================================================
@@ -113,7 +113,7 @@ def render_figure_downloads(fig, slug, width=800, height=600, key=None):
     connection the first time it is opened.
     """
     key = key or slug
-    c1, c2, c3, c4, c5 = st.columns([1, 1.3, 1, 1, 1])
+    c0, c1, c2, c3, c4, c5 = st.columns([1.25, 1, 1.3, 1, 1, 1])
 
     try:
         html = fig.to_html(include_plotlyjs="cdn", full_html=True).encode("utf-8")
@@ -121,7 +121,32 @@ def render_figure_downloads(fig, slug, width=800, height=600, key=None):
                            mime="text/html", key=f"dl_{key}_html",
                            use_container_width=True)
     except Exception as exc:
+        html = None
         c1.caption(f"HTML failed: {exc}")
+
+    # A download_button hands the file to the browser, which puts it wherever
+    # the browser is configured to -- not in the project. This writes it into
+    # the project's own figures/ folder instead, so a project directory ends
+    # up holding everything that came out of it.
+    if c0.button("Save to project", key=f"save_{key}",
+                 use_container_width=True,
+                 help="Write this figure into the project's figures/ folder"):
+        try:
+            from backend import projects as _projects
+            out_dir = _data() / _projects.FIGURES_SUBDIR
+            out_dir.mkdir(parents=True, exist_ok=True)
+            written = []
+            if html is not None:
+                (out_dir / f"{slug}.html").write_bytes(html)
+                written.append(f"{slug}.html")
+            if kaleido_available():
+                payload = pio.to_image(fig, format="png", width=int(width),
+                                       height=int(height), scale=PUB_SCALE)
+                (out_dir / f"{slug}_{EXPORT_DPI}dpi.png").write_bytes(payload)
+                written.append(f"{slug}_{EXPORT_DPI}dpi.png")
+            st.success(f"Saved {', '.join(written)} to `{out_dir}`")
+        except Exception as exc:
+            st.error(f"Could not save into the project: {exc}")
 
     if not kaleido_available():
         c2.caption(f"📷 icon → {int(width)*PUB_SCALE}×{int(height)*PUB_SCALE} px PNG")

@@ -8,6 +8,7 @@ import time
 import pandas as pd
 import shutil
 import zipfile
+import socket
 import sys
 import subprocess
 import math
@@ -28,7 +29,7 @@ from backend import veda_log
 from backend.workers import vaxign_worker, deeploc_worker, gibbscluster_worker
 import dashboard
 import ui
-from backend import runs as runs_mod
+from backend import projects as projects_mod
 
 # -----------------------------
 # Streamlit Configuration
@@ -661,60 +662,104 @@ if 'is_refetching' not in st.session_state:
 if 'refetch_seq_cache' not in st.session_state:
     st.session_state['refetch_seq_cache'] = {}
 
+# Session restore and the open project
 # -----------------------------
-# Resource Monitor (Top Right / Top Area)
-# -----------------------------
-# Only on a step page: on the home page the chooser should be the first thing
-# on screen, not a collapsed panel of CPU gauges.
-if runs_mod.current_view() == "pipeline":
-    render_resource_monitor()
+def _restore_session():
+    """Work out which project this page view is for.
 
-# -----------------------------
-# Main App Logic
-# -----------------------------
-def _apply_deep_link():
-    """`?run=<slug>&step=<label>` opens that run at that step; `?view=home`
-    forces the home page.
+    Streamlit keeps session state per websocket connection, and a browser
+    refresh opens a new one -- so a reload dropped the open project and
+    bounced the user back to the chooser, mid-run. Two things prevent that:
 
-    Streamlit has no router, so a page cannot otherwise be linked to, which
-    makes a step page unreachable by anything but a click -- bookmarks,
-    a message to a colleague, and the screenshot script in tools/ all need
-    this. Applied once per distinct parameter set: after that the sidebar owns
-    the current step, or every rerun would snap back to the link's step and
-    the radio would be unusable.
+      * every navigation writes the project and step into the URL, so a
+        refresh carries them and the page comes back exactly as it was. It
+        also makes a step linkable, which Streamlit otherwise has no way to
+        do: no bookmark, no message to a colleague, no screenshot script.
+
+      * failing that -- a bare http://localhost:8501 typed fresh -- the
+        registry's `last_active` reopens the project that was in progress.
+        `?view=home` suppresses it, so Home is still reachable.
+
+    The URL is applied once per distinct parameter set. After that the
+    sidebar owns the current step, or every rerun would snap back.
     """
     try:
         params = st.query_params
     except Exception:
-        return
-    slug = params.get("run")
+        params = {}
+
+    pid = params.get("p")
     view = params.get("view")
-    if not slug and not view:
-        return
-    token = f"{view or ''}|{slug or ''}|{params.get('step', '')}"
-    if st.session_state.get("_veda_deeplink") == token:
-        return
-    st.session_state["_veda_deeplink"] = token
-
-    if view == "home" and not slug:
-        runs_mod.go_home()
-        return
-    run = runs_mod.find_run(runs_mod.data_root(), slug)
-    if run is None:
-        return
     step = params.get("step")
-    runs_mod.open_run(run, step if step in runs_mod.STEP_LABELS else None)
+
+    if pid or view:
+        token = f"{view or ''}|{pid or ''}|{step or ''}"
+        if st.session_state.get("_veda_link") != token:
+            st.session_state["_veda_link"] = token
+            if view == "home" and not pid:
+                projects_mod.go_home()
+                return
+            rec = projects_mod.get(projects_mod.app_state(), pid)
+            if rec is not None:
+                projects_mod.open_project(
+                    rec, step if step in projects_mod.STEP_LABELS else None)
+                return
+
+    # Nothing in the URL and nothing open yet: resume where the user was.
+    if (not view and projects_mod.active_record() is None
+            and not st.session_state.get("_veda_restored")):
+        st.session_state["_veda_restored"] = True
+        registry = projects_mod.app_state()
+        last = registry.get("last_active")
+        rec = projects_mod.get(registry, last) if last else None
+        if rec is not None and rec.get("status") != "archived":
+            projects_mod.open_project(rec)
 
 
-_apply_deep_link()
+def _sync_url():
+    """Keep the address bar in step with where the user is.
 
-# Which run the app is reading and writing. Streamlit re-executes this script
-# on every interaction, so the active run is resolved from session state here
-# rather than held in a global -- and active_dir() falls back to data/ itself,
-# which is what every path below meant before runs existed.
-ACTIVE_RUN = runs_mod.active_run()
-PROJECT_PATH = runs_mod.active_dir()
-PROJECT_PATH.mkdir(parents=True, exist_ok=True)
+    Written after the page has been decided, not before, so it records the
+    result of this run rather than racing it.
+    """
+    try:
+        if projects_mod.current_view() == "pipeline":
+            rec = projects_mod.active_record()
+            if rec is not None:
+                st.query_params.from_dict({
+                    "p": rec["id"],
+                    "step": st.session_state.get("pipeline_step_radio",
+                                                 "1. Upload & Filter"),
+                })
+                return
+        st.query_params.from_dict({"view": "home"})
+    except Exception:
+        pass
+
+
+_restore_session()
+
+VIEW = projects_mod.current_view()
+ACTIVE = projects_mod.active_record()
+
+# Where the app reads and writes: the open project's own folder, wherever the
+# user put it. Resolved on every rerun because Streamlit re-executes the whole
+# script, and falls back to the install's data/ when nothing is open.
+PROJECT_PATH = projects_mod.active_dir()
+
+# Hold the project while it is open, and notice if another tab holds it. The
+# heartbeat is refreshed on each rerun; a lock with no heartbeat for three
+# minutes is treated as abandoned.
+LOCK_CLASH = None
+if ACTIVE is not None and PROJECT_PATH.is_dir():
+    LOCK_CLASH = projects_mod.held_elsewhere(PROJECT_PATH, projects_mod.session_id())
+    projects_mod.acquire_lock(PROJECT_PATH, projects_mod.session_id())
+
+# Only on a step page: on the home page the chooser should be the first thing
+# on screen, not a collapsed panel of CPU gauges.
+if VIEW == "pipeline":
+    render_resource_monitor()
+
 
 # Open the activity log and record what this machine looks like. Streamlit
 # re-executes this script on every interaction, so init_session is idempotent;
@@ -743,6 +788,15 @@ def launch_background_worker(status_file, stop_signal_file, func, *args, **kwarg
     path. That used to print to the server's stdout and nowhere else, so a
     step could report failure with no reason recoverable from disk.
     """
+    # Every step goes through here, so this is the one place a space check
+    # covers all twelve. It warns and continues rather than blocking: only
+    # the user knows whether the step about to run needs the room.
+    _space = projects_mod.space_warning(PROJECT_PATH)
+    if _space:
+        st.warning(_space, icon="\U0001F4BE")
+        veda_log.warn("disk", "low_space", path=str(PROJECT_PATH),
+                      message=_space)
+
     status_file.parent.mkdir(parents=True, exist_ok=True)
     with open(status_file, "w") as f: f.write(f"running:{os.getpid()}")
     if stop_signal_file.exists(): stop_signal_file.unlink()
@@ -1469,31 +1523,40 @@ def generate_mhc_filtered_sets(binding_types, mhc_tools, use_promiscuity, promis
     return True
 
 # Sidebar Navigation
-VIEW = runs_mod.current_view()
-
 with st.sidebar:
     st.markdown(ui.sidebar_brand(), unsafe_allow_html=True)
 
     if st.button("\u2302  Home", key="veda_go_home", use_container_width=True,
-                 help="Back to the run chooser"):
-        runs_mod.go_home()
+                 help="Back to the project chooser"):
+        projects_mod.go_home()
         safe_rerun()
 
-    if ACTIVE_RUN is not None:
-        st.markdown('<div class="veda-eyebrow">Active run</div>',
+    if ACTIVE is not None:
+        st.markdown('<div class="veda-eyebrow">Open project</div>',
                     unsafe_allow_html=True)
-        st.markdown(ui.run_card(ACTIVE_RUN), unsafe_allow_html=True)
+        _warn = projects_mod.space_warning(PROJECT_PATH)
+        st.markdown(ui.project_card(ACTIVE, warning=_warn),
+                    unsafe_allow_html=True)
+        if LOCK_CLASH:
+            st.warning(
+                f"Also open in another window since "
+                f"{LOCK_CLASH.get('since', 'recently')}"
+                + (f" on {LOCK_CLASH.get('host')}"
+                   if LOCK_CLASH.get("host") != socket.gethostname() else "")
+                + ". Running a step from both will interleave writes into the "
+                  "same folder.",
+                icon="\u26a0\ufe0f")
 
     if VIEW == "pipeline":
         st.markdown('<div class="veda-eyebrow">Pipeline</div>',
                     unsafe_allow_html=True)
         # Per-step icons and status, baked into CSS because st.radio option
         # labels are plain text. ui.step_styles explains the nth-child rules.
-        st.markdown(ui.step_styles(ui.statuses_for(ACTIVE_RUN)),
+        st.markdown(ui.step_styles(ui.statuses_for(PROJECT_PATH)),
                     unsafe_allow_html=True)
         step = st.radio(
             "Pipeline Steps",
-            runs_mod.STEP_LABELS,
+            projects_mod.STEP_LABELS,
             key="pipeline_step_radio",
             label_visibility="collapsed",
             # Streamlit renders option labels as Markdown, and "1. " at the
@@ -1503,6 +1566,22 @@ with st.sidebar:
             # values, which the `step == "..."` branches below compare against.
             format_func=lambda s: s.replace(". ", r"\. ", 1),
         )
+
+        if ACTIVE.get("status") != "finished":
+            if st.button("Mark project finished", key="veda_mark_done",
+                         use_container_width=True,
+                         help="A project that deliberately skips tools is "
+                              "finished before 12 of 12"):
+                projects_mod.mark_finished(projects_mod.app_state(),
+                                           ACTIVE["id"])
+                safe_rerun()
+        else:
+            st.caption("\u2713 Marked finished")
+            if st.button("Reopen project", key="veda_unmark_done",
+                         use_container_width=True):
+                projects_mod.mark_finished(projects_mod.app_state(),
+                                           ACTIVE["id"], finished=False)
+                safe_rerun()
     else:
         # On the home page there is no step to be on. The chain of
         # `step == "..."` branches below matches nothing, and the home block
@@ -1556,35 +1635,85 @@ with st.sidebar:
         st.caption(f"Written to `{_logs['dir']}`")
 
 # ---------------------------------------------------------
-# HOME: open a run, start one, or go to results
+# HOME: choose a project, or make one
 # ---------------------------------------------------------
-# Reached whenever no run is open. st.stop() below ends the script run, so the
-# twelve step blocks that follow are never evaluated on the home page -- they
-# all assume a run directory to read.
+# Reached whenever no project is open. st.stop() at the end ends the script
+# run, so the fourteen step blocks below are never evaluated here -- they all
+# assume a project directory to read.
 if VIEW == "home":
-    _all_runs = runs_mod.list_runs(runs_mod.data_root())
-    _unfinished = [r for r in _all_runs if r.status() != "complete"]
-    _with_output = [r for r in _all_runs if r.has_results()]
+    # Re-read the registry from disk and bring every cached stage back in line
+    # with what is actually in each folder. Done on every draw of this page,
+    # as asked: a progress bar that disagrees with the directory is worse than
+    # no progress bar.
+    REGISTRY = projects_mod.reload_app_state()
+    projects_mod.refresh(REGISTRY)
+
+    _all = list(REGISTRY.get("projects", []))
+    _archived = [r for r in _all if r.get("status") == "archived"]
+    _visible = [r for r in _all if r.get("status") != "archived"]
+    _missing = [r for r in _visible if projects_mod.moved_away(r)]
+    _ongoing = [r for r in _visible
+                if r.get("status") != "finished" and r not in _missing]
+    _with_output = [r for r in _visible
+                    if (r.get("stage") or {}).get("has_results")
+                    and r not in _missing]
+
     _panel = st.session_state.get("veda_home_panel")
+    if not _all:
+        # First run: there is nothing to open, so go straight to the one
+        # thing that can be done rather than showing two dead buttons.
+        _panel = "new"
 
     st.markdown(ui.home_lead(), unsafe_allow_html=True)
+    st.markdown(ui.counters_line(REGISTRY), unsafe_allow_html=True)
 
+    # --- projects whose data is no longer where they say -------------------
+    # Shown before anything else: it is the only state the user must act on.
+    for _m in _missing:
+        with st.container(border=True):
+            st.warning(
+                f"**{_m.get('name')}** had results, but nothing is at "
+                f"`{_m.get('directory')}` any more. If you moved the folder, "
+                f"give its new location.", icon="\U0001F4C1")
+            _c1, _c2 = st.columns([4, 1.2])
+            with _c1:
+                _newdir = st.text_input(
+                    "New location", key=f"veda_reloc_{_m['id']}",
+                    placeholder=_m.get("directory", ""),
+                    label_visibility="collapsed")
+            with _c2:
+                if st.button("Update", key=f"veda_relocbtn_{_m['id']}",
+                             type="primary", use_container_width=True):
+                    try:
+                        _rec, _info = projects_mod.relocate(
+                            REGISTRY, _m["id"], _newdir)
+                        st.success(
+                            f"Found {_info['done']} of {_info['total']} steps "
+                            f"at {_rec['directory']}.")
+                        safe_rerun()
+                    except projects_mod.ProjectError as _e:
+                        st.error(str(_e))
+            if st.button("Remove from the list instead",
+                         key=f"veda_relocdrop_{_m['id']}"):
+                projects_mod.remove(REGISTRY, _m["id"])
+                safe_rerun()
+
+    # --- the three ways in -------------------------------------------------
     _counts = {
-        "open": (f"{len(_unfinished)} unfinished" if _unfinished else "none yet",
-                 not _unfinished),
+        "open": (f"{len(_ongoing)} unfinished" if _ongoing else "none yet",
+                 not _ongoing),
         "new": ("", False),
-        "results": (f"{len(_with_output)} with output" if _with_output else "none yet",
-                    not _with_output),
+        "results": (f"{len(_with_output)} with output" if _with_output
+                    else "none yet", not _with_output),
     }
-
-    _cols = st.columns(3, gap="large")
+    _cols = st.columns(3, gap="medium")
     for _col, (_key, _icon, _title, _body) in zip(_cols, ui.HOME_CARDS):
         with _col:
             with st.container(border=True):
                 _ctext, _cempty = _counts[_key]
                 st.markdown(ui.home_card(_icon, _title, _body, _ctext, _cempty),
                             unsafe_allow_html=True)
-                _blocked = ((_key == "open" and not _unfinished)
+                _blocked = ((_key == "open" and not _ongoing)
                             or (_key == "results" and not _with_output))
                 if st.button(_title, key=f"veda_home_{_key}",
                              use_container_width=True,
@@ -1595,65 +1724,186 @@ if VIEW == "home":
 
     st.markdown("")
 
-    if _panel == "open" and _unfinished:
-        st.markdown("#### Unfinished runs")
-        for _r in _unfinished:
+    def _project_actions(rec, prefix):
+        """Rename, duplicate, archive and delete, for one project."""
+        with st.expander("Manage", expanded=False):
+            _n1, _n2 = st.columns([4, 1.2])
+            with _n1:
+                _newname = st.text_input("Name", value=rec.get("name", ""),
+                                         key=f"{prefix}_name_{rec['id']}")
+            with _n2:
+                st.markdown("<div style='height:1.72rem'></div>",
+                            unsafe_allow_html=True)
+                if st.button("Rename", key=f"{prefix}_ren_{rec['id']}",
+                             use_container_width=True):
+                    try:
+                        projects_mod.rename(REGISTRY, rec["id"], _newname)
+                        safe_rerun()
+                    except projects_mod.ProjectError as _e:
+                        st.error(str(_e))
+
+            st.divider()
+            st.caption(
+                "**Duplicate** copies the project's settings into a new folder "
+                "so the same input can be re-run with different parameters. "
+                "Tool output is left behind unless you ask for it — a "
+                "finished project's folder can be tens of gigabytes, and "
+                "copied output would read as progress already made.")
+            _d1, _d2 = st.columns([2, 2])
+            with _d1:
+                _dupname = st.text_input(
+                    "New name", value=f"{rec.get('name','')} (copy)",
+                    key=f"{prefix}_dupname_{rec['id']}")
+            with _d2:
+                _dupdir = st.text_input(
+                    "New folder", placeholder="/path/to/new/folder",
+                    key=f"{prefix}_dupdir_{rec['id']}")
+            _copy = st.checkbox("Copy the tool output too",
+                                key=f"{prefix}_dupdata_{rec['id']}")
+            if st.button("Duplicate", key=f"{prefix}_dup_{rec['id']}"):
+                try:
+                    _new = projects_mod.duplicate(
+                        REGISTRY, rec["id"], _dupname, _dupdir,
+                        copy_data=_copy)
+                    st.success(f"Created “{_new['name']}”.")
+                    safe_rerun()
+                except projects_mod.ProjectError as _e:
+                    st.error(str(_e))
+
+            st.divider()
+            _a1, _a2 = st.columns(2)
+            with _a1:
+                if st.button("Archive", key=f"{prefix}_arch_{rec['id']}",
+                             use_container_width=True,
+                             help="Hide it from these lists. Nothing is deleted."):
+                    projects_mod.archive(REGISTRY, rec["id"])
+                    safe_rerun()
+            with _a2:
+                if rec.get("status") == "finished":
+                    if st.button("Reopen", key=f"{prefix}_reopen_{rec['id']}",
+                                 use_container_width=True):
+                        projects_mod.mark_finished(REGISTRY, rec["id"],
+                                                   finished=False)
+                        safe_rerun()
+                elif st.button("Mark finished", key=f"{prefix}_fin_{rec['id']}",
+                               use_container_width=True):
+                    projects_mod.mark_finished(REGISTRY, rec["id"])
+                    safe_rerun()
+
+            st.divider()
+            _wipe = st.checkbox(
+                f"Also delete the folder `{rec.get('directory','')}` and "
+                "everything in it",
+                key=f"{prefix}_wipe_{rec['id']}")
+            _typed = st.text_input(
+                f"Type the project name to confirm removal",
+                key=f"{prefix}_confirm_{rec['id']}",
+                placeholder=rec.get("name", ""))
+            if st.button("Remove project", key=f"{prefix}_del_{rec['id']}"):
+                if _typed.strip() != rec.get("name", "").strip():
+                    st.error("The name typed does not match. Nothing removed.")
+                else:
+                    try:
+                        _gone = projects_mod.remove(
+                            REGISTRY, rec["id"], delete_files=_wipe)
+                        veda_log.event("project", "removed", project=rec["id"],
+                                       deleted_files=_gone)
+                        safe_rerun()
+                    except projects_mod.ProjectError as _e:
+                        st.error(str(_e))
+
+    def _project_list(records, action_label, step, prefix):
+        for _r in records:
             with st.container(border=True):
-                _c1, _c2 = st.columns([5, 1.1])
+                _c1, _c2 = st.columns([5, 1.2])
                 with _c1:
-                    st.markdown(ui.run_row(_r), unsafe_allow_html=True)
+                    st.markdown(ui.project_row(_r), unsafe_allow_html=True)
                 with _c2:
-                    if st.button("Resume", key=f"veda_resume_{_r.slug}",
+                    if st.button(action_label, key=f"{prefix}_go_{_r['id']}",
                                  type="primary", use_container_width=True):
-                        runs_mod.open_run(_r)
+                        projects_mod.open_project(_r, step)
                         st.session_state["veda_home_panel"] = None
                         safe_rerun()
+                _project_actions(_r, prefix)
+
+    # --- panels ------------------------------------------------------------
+    if _panel == "open" and _ongoing:
+        st.markdown("#### Unfinished projects")
+        _project_list(_ongoing, "Resume", None, "veda_open")
 
     elif _panel == "new":
-        st.markdown("#### Start a new run")
+        st.markdown("#### New project")
         with st.container(border=True):
-            _name = st.text_input(
-                "Name this run",
-                placeholder="e.g. Tau screen, replicate 2",
-                key="veda_new_run_name",
-            )
-            _c1, _c2 = st.columns([1.2, 4])
-            with _c1:
-                if st.button("Create & start", type="primary",
-                             use_container_width=True, key="veda_create_run"):
-                    _new = runs_mod.create_run(runs_mod.data_root(), _name)
-                    runs_mod.open_run(_new, "1. Upload & Filter")
-                    st.session_state["veda_home_panel"] = None
-                    veda_log.event("run", "created", run=_new.slug, label=_new.label)
-                    safe_rerun()
-            with _c2:
-                st.caption(
-                    "A folder is created under `data/runs/`. Existing runs are "
-                    "not touched, and an unnamed run is named after today's date."
-                )
+            if not _all:
+                st.info(
+                    "Nothing is set up yet. Give this analysis a name and say "
+                    "where its data should live — the folder is created "
+                    "if it does not exist, and everything the pipeline writes "
+                    "goes there.", icon="\U0001F4C1")
+            _n1, _n2 = st.columns([2, 3])
+            with _n1:
+                _name = st.text_input("Project name",
+                                      placeholder="e.g. Tau screen",
+                                      key="veda_new_name")
+            with _n2:
+                _suggest = str(Path.home() / "VEDA" /
+                               projects_mod.slugify(_name or "my-project"))
+                _dir = st.text_input("Data folder", placeholder=_suggest,
+                                     key="veda_new_dir")
+            st.caption(
+                f"Full path, e.g. `{_suggest}`. Put it on whichever disk has "
+                "the room — a run writes tens of megabytes of tables, and "
+                "the model downloads for DeepLoc and DeepTMHMM are several "
+                "gigabytes each.")
 
-    elif _panel == "results" and _with_output:
-        st.markdown("#### Runs with output")
-        for _r in _with_output:
-            with st.container(border=True):
-                _c1, _c2 = st.columns([5, 1.1])
-                with _c1:
-                    st.markdown(ui.run_row(_r), unsafe_allow_html=True)
-                with _c2:
-                    if st.button("Open", key=f"veda_view_{_r.slug}",
-                                 type="primary", use_container_width=True):
-                        runs_mod.open_run(_r, "13. Results")
+            _b1, _b2 = st.columns([1.4, 4])
+            with _b1:
+                if st.button("Create & start", type="primary",
+                             use_container_width=True, key="veda_create"):
+                    try:
+                        _rec, _adopted = projects_mod.create(
+                            REGISTRY, _name, _dir or _suggest)
+                        veda_log.event("project", "created",
+                                       project=_rec["id"],
+                                       directory=_rec["directory"])
+                        if _adopted:
+                            st.success(
+                                f"That folder already holds output from "
+                                f"{_rec['stage']['done']} steps — adopted "
+                                f"as “{_rec['name']}”.")
+                        projects_mod.open_project(
+                            _rec, None if _adopted else "1. Upload & Filter")
                         st.session_state["veda_home_panel"] = None
                         safe_rerun()
+                    except projects_mod.ProjectError as _e:
+                        st.error(str(_e))
+            with _b2:
+                _space = projects_mod.free_space(
+                    Path(_dir).parent if _dir else Path.home())
+                if _space:
+                    st.caption(
+                        f"{projects_mod.human_bytes(_space[0])} free there.")
 
-    elif not _all_runs:
-        st.info(
-            "No runs yet. Choose **Run Analysis** to create the first one \u2014 "
-            "an existing `data/` folder with pipeline output would also appear "
-            "here as a run."
-        )
+    elif _panel == "results" and _with_output:
+        st.markdown("#### Projects with output")
+        _project_list(_with_output, "Open", "13. Results", "veda_res")
 
+    # --- archived ----------------------------------------------------------
+    if _archived:
+        with st.expander(f"Archived ({len(_archived)})", expanded=False):
+            for _r in _archived:
+                _c1, _c2 = st.columns([5, 1.2])
+                with _c1:
+                    st.markdown(ui.project_row(_r), unsafe_allow_html=True)
+                with _c2:
+                    if st.button("Unarchive", key=f"veda_unarch_{_r['id']}",
+                                 use_container_width=True):
+                        projects_mod.archive(REGISTRY, _r["id"], archived=False)
+                        safe_rerun()
+
+    _sync_url()
     st.stop()
+
 
 # ---------------------------------------------------------
 # STEP 1: Upload & Filter
@@ -4205,3 +4455,9 @@ elif step == "14. Publication Figures":
     st.markdown(ui.step_header("14. Publication Figures", "Ten figures over the whole pipeline, each sized and downloadable on its own."),
                 unsafe_allow_html=True)
     dashboard.render_publication_figures()
+
+
+# The address bar is written last, once the page has been decided, so a
+# browser refresh comes back to this project and this step instead of the
+# chooser. The home block does its own call before st.stop().
+_sync_url()

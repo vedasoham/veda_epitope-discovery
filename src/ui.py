@@ -2,7 +2,7 @@
 
 Kept out of `main.py` because this is presentation only: it draws, and it
 returns what the user clicked. Nothing here touches a pipeline tool or a
-result file -- it reads a `backend.runs.Run` and nothing else.
+result file -- it reads a project record and nothing else.
 
 Two notes on the approach, since both look odd until you know why:
 
@@ -20,7 +20,7 @@ finished, so the status colours and ticks are baked into the rules by
 `step_styles` each time the script executes. It is a few hundred bytes.
 """
 
-from backend import runs as runs_mod
+from backend import projects as runs_mod
 
 # --- palette ---------------------------------------------------------------
 # The existing teal identity, kept. The old stylesheet mixed in a blue
@@ -335,28 +335,28 @@ def theme_css():
 /* ---------- home page ---------- */
 .veda-home-lead {{
   text-align: center;
-  max-width: 660px; margin: -.4rem auto 1.5rem auto;
-  color: var(--veda-muted); font-size: .94rem; line-height: 1.55;
+  max-width: 620px; margin: -.2rem auto 1.1rem auto;
+  color: var(--veda-muted); font-size: .86rem; line-height: 1.5;
 }}
 .veda-card {{
   text-align: center;
   padding: 4px 6px 2px 6px;
 }}
 .veda-card-icon {{
-  width: 58px; height: 58px; margin: 2px auto 14px auto;
-  border-radius: 17px;
+  width: 46px; height: 46px; margin: 2px auto 11px auto;
+  border-radius: 14px;
   background: linear-gradient(135deg, var(--veda-tint), #ffffff);
   border: 1px solid var(--veda-line);
   display: flex; align-items: center; justify-content: center;
   box-shadow: inset 0 1px 0 #fff, 0 10px 20px -14px rgba(15,61,58,.55);
 }}
 .veda-card-title {{
-  font-size: 1.04rem; font-weight: 700; color: var(--veda-ink);
-  margin-bottom: 6px;
+  font-size: .96rem; font-weight: 700; color: var(--veda-ink);
+  margin-bottom: 5px;
 }}
 .veda-card-body {{
-  font-size: .82rem; color: var(--veda-muted); line-height: 1.5;
-  min-height: 3.1rem;
+  font-size: .79rem; color: var(--veda-muted); line-height: 1.45;
+  min-height: 2.7rem;
 }}
 .veda-card-count {{
   display: inline-block; margin-bottom: 10px;
@@ -394,6 +394,28 @@ def theme_css():
 .veda-chip.done {{ color: #00695c; background: #d7f2ec; border-color: #a9e0d5; }}
 .veda-chip.progress {{ color: #9a5800; background: #fdf0d8; border-color: #f3d9a6; }}
 .veda-chip.empty {{ color: #51606f; background: #eef2f5; border-color: #dbe3e9; }}
+.veda-chip.missing {{ color: #9a2b2b; background: #fdeaea; border-color: #f3c0c0; }}
+
+/* a project's directory, shown wherever the project is */
+.veda-runcard-path, .veda-runrow-path {{
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: .615rem; color: var(--veda-muted);
+  margin-top: 5px; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap;
+  /* No direction:rtl here. It truncates from the left, which is what you
+     want for a long path -- but it also relocates the leading "/" to the
+     end, so /home/x/data was displayed as home/x/data/. */
+}}
+.veda-runcard-warn {{
+  margin-top: 7px; font-size: .64rem; line-height: 1.35;
+  color: #9a5800; background: #fdf4e3; border: 1px solid #f0dcb4;
+  border-radius: 6px; padding: 5px 7px;
+}}
+.veda-counters {{
+  text-align: center; color: var(--veda-muted);
+  font-size: .72rem; margin: 2px 0 14px 0;
+}}
+.veda-counters b {{ color: var(--veda-teal); font-weight: 700; }}
 
 /* ---------- step page header ---------- */
 .veda-steptitle {{
@@ -420,6 +442,46 @@ def theme_css():
   background: #f1f6f6; border: 1px solid var(--veda-line);
   border-radius: 999px; padding: 4px 11px;
 }}
+
+/* ---------- width and rhythm ----------
+   layout="wide" let every page stretch to the window, so on a 1600px screen
+   a line of body text ran the full width and the three home cards were
+   pulled into letterboxes. The column is capped and centred instead; wide
+   tables and the plotly figures still set their own width inside it. */
+.block-container {{
+  max-width: 1080px !important;
+  padding-top: 1.1rem !important;
+  padding-bottom: 3.5rem !important;
+}}
+
+/* The banner was 180px tall and repeated on all fifteen pages, pushing the
+   actual content below the fold on a laptop. Same design, less of it. */
+.main-header {{
+  min-height: 96px !important;
+  border-radius: 12px !important;
+  padding: 10px clamp(12px, 1.4vw, 22px) !important;
+  margin-bottom: 1.2rem !important;
+  box-shadow: 0 6px 16px -8px rgba(0, 121, 107, .45) !important;
+}}
+.main-header h1 {{
+  font-size: clamp(.78rem, 1.35vw, 1.3rem) !important;
+  letter-spacing: .5px !important;
+}}
+.IEL-logo {{
+  font-size: clamp(1rem, 1.6vw, 1.6rem) !important;
+  letter-spacing: 3.5px !important;
+  margin-bottom: 1px !important;
+}}
+.institute-logo {{
+  width: clamp(44px, 4.2vw, 62px) !important;
+  height: clamp(44px, 4.2vw, 62px) !important;
+  box-shadow: 0 2px 8px rgba(0,0,0,.35) !important;
+}}
+.right-logo {{
+  width: clamp(38px, 3.6vw, 54px) !important;
+  height: clamp(38px, 3.6vw, 54px) !important;
+}}
+.right-logo-container {{ gap: clamp(6px, .8vw, 12px) !important; }}
 
 /* Streamlit's own bordered container, themed to match */
 [data-testid="stVerticalBlockBorderWrapper"] {{
@@ -478,28 +540,14 @@ def _tick_uri(colour):
     return f"url('data:image/svg+xml,{markup}')"
 
 
-def statuses_for(run):
-    """Step label -> status, for the step list and the run card.
+def statuses_for(directory):
+    """Step label -> status, for the step list.
 
-    Steps 13 and 14 are views rather than work, so they are never "done";
-    they are "view" once there is something to look at and "pending" before.
+    Delegates to the registry, which derives it from what is on disk: the
+    cached stage in the registry is for listing many projects quickly, not
+    for drawing the page of the one that is open.
     """
-    if run is None:
-        return {label: "pending" for label in runs_mod.STEP_LABELS}
-    done = run.done_steps()
-    nxt = run.next_step()
-    out = {}
-    for label in runs_mod.STEP_LABELS:
-        if label in runs_mod.STEP_TOOL_KEY or label == "1. Upload & Filter":
-            if label in done:
-                out[label] = "done"
-            elif label == nxt:
-                out[label] = "active"
-            else:
-                out[label] = "pending"
-        else:
-            out[label] = "view" if run.has_results() else "pending"
-    return out
+    return runs_mod.statuses_for(directory)
 
 
 # --- sidebar ---------------------------------------------------------------
@@ -515,27 +563,34 @@ def sidebar_brand():
     )
 
 
-def run_card(run):
-    """The active run, its progress, and how far along it is."""
-    done, total = run.progress()
-    pct = int(round(100 * done / total)) if total else 0
-    status_text = {
-        "empty": "nothing run yet",
-        "in_progress": f"next: {run.next_step().split('. ', 1)[-1]}",
-        "complete": "all steps complete",
-    }[run.status()]
-    created = run.created
-    when = created.strftime("%d %b %Y") if created else "unknown date"
+def project_card(rec, warning=None):
+    """The open project: name, where its data is, and how far it has got."""
+    stage = rec.get("stage") or {}
+    done = int(stage.get("done", 0))
+    total = int(stage.get("total", 12)) or 12
+    pct = int(round(100 * done / total))
+    status = rec.get("status", "ongoing")
+    if status == "finished":
+        tail = "finished"
+    elif done == 0:
+        tail = "nothing run yet"
+    else:
+        tail = "next: " + str(stage.get("next", "")).split(". ", 1)[-1]
+    directory = str(rec.get("directory", ""))
+    warn = ""
+    if warning:
+        warn = (f'<div class="veda-runcard-warn">{_esc(warning)}</div>')
     return (
         '<div class="veda-runcard">'
-        f'<div class="veda-runcard-name" title="{_esc(run.label)}">{_esc(run.label)}</div>'
+        f'<div class="veda-runcard-name" title="{_esc(rec.get("name",""))}">'
+        f'{_esc(rec.get("name",""))}</div>'
         '<div class="veda-runcard-meta">'
-        f'<span class="veda-runcard-status">{_esc(status_text)}</span>'
+        f'<span class="veda-runcard-status">{_esc(tail)}</span>'
         f'<span class="veda-runcard-count">{done}/{total}</span>'
         '</div>'
         f'<div class="veda-bar"><span style="width:{pct}%"></span></div>'
-        f'<div class="veda-runcard-status" style="margin-top:6px">started {when}</div>'
-        '</div>'
+        f'<div class="veda-runcard-path" title="{_esc(directory)}">{_esc(directory)}</div>'
+        f'{warn}</div>'
     )
 
 
@@ -543,31 +598,48 @@ def run_card(run):
 
 HOME_CARDS = [
     ("open", "open", "Open a run",
-     "Pick up an analysis that was started but not finished, at the step it "
+     "Continue a project that was started but not finished, at the step it "
      "stopped on."),
     ("new", "new", "Run Analysis",
-     "Start from scratch: upload a FragPipe table or a protein FASTA and work "
-     "down the twelve steps."),
+     "Name a new project and choose the folder its data lives in. Everything "
+     "it produces is written there."),
     ("results", "results", "View Results",
-     "Go straight to the collected tables and publication figures of a run "
-     "that already has output."),
+     "Go straight to the collected tables and publication figures of a "
+     "project that already has output."),
 ]
 
 
 def home_lead():
     return (
         '<div class="veda-home-lead">'
-        'Choose how to begin. Every analysis is a <strong>run</strong> with its '
-        'own folder, so starting a new one never disturbs the results of an '
-        'old one.</div>'
+        'A <strong>project</strong> is a name and a folder you choose. Every '
+        'table, figure and tool output it produces is written there.</div>'
+    )
+
+
+def counters_line(state):
+    """What this install has done, from the registry."""
+    c = state.get("counters") or {}
+    projects = len(state.get("projects") or [])
+    created = int(c.get("created", projects))
+    finished = int(c.get("finished", 0))
+    since = str(state.get("installed_at", ""))[:10]
+    return (
+        f'<div class="veda-counters"><b>{projects}</b> project'
+        f'{"" if projects == 1 else "s"} listed · <b>{created}</b> created · '
+        f'<b>{finished}</b> finished'
+        + (f' · since {since}' if since else '') + '</div>'
     )
 
 
 def home_card(icon, title, body, count_text, count_empty):
-    chip = ""
+    # The chip row is always present, invisible when there is nothing to say,
+    # so all three buttons line up on the same baseline.
     if count_text:
         cls = "veda-card-count is-empty" if count_empty else "veda-card-count"
         chip = f'<div class="{cls}">{_esc(count_text)}</div>'
+    else:
+        chip = '<div class="veda-card-count" style="visibility:hidden">.</div>'
     return (
         '<div class="veda-card">'
         f'<div class="veda-card-icon">{svg(icon, TEAL, 29)}</div>'
@@ -577,23 +649,42 @@ def home_card(icon, title, body, count_text, count_empty):
     )
 
 
-def run_row(run):
-    """One run in a home page list."""
-    done, total = run.progress()
-    pct = int(round(100 * done / total)) if total else 0
-    chip_cls, chip_text = {
-        "empty": ("empty", "not started"),
-        "in_progress": ("progress", f"{done} of {total}"),
-        "complete": ("done", "complete"),
-    }[run.status()]
-    created = run.created
-    when = created.strftime("%d %b %Y, %H:%M") if created else "unknown date"
-    tail = "" if run.status() == "empty" else f" · next: {_esc(run.next_step())}"
+def project_row(rec):
+    """One project in a home page list."""
+    stage = rec.get("stage") or {}
+    done = int(stage.get("done", 0))
+    total = int(stage.get("total", 12)) or 12
+    pct = int(round(100 * done / total))
+    status = rec.get("status", "ongoing")
+
+    if rec.get("missing"):
+        chip_cls, chip_text = "missing", "data missing"
+    elif status == "finished":
+        chip_cls, chip_text = "done", "finished"
+    elif status == "archived":
+        chip_cls, chip_text = "empty", "archived"
+    elif done == 0:
+        chip_cls, chip_text = "empty", "not started"
+    else:
+        chip_cls, chip_text = "progress", f"{done} of {total}"
+
+    bits = []
+    opened = rec.get("last_opened") or rec.get("created")
+    if opened:
+        bits.append("opened " + str(opened).replace("T", " ")[:16]
+                    if rec.get("last_opened") else
+                    "created " + str(opened).replace("T", " ")[:16])
+    if status != "finished" and done and not rec.get("missing"):
+        bits.append("next: " + str(stage.get("next", "")))
+    meta = " · ".join(bits)
+
     return (
         '<div class="veda-runrow"><div class="veda-runrow-main">'
-        f'<div class="veda-runrow-name">{_esc(run.label)}</div>'
-        f'<div class="veda-runrow-meta">{when}{tail}</div>'
-        f'<div class="veda-bar" style="margin-top:8px"><span style="width:{pct}%"></span></div>'
+        f'<div class="veda-runrow-name">{_esc(rec.get("name",""))}</div>'
+        f'<div class="veda-runrow-meta">{_esc(meta)}</div>'
+        f'<div class="veda-runrow-path" title="{_esc(rec.get("directory",""))}">'
+        f'{_esc(rec.get("directory",""))}</div>'
+        f'<div class="veda-bar" style="margin-top:7px"><span style="width:{pct}%"></span></div>'
         '</div>'
         f'<span class="veda-chip {chip_cls}">{_esc(chip_text)}</span>'
         '</div>'

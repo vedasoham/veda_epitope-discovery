@@ -316,6 +316,23 @@ def trim_bottom(path, margin=30, floor=420, tol=14, scale=2):
     return cut
 
 
+def first_project_id(app_dir="."):
+    """The project to screenshot the step pages against.
+
+    Read straight from the registry rather than passed in, so the script
+    works with no arguments right after the app has been used.
+    """
+    path = Path(app_dir) / ".veda_projects.json"
+    try:
+        data = json.loads(path.read_text())
+        for rec in data.get("projects", []):
+            if rec.get("status") != "archived":
+                return rec.get("id")
+    except Exception:
+        pass
+    return None
+
+
 def slugify(text):
     keep = [c.lower() if c.isalnum() else "-" for c in text]
     out = "".join(keep)
@@ -328,8 +345,9 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--url", default="http://127.0.0.1:8599")
     ap.add_argument("--out", default="screenshots")
-    ap.add_argument("--run", default="__legacy__",
-                    help="slug of the run to open for the step pages")
+    ap.add_argument("--project", default=None,
+                    help="id of the project to open for the step pages; "
+                         "defaults to the first one in the registry")
     ap.add_argument("--width", type=int, default=1600)
     ap.add_argument("--scale", type=float, default=2)
     ap.add_argument("--port", type=int, default=9333)
@@ -365,8 +383,12 @@ def main():
             print(f"  ok    {name}.png  ({args.width}x{(trimmed or h*args.scale)//args.scale})")
 
         # --- every step page ---------------------------------------------
+        project_id = args.project or first_project_id()
+        if not project_id:
+            print("  skip  step pages: no project in the registry")
+            return 0
         for i, label in enumerate(STEP_LABELS, start=5):
-            qs = urllib.parse.urlencode({"run": args.run, "step": label})
+            qs = urllib.parse.urlencode({"p": project_id, "step": label})
             name = f"{i:02d}-step-{slugify(label)}"
             chrome.goto(f"{args.url}/?{qs}", timeout=180)
             chrome.hide_chrome()
