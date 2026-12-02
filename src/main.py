@@ -27,6 +27,8 @@ from backend import results as tool_results
 from backend import veda_log
 from backend.workers import vaxign_worker, deeploc_worker, gibbscluster_worker
 import dashboard
+import ui
+from backend import runs as runs_mod
 
 # -----------------------------
 # Streamlit Configuration
@@ -631,6 +633,10 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
+# The shared theme: cards, buttons, sidebar chrome, home page. Injected after
+# the banner block above so its rules win where the two overlap.
+st.markdown(ui.theme_css(), unsafe_allow_html=True)
+
 # -----------------------------
 # Session State Initialization
 # -----------------------------
@@ -658,12 +664,56 @@ if 'refetch_seq_cache' not in st.session_state:
 # -----------------------------
 # Resource Monitor (Top Right / Top Area)
 # -----------------------------
-render_resource_monitor()
+# Only on a step page: on the home page the chooser should be the first thing
+# on screen, not a collapsed panel of CPU gauges.
+if runs_mod.current_view() == "pipeline":
+    render_resource_monitor()
 
 # -----------------------------
 # Main App Logic
 # -----------------------------
-PROJECT_PATH = config.DATA_DIR
+def _apply_deep_link():
+    """`?run=<slug>&step=<label>` opens that run at that step; `?view=home`
+    forces the home page.
+
+    Streamlit has no router, so a page cannot otherwise be linked to, which
+    makes a step page unreachable by anything but a click -- bookmarks,
+    a message to a colleague, and the screenshot script in tools/ all need
+    this. Applied once per distinct parameter set: after that the sidebar owns
+    the current step, or every rerun would snap back to the link's step and
+    the radio would be unusable.
+    """
+    try:
+        params = st.query_params
+    except Exception:
+        return
+    slug = params.get("run")
+    view = params.get("view")
+    if not slug and not view:
+        return
+    token = f"{view or ''}|{slug or ''}|{params.get('step', '')}"
+    if st.session_state.get("_veda_deeplink") == token:
+        return
+    st.session_state["_veda_deeplink"] = token
+
+    if view == "home" and not slug:
+        runs_mod.go_home()
+        return
+    run = runs_mod.find_run(runs_mod.data_root(), slug)
+    if run is None:
+        return
+    step = params.get("step")
+    runs_mod.open_run(run, step if step in runs_mod.STEP_LABELS else None)
+
+
+_apply_deep_link()
+
+# Which run the app is reading and writing. Streamlit re-executes this script
+# on every interaction, so the active run is resolved from session state here
+# rather than held in a global -- and active_dir() falls back to data/ itself,
+# which is what every path below meant before runs existed.
+ACTIVE_RUN = runs_mod.active_run()
+PROJECT_PATH = runs_mod.active_dir()
 PROJECT_PATH.mkdir(parents=True, exist_ok=True)
 
 # Open the activity log and record what this machine looks like. Streamlit
@@ -1419,37 +1469,45 @@ def generate_mhc_filtered_sets(binding_types, mhc_tools, use_promiscuity, promis
     return True
 
 # Sidebar Navigation
+VIEW = runs_mod.current_view()
+
 with st.sidebar:
-    st.markdown('<div class="sidebar-logo">VEDA PIPELINE</div>', unsafe_allow_html=True)
-    
-    step = st.radio(
-        "Pipeline Steps",
-        [
-            "1. Upload & Filter",
-            "2. NetMHCpan",
-            "3. NetMHCIIpan",
-            "4. GibbsCluster",
-            "5. DeepLoc2",
-            "6. DeepTMHMM",
-            "7. Vaxign-ML",
-            "8. AlgPred",
-            "9. ToxinPred",
-            "10. IL2Pred",
-            "11. IL4Pred",
-            "12. IFNEpitope",
-            # "13. Dashboard",  # Temporarily disabled
-            "13. Results",
-            "14. Publication Figures"
-        ],
-        key="pipeline_step_radio",
-        label_visibility="collapsed",
-        # Streamlit renders option labels as Markdown, and "1. " at the start
-        # of a line is an ordered-list marker -- so every step number was
-        # being parsed away and the sidebar showed bare names. Escaping the
-        # dot restores the number without touching the option values, which
-        # the `step == "..."` branches below compare against.
-        format_func=lambda s: s.replace(". ", r"\. ", 1),
-    )
+    st.markdown(ui.sidebar_brand(), unsafe_allow_html=True)
+
+    if st.button("\u2302  Home", key="veda_go_home", use_container_width=True,
+                 help="Back to the run chooser"):
+        runs_mod.go_home()
+        safe_rerun()
+
+    if ACTIVE_RUN is not None:
+        st.markdown('<div class="veda-eyebrow">Active run</div>',
+                    unsafe_allow_html=True)
+        st.markdown(ui.run_card(ACTIVE_RUN), unsafe_allow_html=True)
+
+    if VIEW == "pipeline":
+        st.markdown('<div class="veda-eyebrow">Pipeline</div>',
+                    unsafe_allow_html=True)
+        # Per-step icons and status, baked into CSS because st.radio option
+        # labels are plain text. ui.step_styles explains the nth-child rules.
+        st.markdown(ui.step_styles(ui.statuses_for(ACTIVE_RUN)),
+                    unsafe_allow_html=True)
+        step = st.radio(
+            "Pipeline Steps",
+            runs_mod.STEP_LABELS,
+            key="pipeline_step_radio",
+            label_visibility="collapsed",
+            # Streamlit renders option labels as Markdown, and "1. " at the
+            # start of a line is an ordered-list marker -- so every step
+            # number was being parsed away and the sidebar showed bare names.
+            # Escaping the dot restores the number without touching the option
+            # values, which the `step == "..."` branches below compare against.
+            format_func=lambda s: s.replace(". ", r"\. ", 1),
+        )
+    else:
+        # On the home page there is no step to be on. The chain of
+        # `step == "..."` branches below matches nothing, and the home block
+        # stops the script before reaching them anyway.
+        step = None
 
     # The activity log is write-only unless it can be read without leaving the
     # app, which is the state every per-tool log file was already in.
@@ -1498,10 +1556,111 @@ with st.sidebar:
         st.caption(f"Written to `{_logs['dir']}`")
 
 # ---------------------------------------------------------
+# HOME: open a run, start one, or go to results
+# ---------------------------------------------------------
+# Reached whenever no run is open. st.stop() below ends the script run, so the
+# twelve step blocks that follow are never evaluated on the home page -- they
+# all assume a run directory to read.
+if VIEW == "home":
+    _all_runs = runs_mod.list_runs(runs_mod.data_root())
+    _unfinished = [r for r in _all_runs if r.status() != "complete"]
+    _with_output = [r for r in _all_runs if r.has_results()]
+    _panel = st.session_state.get("veda_home_panel")
+
+    st.markdown(ui.home_lead(), unsafe_allow_html=True)
+
+    _counts = {
+        "open": (f"{len(_unfinished)} unfinished" if _unfinished else "none yet",
+                 not _unfinished),
+        "new": ("", False),
+        "results": (f"{len(_with_output)} with output" if _with_output else "none yet",
+                    not _with_output),
+    }
+
+    _cols = st.columns(3, gap="large")
+    for _col, (_key, _icon, _title, _body) in zip(_cols, ui.HOME_CARDS):
+        with _col:
+            with st.container(border=True):
+                _ctext, _cempty = _counts[_key]
+                st.markdown(ui.home_card(_icon, _title, _body, _ctext, _cempty),
+                            unsafe_allow_html=True)
+                _blocked = ((_key == "open" and not _unfinished)
+                            or (_key == "results" and not _with_output))
+                if st.button(_title, key=f"veda_home_{_key}",
+                             use_container_width=True,
+                             type="primary" if _key == "new" else "secondary",
+                             disabled=_blocked):
+                    st.session_state["veda_home_panel"] = _key
+                    safe_rerun()
+
+    st.markdown("")
+
+    if _panel == "open" and _unfinished:
+        st.markdown("#### Unfinished runs")
+        for _r in _unfinished:
+            with st.container(border=True):
+                _c1, _c2 = st.columns([5, 1.1])
+                with _c1:
+                    st.markdown(ui.run_row(_r), unsafe_allow_html=True)
+                with _c2:
+                    if st.button("Resume", key=f"veda_resume_{_r.slug}",
+                                 type="primary", use_container_width=True):
+                        runs_mod.open_run(_r)
+                        st.session_state["veda_home_panel"] = None
+                        safe_rerun()
+
+    elif _panel == "new":
+        st.markdown("#### Start a new run")
+        with st.container(border=True):
+            _name = st.text_input(
+                "Name this run",
+                placeholder="e.g. Tau screen, replicate 2",
+                key="veda_new_run_name",
+            )
+            _c1, _c2 = st.columns([1.2, 4])
+            with _c1:
+                if st.button("Create & start", type="primary",
+                             use_container_width=True, key="veda_create_run"):
+                    _new = runs_mod.create_run(runs_mod.data_root(), _name)
+                    runs_mod.open_run(_new, "1. Upload & Filter")
+                    st.session_state["veda_home_panel"] = None
+                    veda_log.event("run", "created", run=_new.slug, label=_new.label)
+                    safe_rerun()
+            with _c2:
+                st.caption(
+                    "A folder is created under `data/runs/`. Existing runs are "
+                    "not touched, and an unnamed run is named after today's date."
+                )
+
+    elif _panel == "results" and _with_output:
+        st.markdown("#### Runs with output")
+        for _r in _with_output:
+            with st.container(border=True):
+                _c1, _c2 = st.columns([5, 1.1])
+                with _c1:
+                    st.markdown(ui.run_row(_r), unsafe_allow_html=True)
+                with _c2:
+                    if st.button("Open", key=f"veda_view_{_r.slug}",
+                                 type="primary", use_container_width=True):
+                        runs_mod.open_run(_r, "13. Results")
+                        st.session_state["veda_home_panel"] = None
+                        safe_rerun()
+
+    elif not _all_runs:
+        st.info(
+            "No runs yet. Choose **Run Analysis** to create the first one \u2014 "
+            "an existing `data/` folder with pipeline output would also appear "
+            "here as a run."
+        )
+
+    st.stop()
+
+# ---------------------------------------------------------
 # STEP 1: Upload & Filter
 # ---------------------------------------------------------
 if step == "1. Upload & Filter":
-    st.header("Step 1: Upload & Filter")
+    st.markdown(ui.step_header("1. Upload & Filter", "Load a FragPipe table or a protein FASTA, filter it, and build the peptide set."),
+                unsafe_allow_html=True)
 
     auto_load_errs = []
     # 1. Load previous state from file if session is empty
@@ -2063,8 +2222,8 @@ if step == "1. Upload & Filter":
 # STEP 2: NetMHCpan
 # ---------------------------------------------------------
 elif step == "2. NetMHCpan":
-    st.header("Step 2: NetMHCpan")
-    st.markdown("T-cell Epitope Discovery (MHC Class I Binding Prediction)")
+    st.markdown(ui.step_header("2. NetMHCpan", "T-cell epitope discovery — MHC class I binding prediction."),
+                unsafe_allow_html=True)
         
     # 1. Species Filter
     all_species = list(config.NETMHCPAN_SPECIES_ALLELES.keys())
@@ -2257,8 +2416,8 @@ elif step == "2. NetMHCpan":
 # STEP 3: NetMHCIIpan
 # ---------------------------------------------------------
 elif step == "3. NetMHCIIpan":
-    st.header("Step 3: NetMHCIIpan")
-    st.markdown("T-cell Epitope Discovery (MHC Class II Binding Prediction)")
+    st.markdown(ui.step_header("3. NetMHCIIpan", "T-cell epitope discovery — MHC class II binding prediction."),
+                unsafe_allow_html=True)
         
     # 1. Species Filter
     all_species_ii = list(config.NETMHCIIPAN_SPECIES_ALLELES.keys())
@@ -2451,8 +2610,8 @@ elif step == "3. NetMHCIIpan":
 # STEP 4: GibbsCluster
 # ---------------------------------------------------------
 elif step == "4. GibbsCluster":
-    st.header("Step 4: GibbsCluster")
-    st.markdown("Clustering of peptides based on sequence motifs.")
+    st.markdown(ui.step_header("4. GibbsCluster", "Groups peptides by shared sequence motif."),
+                unsafe_allow_html=True)
 
     pep_options = [f for f in ["inputs/SB_peptides.fasta", "inputs/WB_peptides.fasta", "inputs/NB_peptides.fasta", "peptide.fasta"] if (PROJECT_PATH / f).exists() or (INTERMEDIATE_DIR / f).exists()]
     if pep_options:
@@ -2552,8 +2711,8 @@ elif step == "4. GibbsCluster":
 # STEP 5: DeepLoc2
 # ---------------------------------------------------------
 elif step == "5. DeepLoc2":
-    st.header("Step 5: DeepLoc2")
-    st.markdown("Predicts subcellular localization using DeepLoc 2.0.")
+    st.markdown(ui.step_header("5. DeepLoc2", "Predicts the subcellular localisation of each candidate protein."),
+                unsafe_allow_html=True)
 
     # --- Mandatory MHC Result Filtering ---
     mhc1_res = INTERMEDIATE_DIR / "netmhcpan" / "netmhc_results.json"
@@ -2940,8 +3099,8 @@ elif step == "5. DeepLoc2":
 # STEP 6: DeepTMHMM
 # ---------------------------------------------------------
 elif step == "6. DeepTMHMM":
-    st.header("Step 6: DeepTMHMM (Transmembrane Topology)")
-    st.markdown("Predicts transmembrane regions and signal peptides for candidate proteins.")
+    st.markdown(ui.step_header("6. DeepTMHMM", "Predicts transmembrane regions and signal peptides."),
+                unsafe_allow_html=True)
 
     st.subheader("Run Prediction")
     prot_options = [f for f in ["inputs/deeploc_filtered_proteins.fasta", "inputs/safe_proteins.fasta", "inputs/SB_proteins.fasta", "inputs/WB_proteins.fasta", "inputs/NB_proteins.fasta", "master_proteins.fasta"] if (PROJECT_PATH / f).exists() or (INTERMEDIATE_DIR / f).exists()]
@@ -3162,8 +3321,8 @@ elif step == "6. DeepTMHMM":
 # STEP 7: Vaxign-ML
 # ---------------------------------------------------------
 elif step == "7. Vaxign-ML":
-    st.header("Step 7: Vaxign-ML (Antigenicity)")
-    st.markdown("Predicts protective antigens from a set of candidate peptides.")
+    st.markdown(ui.step_header("7. Vaxign-ML", "Scores candidate proteins for protective antigenicity."),
+                unsafe_allow_html=True)
 
     st.subheader("Run Vaxign-ML")
     
@@ -3334,8 +3493,8 @@ elif step == "7. Vaxign-ML":
 # STEP 8: AlgPred
 # ---------------------------------------------------------
 elif step == "8. AlgPred":
-    st.header("Step 8: AlgPred (Allergenicity)")
-    st.markdown("Checks if candidates are potential allergens.")
+    st.markdown(ui.step_header("8. AlgPred", "Flags candidates that are likely allergens."),
+                unsafe_allow_html=True)
 
     # --- File Status ---
     # Use vaxign_sb_peptides.fasta as default (generated after Vaxign-ML with SB peptides from protective antigens)
@@ -3424,8 +3583,8 @@ elif step == "8. AlgPred":
 # STEP 9: ToxinPred
 # ---------------------------------------------------------
 elif step == "9. ToxinPred":
-    st.header("Step 9: ToxinPred (Toxicity)")
-    st.markdown("Checks if candidates are potential toxins.")
+    st.markdown(ui.step_header("9. ToxinPred", "Flags candidates that are likely toxic."),
+                unsafe_allow_html=True)
     
     pep_options = [f for f in ["inputs/vaxign_sb_peptides.fasta", "inputs/vaxign_peptides.fasta", "inputs/SB_peptides.fasta", "inputs/WB_peptides.fasta", "inputs/NB_peptides.fasta", "peptide.fasta"] if (PROJECT_PATH / f).exists() or (INTERMEDIATE_DIR / f).exists()]
     if pep_options:
@@ -3509,8 +3668,8 @@ elif step == "9. ToxinPred":
 # STEP 10: IL2Pred
 # ---------------------------------------------------------
 elif step == "10. IL2Pred":
-    st.header("Step 10: IL2Pred")
-    st.markdown("Predicts IL-2 inducing peptides.")
+    st.markdown(ui.step_header("10. IL2Pred", "Predicts which peptides induce IL-2."),
+                unsafe_allow_html=True)
 
     # --- Input Generation ---
     with st.expander("Generate Input Peptides", expanded=True):
@@ -3709,8 +3868,8 @@ elif step == "10. IL2Pred":
 # STEP 11: IL4Pred
 # ---------------------------------------------------------
 elif step == "11. IL4Pred":
-    st.header("Step 11: IL4Pred")
-    st.markdown("Predicts IL-4 inducing peptides for a human or mouse host.")
+    st.markdown(ui.step_header("11. IL4Pred", "Predicts which peptides induce IL-4, in a human or mouse host."),
+                unsafe_allow_html=True)
 
     st.subheader("Run Predictions")
     pep_options = [f for f in ["inputs/safe_peptides.fasta", "inputs/vaxign_sb_peptides.fasta", "inputs/vaxign_peptides.fasta", "inputs/SB_peptides.fasta", "inputs/WB_peptides.fasta", "inputs/NB_peptides.fasta", "peptide.fasta"] if (PROJECT_PATH / f).exists() or (INTERMEDIATE_DIR / f).exists()]
@@ -3821,8 +3980,8 @@ elif step == "11. IL4Pred":
 # STEP 12: IFNEpitope
 # ---------------------------------------------------------
 elif step == "12. IFNEpitope":
-    st.header("Step 12: IFNEpitope")
-    st.markdown("Predicts IFN-γ inducing epitopes.")
+    st.markdown(ui.step_header("12. IFNEpitope", "Predicts which epitopes induce interferon gamma."),
+                unsafe_allow_html=True)
     
     pep_options = [f for f in ["inputs/safe_peptides.fasta", "inputs/vaxign_sb_peptides.fasta", "inputs/vaxign_peptides.fasta", "inputs/SB_peptides.fasta", "inputs/WB_peptides.fasta", "inputs/NB_peptides.fasta", "peptide.fasta"] if (PROJECT_PATH / f).exists() or (INTERMEDIATE_DIR / f).exists()]
     if pep_options:
@@ -3922,7 +4081,8 @@ elif step == "12. IFNEpitope":
 # STEP 13: Results
 # ---------------------------------------------------------
 elif step == "13. Results":
-    st.header("Step 13: Results")
+    st.markdown(ui.step_header("13. Results", "Every tool's main results file, collected under one consistent naming scheme."),
+                unsafe_allow_html=True)
     st.markdown(
         "One main results file per tool. Each step writes its output under its "
         "own conventions and no two agree \u2014 DeepLoc writes `results.csv`, "
@@ -4042,4 +4202,6 @@ elif step == "13. Results":
 # STEP 14: Publication Figures
 # ---------------------------------------------------------
 elif step == "14. Publication Figures":
+    st.markdown(ui.step_header("14. Publication Figures", "Ten figures over the whole pipeline, each sized and downloadable on its own."),
+                unsafe_allow_html=True)
     dashboard.render_publication_figures()

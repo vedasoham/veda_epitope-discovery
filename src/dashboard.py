@@ -21,6 +21,21 @@ if str(SRC_DIR) not in sys.path:
 
 from config import DATA_DIR, PROJECT_METADATA_FILENAME
 
+
+def _data():
+    """The active run's directory.
+
+    This module bound DATA_DIR at import time, which was correct when the app
+    worked on one flat project folder. Runs made that wrong: the dashboard and
+    the figures have to follow whichever run the user opened, so the directory
+    is resolved per call. Imported inside the function because backend.runs
+    reads Streamlit session state, and this module is imported before there is
+    one.
+    """
+    from backend import runs as _runs
+    return _runs.active_dir()
+
+
 # =============================================================================
 # PUBLICATION CONFIGURATION
 # =============================================================================
@@ -434,7 +449,7 @@ def render_dashboard():
     st.title("🧬 IEL Pipeline: Immunoinformatics Dashboard")
 
     # Connect to the live pipeline output directory
-    state = StateManager(DATA_DIR)
+    state = StateManager(_data())
     counts = state.get_pipeline_counts()
 
     def safe_pct(part, total):
@@ -628,7 +643,11 @@ def _figure_data_signature():
     every rerun, and a tool cannot rewrite its results without moving at
     least one of the three.
     """
-    parts = []
+    # The run directory itself is part of the key: two runs can hold files of
+    # identical name, size and mtime (a copied run, or two that skipped the
+    # same steps), and without this the second would be served the first's
+    # cached frames.
+    parts = [("__run__", str(_data()), 0)]
     for rel in ("deeploc2/results.csv",
                 "netmhcpan/netmhc_results.json",
                 "netmhciipan/netmhc_results.json",
@@ -639,14 +658,14 @@ def _figure_data_signature():
                 "il2pred/il2pred/il2pred_results.csv",
                 "il4pred/il4pred/il4pred_results.csv",
                 "ifnepitope/ifnepitope/ifnepitope_results.csv"):
-        f = DATA_DIR / rel
+        f = _data() / rel
         try:
             st_ = f.stat()
             parts.append((rel, st_.st_size, int(st_.st_mtime)))
         except OSError:
             parts.append((rel, -1, -1))
     for pattern in ("*.xlsx", "vaxign/*.result.tsv"):
-        for f in sorted(DATA_DIR.glob(pattern)):
+        for f in sorted(_data().glob(pattern)):
             try:
                 st_ = f.stat()
                 parts.append((f.name, st_.st_size, int(st_.st_mtime)))
@@ -662,7 +681,7 @@ def _find_fragpipe_xlsx():
     Figure 1's "Total Peptides Uploaded" bar read 0 for every project whose
     upload happened to have any other name.
     """
-    candidates = sorted(DATA_DIR.glob("*.xlsx")) + sorted(DATA_DIR.glob("uploads/*.xlsx"))
+    candidates = sorted(_data().glob("*.xlsx")) + sorted(_data().glob("uploads/*.xlsx"))
     candidates = [c for c in candidates if not c.name.startswith("~$")]
     return candidates[0] if candidates else None
 
@@ -674,7 +693,7 @@ def _find_vaxign_result():
     one branch); the hardcoded "vaxign.result.tsv" here matched neither, so
     Figure 6 fell through to its "No data" placeholder on every real run.
     """
-    vax_dir = DATA_DIR / "vaxign"
+    vax_dir = _data() / "vaxign"
     for f in sorted(vax_dir.glob("*.result.tsv")):
         return f
     generic = vax_dir / "result.tsv"
@@ -716,7 +735,7 @@ def _load_figure_data(_signature, counts):
             total_uploaded = 0
     
     # Get validated/filtered peptides from peptide.fasta
-    pep_file = DATA_DIR / "peptide.fasta"
+    pep_file = _data() / "peptide.fasta"
     validated_peptides = 0
     if pep_file.exists():
         with open(pep_file, 'r') as f:
@@ -736,7 +755,7 @@ def _load_figure_data(_signature, counts):
 
     # Figure 2: Peptide Length Distribution
     # Try to get from peptide.fasta
-    pep_file = DATA_DIR / "peptide.fasta"
+    pep_file = _data() / "peptide.fasta"
     if pep_file.exists():
         lengths = []
         with open(pep_file, 'r') as f:
@@ -777,7 +796,7 @@ def _load_figure_data(_signature, counts):
 
     for mhc_dir in ["netmhcpan", "netmhciipan"]:
         sb_cut, wb_cut = MHC_CUTOFFS[mhc_dir]
-        mhc_file = DATA_DIR / mhc_dir / "netmhc_results.json"
+        mhc_file = _data() / mhc_dir / "netmhc_results.json"
         if mhc_file.exists():
             try:
                 with open(mhc_file, 'r') as f:
@@ -849,7 +868,7 @@ def _load_figure_data(_signature, counts):
     mhc_strong_count = unique_strong
 
     # Figure 5: Subcellular Localization (DeepLoc2)
-    deeploc_file = DATA_DIR / "deeploc2" / "results.csv"
+    deeploc_file = _data() / "deeploc2" / "results.csv"
     all_locs = [
         'Cytoplasm', 'Nucleus', 'Extracellular', 'Cell membrane', 'Mitochondrion', 
         'Plastid', 'Endoplasmic reticulum', 'Lysosome/Vacuole', 'Golgi apparatus', 
@@ -908,7 +927,7 @@ def _load_figure_data(_signature, counts):
     antigenic_count = vax_count if isinstance(vax_count, int) else 0
 
     # Figure 7: Allergenicity
-    alg_file = DATA_DIR / "algpred" / "algpred" / "algpred_results.csv"
+    alg_file = _data() / "algpred" / "algpred" / "algpred_results.csv"
     total_alg = 0; non_alg = 0; alg = 0
     if alg_file.exists():
         try:
@@ -925,7 +944,7 @@ def _load_figure_data(_signature, counts):
     })
 
     # Figure 8: Toxicity
-    tox_file = DATA_DIR / "toxinpred" / "toxinpred" / "toxinpred_results.csv"
+    tox_file = _data() / "toxinpred" / "toxinpred" / "toxinpred_results.csv"
     total_tox = 0; non_tox = 0; tox = 0
     if tox_file.exists():
         try:
@@ -943,7 +962,7 @@ def _load_figure_data(_signature, counts):
 
     # Figure 9: Cytokines (IL2 / IFNEpitope)
     total_safe = 0
-    safe_file = DATA_DIR / "inputs" / "safe_peptides.fasta"
+    safe_file = _data() / "inputs" / "safe_peptides.fasta"
     if safe_file.exists():
         try:
             with open(safe_file, 'r') as f:
@@ -951,7 +970,7 @@ def _load_figure_data(_signature, counts):
         except: pass
     
     il2_count = 0
-    il2_file = DATA_DIR / "il2pred" / "il2pred" / "il2pred_results.csv"
+    il2_file = _data() / "il2pred" / "il2pred" / "il2pred_results.csv"
     if il2_file.exists():
         try:
             with open(il2_file, 'r') as f:
@@ -960,7 +979,7 @@ def _load_figure_data(_signature, counts):
         except: pass
     
     ifn_count = 0
-    ifn_file = DATA_DIR / "ifnepitope" / "ifnepitope" / "ifnepitope_results.csv"
+    ifn_file = _data() / "ifnepitope" / "ifnepitope" / "ifnepitope_results.csv"
     if ifn_file.exists():
         try:
             with open(ifn_file, 'r') as f:
@@ -1020,7 +1039,7 @@ def render_publication_figures():
             "For PNG/SVG/PDF buttons instead, install kaleido into `veda-ui`."
         )
 
-    state = StateManager(DATA_DIR)
+    state = StateManager(_data())
     counts = state.get_pipeline_counts()
 
     # --- Helper Functions ---
