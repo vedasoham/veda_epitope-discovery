@@ -2539,9 +2539,9 @@ elif step == "4. GibbsCluster":
         elif status_content == "failed":
             st.error("❌ GibbsCluster failed. Check logs.")
 
-    if not is_running:
-        render_log_viewer(log_file, running=False,
-                          failed=(status_content == "failed"))
+        if not is_running:
+            render_log_viewer(log_file, running=False,
+                              failed=(status_content == "failed"))
 
     st.divider()
     _, col_proceed = st.columns([3, 2])
@@ -3321,9 +3321,9 @@ elif step == "7. Vaxign-ML":
         elif status_content == "failed":
             st.error("❌ Vaxign-ML failed. Check logs.")
 
-    if not is_running:
-        render_log_viewer(log_file, running=False,
-                          failed=(status_content == "failed"))
+        if not is_running:
+            render_log_viewer(log_file, running=False,
+                              failed=(status_content == "failed"))
 
     st.divider()
     _, col_proceed = st.columns([3, 1])
