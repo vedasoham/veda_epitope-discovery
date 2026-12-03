@@ -337,7 +337,11 @@ def process_netmhc_results(output_dir: Path, txt_file: Path = None) -> bool:
     else:
         json_out = output_dir / f"{txt_file.stem}.json"
 
-        stats_out = output_dir / "netmhc_stats.json"
+    # Written by both branches. This used to be assigned inside the else, so
+    # the no-argument call -- which is how both non-batched MHC steps call it
+    # -- raised UnboundLocalError at the write below the moment there was any
+    # output to parse.
+    stats_out = output_dir / "netmhc_stats.json"
 
     if txt_file.exists():
         results = parsers.parse_netmhc_output(txt_file)

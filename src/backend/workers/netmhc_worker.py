@@ -69,8 +69,12 @@ def run(fasta_path, output_dir, alleles="HLA-A02:01", length=9, tool_path=None, 
     
     # Prepare Environment (Set NMHOME so the tool finds its data)
     env = os.environ.copy()
-    if "TMPDIR" not in env:
-        env["TMPDIR"] = "/tmp"
+    # NetMHCpan 4.2f builds its scratch paths in a 33-character buffer, and
+    # glibc's _FORTIFY_SOURCE aborts the run outright when a longer one is
+    # written into it. /tmp is short; an inherited TMPDIR under a project
+    # folder or a home directory is usually not, so this is forced rather
+    # than defaulted. It used to be set process-wide by the caller instead.
+    env["TMPDIR"] = "/tmp"
     # Force single-threaded execution for the tool itself to avoid oversubscription
     env["OMP_NUM_THREADS"] = "1"
     env["MKL_NUM_THREADS"] = "1"

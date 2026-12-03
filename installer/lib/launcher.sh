@@ -130,6 +130,21 @@ mkdir -p "$TMPDIR" "$TORCH_HOME" "$HF_HOME"
 # Streamlit writes telemetry and config under $HOME by default; contain it.
 export STREAMLIT_BROWSER_GATHER_USAGE_STATS=false
 
+# Listen on the loopback interface only. Streamlit's own default is to bind
+# every interface, which puts the whole app -- every project folder, the file
+# browser, uploads, and the button that submits sequences to BioLib -- on the
+# lab network with no password. VEDA is a single-user desktop tool, so the
+# default is now 127.0.0.1.
+#
+# To share it deliberately, set VEDA_BIND (`VEDA_BIND=0.0.0.0 veda`) or pass
+# --server.address, which wins over this because Streamlit reads command-line
+# flags ahead of environment variables.
+export STREAMLIT_SERVER_ADDRESS="${VEDA_BIND:-127.0.0.1}"
+if [[ "$STREAMLIT_SERVER_ADDRESS" != "127.0.0.1" && "$STREAMLIT_SERVER_ADDRESS" != "localhost" ]]; then
+    printf 'VEDA: listening on %s -- reachable from the network, with no authentication.\n' \
+        "$STREAMLIT_SERVER_ADDRESS" >&2
+fi
+
 usage() {
     cat <<'USAGE'
 VEDA -- immuno-epitope analysis pipeline

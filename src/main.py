@@ -1082,21 +1082,17 @@ def deeptmhmm_local_readiness():
 def run_batched_mhc(tool_name, input_fasta, output_dir, alleles, species="human", batch_size=90, threads=4, length=9):
     """Runs MHC prediction in batches to save RAM."""
     start_t = time.time()
-    # Set threads env var since pipeline.run_mhc doesn't accept the arg
-    os.environ['OMP_NUM_THREADS'] = str(threads)
-    os.environ['MKL_NUM_THREADS'] = str(threads)
-
-    # Set NMHOME env var (Required for NetMHC tools, especially if bypassing wrapper)
-    if "ii" in tool_name.lower():
-        os.environ['NMHOME'] = str(config.NETMHCIIPAN_DIR)
-        os.environ['NETMHCIIpan'] = str(config.NETMHCIIPAN_DIR)
-    else:
-        os.environ['NMHOME'] = str(config.NETMHCPAN_DIR)
-        os.environ['NETMHCpan'] = str(config.NETMHCPAN_DIR)
-
-    # Set TMPDIR to system /tmp to avoid buffer overflow issues with long paths in NetMHCpan
-    os.environ['TMPDIR'] = '/tmp'
-
+    # This used to set NMHOME, NETMHCpan/NETMHCIIpan, OMP_NUM_THREADS,
+    # MKL_NUM_THREADS and TMPDIR on os.environ -- process-wide state in a
+    # function that two steps can be inside at once. Running class I and
+    # class II together left whichever started second pointing both tools at
+    # its own NMHOME, so the other one read the wrong data directory.
+    #
+    # None of it was needed: netmhc_worker.run() builds its own env for each
+    # subprocess, deriving NMHOME and the tool variables from the tool path
+    # it is given, forcing TMPDIR, and pinning OMP/MKL to 1 per process
+    # because the parallelism here is one process per allele chunk. The
+    # threads argument reaches the worker as max_jobs, below.
     batches = split_fasta_batches(input_fasta, output_dir, batch_size)
     log_file = output_dir / f"{tool_name}.log"
     status_file = output_dir / "status.txt"
@@ -1356,7 +1352,11 @@ def generate_mhc_filtered_sets(binding_types, mhc_tools, use_promiscuity, promis
 
     # 1. Load data from JSONs
     for tool in mhc_tools:
-        tool_key = "netmhcpan" if "pan" in tool.lower() else "netmhciipan"
+        # "NetMHCIIpan" contains "pan" just as "NetMHCpan" does, so a test on
+        # "pan" sent both tools to the class I directory: picking NetMHCIIpan
+        # silently built class II binder sets out of class I predictions. The
+        # class is what distinguishes them, so test for the II.
+        tool_key = "netmhciipan" if "ii" in tool.lower() else "netmhcpan"
         json_path = INTERMEDIATE_DIR / tool_key / "netmhc_results.json"
         if not json_path.exists():
             st.warning(f"Results for {tool} not found. Skipping.")
@@ -3279,10 +3279,7 @@ elif step == "5. DeepLoc2":
     
     status_content, is_running = worker_status(status_file)
     is_completed = status_content.startswith("completed")
-    
-    # Debug info
-    st.caption(f"DEBUG: status='{status_content}', is_completed={is_completed}, can_proceed={can_proceed}")
-    
+
     st.markdown(ui.section_header("File Status", "ui:folder"), unsafe_allow_html=True)
     if input_fasta: show_file_info("Input", input_fasta)
     show_file_info("Output Dir", deeploc_dir)
