@@ -26,7 +26,8 @@ from backend import pipeline
 from backend import parsers
 from backend import results as tool_results
 from backend import veda_log
-from backend.services import fasta, filtering, uploads
+from backend.services import (docker_probe, fasta, filtering,
+                              telemetry, uploads)
 from backend.workers import vaxign_worker, deeploc_worker, gibbscluster_worker
 import dashboard
 import ui
@@ -123,57 +124,83 @@ def show_file_info(label, path):
         unsafe_allow_html=True)
 
 def get_cpu_temperature():
-    """Attempts to find a valid CPU temperature."""
-    try:
-        temps = psutil.sensors_temperatures()
-        if not temps: return "N/A"
-        # Priority list for sensor names
-        priority_names = ['coretemp', 'k10temp', 'zenpower', 'acpitz']
-        # 1. Try priority sensors first
-        for name in priority_names:
-            if name in temps:
-                for entry in temps[name]:
-                    if entry.current > 0: return entry.current
-        # 2. Fallback to any sensor with positive value
-        for name, entries in temps.items():
-            for entry in entries:
-                if entry.current > 0: return entry.current
-        return "N/A"
-    except Exception: 
-        return "N/A"
+    """Kept as a name; the reading itself is services.telemetry.cpu_temperature."""
+    temp = telemetry.cpu_temperature()
+    return "N/A" if temp is None else temp
 
-def render_resource_monitor():
-    """Renders system resource usage with dynamic updates."""
-    with st.expander("System Resource Monitor", icon=":material/monitor_heart:", expanded=False):
-        monitor_placeholder = st.empty()
-        
-        def _update_metrics():
-            with monitor_placeholder.container():
-                c1, c2, c3, c4 = st.columns(4)
-                c1.metric("CPU Cores", f"{psutil.cpu_count(logical=True)}")
-                c1.metric("CPU Usage", f"{psutil.cpu_percent(interval=0.1)}%")
-                
-                mem = psutil.virtual_memory()
-                c2.metric("System RAM", f"{mem.used / (1024**3):.1f} / {mem.total / (1024**3):.1f} GB")
-                
-                # Get specific RAM usage for this Python app
-                process = psutil.Process(os.getpid())
-                app_mem_mb = process.memory_info().rss / (1024**2)
-                if app_mem_mb > 1024:
-                    c2.metric("App RAM", f"{app_mem_mb/1024:.2f} GB")
-                else:
-                    c2.metric("App RAM", f"{app_mem_mb:.1f} MB")
-                    
-                temp = get_cpu_temperature()
-                c3.metric("CPU Temp", f"{temp} °C" if temp != "N/A" else "N/A")
-                has_nvidia = shutil.which("nvidia-smi") is not None
-                c4.metric("GPU Status", "Present" if has_nvidia else "Not Found")
 
-        _update_metrics()
-        if st.button("Live Monitor", icon=":material/refresh:"):
-            for _ in range(5):
-                _update_metrics()
-                time.sleep(1)
+#: How often the live monitor re-reads. Two seconds is the figure the
+#: FastAPI design puts on the telemetry WebSocket, so the two agree.
+MONITOR_INTERVAL = 2
+
+
+def _draw_resource_metrics(path=None):
+    """One reading, drawn. Called by both the static and the live paths."""
+    reading = telemetry.sample(path=path)
+
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("CPU Cores", f"{reading['cpu_count']}")
+    c1.metric("CPU Usage", f"{reading['cpu_pct']:.0f}%")
+
+    mem = reading["memory"]
+    c2.metric("System RAM",
+              f"{mem['used_gb']:.1f} / {mem['total_gb']:.1f} GB")
+
+    proc = reading["process"]
+    total_mb = proc.get("total_mb")
+    if total_mb is None:
+        c2.metric("App RAM", "N/A")
+    elif total_mb > 1024:
+        c2.metric("App RAM", f"{total_mb / 1024:.2f} GB",
+                  help="This server and every tool process it started.")
+    else:
+        c2.metric("App RAM", f"{total_mb:.1f} MB",
+                  help="This server and every tool process it started.")
+
+    temp = reading["temperature_c"]
+    c3.metric("CPU Temp", f"{temp:.0f} °C" if temp is not None else "N/A")
+
+    disk = reading.get("disk")
+    if disk:
+        c3.metric("Disk free", f"{disk['free_gb']:.0f} GB",
+                  help=f"On {disk['path']}")
+
+    gpu = reading["gpu"]
+    if not gpu:
+        c4.metric("GPU", "Not found")
+    elif gpu.get("util_pct") is None:
+        c4.metric("GPU", gpu.get("name") or "Present")
+    else:
+        c4.metric("GPU", f"{gpu['util_pct']:.0f}%",
+                  help=gpu.get("name") or "")
+        used, total = gpu.get("memory_used_mb"), gpu.get("memory_total_mb")
+        if used is not None and total:
+            c4.metric("VRAM", f"{used / 1024:.1f} / {total / 1024:.1f} GB")
+
+
+@st.fragment(run_every=MONITOR_INTERVAL)
+def _live_resource_metrics(path=None):
+    _draw_resource_metrics(path)
+
+
+def render_resource_monitor(path=None):
+    """System resource usage, live without blocking the server.
+
+    The live view used to be `for _ in range(5): draw(); time.sleep(1)`,
+    which held the script thread for five seconds -- during which nothing
+    else the user clicked was served, in a page whose whole job is launching
+    long-running tools. A fragment re-runs only itself, on its own timer.
+    """
+    with st.expander("System Resource Monitor",
+                     icon=":material/monitor_heart:", expanded=False):
+        live = st.toggle(
+            f"Refresh every {MONITOR_INTERVAL}s", key="veda_monitor_live",
+            help="Off by default: reading the sensors costs a little CPU of "
+                 "its own.")
+        if live:
+            _live_resource_metrics(path)
+        else:
+            _draw_resource_metrics(path)
 
 @st.cache_data(show_spinner=False)
 def _get_cached_mhc_stats(json_path_str):
@@ -756,7 +783,9 @@ if ACTIVE is not None and PROJECT_PATH.is_dir():
 # Only on a step page: on the home page the chooser should be the first thing
 # on screen, not a collapsed panel of CPU gauges.
 if VIEW == "pipeline":
-    render_resource_monitor()
+    # The project's own disk, not the root filesystem: the question being
+    # asked is whether this run has room to finish.
+    render_resource_monitor(PROJECT_PATH if ACTIVE is not None else None)
 
 
 # Open the activity log and record what this machine looks like. Streamlit
@@ -917,46 +946,14 @@ def filter_fasta_by_length(input_path, output_dir, min_len=None, max_len=None):
         return None, 0, 0
 
 
-@st.cache_data(ttl=30, show_spinner=False)
 def deeptmhmm_local_readiness():
-    """Can DeepTMHMM run locally on this machine, and is the image already here?
+    """See services.docker_probe.deeptmhmm_readiness.
 
-    Advisory: it decides what the step tells the user, never whether the run is
-    allowed. The worker re-checks Docker itself and fails with its own message,
-    so a wrong answer here costs a misleading caption and nothing more.
-
-    Returns (docker_ok, reason, image_present, image_size).
+    Kept as a name Step 6 already calls. The 30-second cache moved into the
+    service with it, so this is no longer tied to a Streamlit session.
     """
-    if not shutil.which("docker"):
-        return False, "No 'docker' binary on PATH.", False, None
-    try:
-        probe = subprocess.run(["docker", "info", "--format", "{{.ServerVersion}}"],
-                               capture_output=True, text=True, timeout=15)
-    except Exception as e:
-        return False, f"Could not run docker: {e}", False, None
-    if probe.returncode != 0:
-        detail = (probe.stderr or "").strip().splitlines()
-        return False, (detail[-1][:200] if detail else "Docker daemon not reachable."), False, None
+    return tuple(docker_probe.deeptmhmm_readiness())
 
-    image_present, image_size = False, None
-    try:
-        # Repository, not tag: biolib tags the image with a version UUID that
-        # changes whenever DTU republishes the app.
-        imgs = subprocess.run(
-            ["docker", "images", "--format", "{{.Repository}}\t{{.Size}}",
-             config.TMHMM_LOCAL_IMAGE_PREFIX],
-            capture_output=True, text=True, timeout=15
-        )
-        for line in (imgs.stdout or "").strip().splitlines():
-            if line.strip():
-                image_present = True
-                parts = line.split("\t")
-                image_size = parts[1] if len(parts) > 1 else None
-                break
-    except Exception:
-        pass
-
-    return True, f"Docker {probe.stdout.strip()}", image_present, image_size
 
 def run_batched_mhc(tool_name, input_fasta, output_dir, alleles, species="human", batch_size=90, threads=4, length=9):
     """Runs MHC prediction in batches to save RAM."""
