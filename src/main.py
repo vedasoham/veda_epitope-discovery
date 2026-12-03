@@ -305,7 +305,7 @@ def _get_cached_mhc_stats(json_path_str):
             
     return len(unique_peptides), len(alleles), len(sb_peps), len(wb_peps - sb_peps), len(unique_peptides - (sb_peps | wb_peps)), sb_evts, wb_evts
 
-def display_netmhc_stats(tool_name, json_path, res_dir, parameters=None):
+def display_netmhc_stats(tool_name, json_path, res_dir):
     """Calculates and displays statistics for NetMHC runs."""
     stats_json_path = res_dir / "netmhc_stats.json"
     
@@ -418,21 +418,24 @@ def display_netmhc_stats(tool_name, json_path, res_dir, parameters=None):
             e2.metric("Weak Binding Events", n_wb_events)
     
     # Update Project Data
-    config.update_project_metadata(
+    # Everything here is read back out of the results file, so it is
+    # what the run produced. The alleles, thread count and window size
+    # are recorded when the run is launched instead -- taking them from
+    # the widgets at this point recorded whatever they happened to show,
+    # which for a freshly loaded page was no alleles at all.
+    config.record_run_finish(
         PROJECT_PATH,
         tool_name,
-        inputs={
-            "batches": n_batches, 
-            "parts_per_batch": n_parts, 
-            "n_peptides": n_peptides, 
-            "n_alleles": n_alleles
-        },
         outputs={
-            "strong_binders": n_sb, 
-            "weak_binders": n_wb, 
-            "non_binders": n_nb
+            "batches": n_batches,
+            "parts_per_batch": n_parts,
+            "n_peptides": n_peptides,
+            "n_alleles": n_alleles,
+            "strong_binders": n_sb,
+            "weak_binders": n_wb,
+            "non_binders": n_nb,
         },
-        parameters={**(parameters or {}), "elapsed_seconds": n_elapsed}
+        parameters={"elapsed_seconds": n_elapsed}
     )
 
 # Load CSS
@@ -800,7 +803,15 @@ PROJECT_CONFIG = PROJECT_PATH / "project_config.json"
 PROJECT_DATA = PROJECT_PATH / "project_data.json"
 
 # --- Standardized Background Execution ---
-def launch_background_worker(status_file, stop_signal_file, func, *args, **kwargs):
+#: Launcher kwargs that say nothing about what a run did: file handles
+#: and callbacks the app passes to every worker.
+RUN_PARAM_NOISE = {"stop_file", "log_file", "progress_callback",
+                   "sudo_password", "output_dir",
+                   "peptide_file", "fasta_path", "fasta_file"}
+
+
+def launch_background_worker(status_file, stop_signal_file, func, *args,
+                            record_as=None, record_inputs=None, **kwargs):
     """Standardized background worker launcher.
 
     The status file carries this server's PID ("running:<pid>"), not a bare
@@ -830,6 +841,17 @@ def launch_background_worker(status_file, stop_signal_file, func, *args, **kwarg
 
     step_name = getattr(func, "__name__", str(func))
     veda_log.step_start(step_name, args=[str(a) for a in args], params=kwargs)
+
+    # Provenance is recorded here, where the real inputs and parameters are
+    # in hand, rather than by the code that later renders the finished step
+    # -- that runs on every page draw and only ever knew the widget's
+    # current values. `record_as` is the step's key in project_data.json.
+    if record_as:
+        config.record_run_start(
+            PROJECT_PATH, record_as,
+            inputs=record_inputs or {},
+            parameters={k: v for k, v in kwargs.items()
+                        if k not in RUN_PARAM_NOISE})
 
     def bg_wrapper():
         start_t = time.time()
@@ -2509,6 +2531,11 @@ elif step == "2. NetMHCpan":
 
                     # Start background thread
                     import threading
+                    config.record_run_start(
+                        PROJECT_PATH, "netmhcpan",
+                        inputs={"input_file": str(clean_fasta)},
+                        parameters={"alleles": selected_alleles, "threads": num_threads,
+                                    "length": pep_length})
                     t = threading.Thread(target=run_batched_mhc, args=("NetMHCpan", clean_fasta, res_dir, selected_alleles, "human", 90, num_threads, pep_length))
                     t.start()
                     safe_rerun()
@@ -2527,6 +2554,11 @@ elif step == "2. NetMHCpan":
                     else:
                         # Start background thread
                         import threading
+                        config.record_run_start(
+                            PROJECT_PATH, "netmhcpan",
+                            inputs={"input_file": str(clean_fasta)},
+                            parameters={"alleles": selected_alleles, "threads": num_threads,
+                                        "length": pep_length})
                         t = threading.Thread(target=run_batched_mhc, args=("NetMHCpan", clean_fasta, res_dir, selected_alleles, "human", 90, num_threads, pep_length))
                         t.start()
                         safe_rerun()
@@ -2535,7 +2567,7 @@ elif step == "2. NetMHCpan":
         # Check file size to prevent OOM during rendering
         file_size_mb = json_out.stat().st_size / (1024 * 1024)
         st.success("NetMHCpan Results Available.")
-        display_netmhc_stats("netmhcpan", json_out, res_dir, parameters={"alleles": selected_alleles, "threads": num_threads, "length": pep_length})
+        display_netmhc_stats("netmhcpan", json_out, res_dir)
 
     if not is_running:
         render_log_viewer(log_file, running=False,
@@ -2704,6 +2736,11 @@ elif step == "3. NetMHCIIpan":
                             st.stop()
 
                     import threading
+                    config.record_run_start(
+                        PROJECT_PATH, "netmhciipan",
+                        inputs={"input_file": str(clean_fasta)},
+                        parameters={"alleles": selected_alleles_ii, "threads": num_threads_ii,
+                                    "length": pep_length_ii})
                     t = threading.Thread(target=run_batched_mhc, args=("NetMHCIIpan", clean_fasta, res_dir_ii, selected_alleles_ii, "human", 90, num_threads_ii, pep_length_ii))
                     t.start()
                     safe_rerun()
@@ -2722,6 +2759,11 @@ elif step == "3. NetMHCIIpan":
                     else:
                         # Start background thread
                         import threading
+                        config.record_run_start(
+                            PROJECT_PATH, "netmhciipan",
+                            inputs={"input_file": str(clean_fasta)},
+                            parameters={"alleles": selected_alleles_ii, "threads": num_threads_ii,
+                                        "length": pep_length_ii})
                         t = threading.Thread(target=run_batched_mhc, args=("NetMHCIIpan", clean_fasta, res_dir_ii, selected_alleles_ii, "human", 90, num_threads_ii, pep_length_ii))
                         t.start()
                         safe_rerun()
@@ -2729,7 +2771,7 @@ elif step == "3. NetMHCIIpan":
     if st.session_state.get('netmhciipan_complete') and json_out_ii.exists():
         file_size_mb = json_out_ii.stat().st_size / (1024 * 1024)
         st.success("NetMHCIIpan Results Available.")
-        display_netmhc_stats("netmhciipan", json_out_ii, res_dir_ii, parameters={"alleles": selected_alleles_ii, "threads": num_threads_ii, "length": pep_length_ii})
+        display_netmhc_stats("netmhciipan", json_out_ii, res_dir_ii)
 
     if not is_running:
         render_log_viewer(log_file_ii, running=False,
@@ -2784,7 +2826,8 @@ elif step == "4. GibbsCluster":
         else:
             run_btn_label_gibbs = "Re-run GibbsCluster" if is_completed else "Run GibbsCluster"
             if st.button(run_btn_label_gibbs, icon=":material/play_arrow:"):
-                launch_background_worker(status_file, stop_file, gibbscluster_worker.run, peptide_file=input_fasta, output_dir=out_dir, clusters=n_clusters, motif_len=motif_len, stop_file=stop_file, log_file=log_file)
+                launch_background_worker(status_file, stop_file, gibbscluster_worker.run, peptide_file=input_fasta, output_dir=out_dir, clusters=n_clusters, motif_len=motif_len, stop_file=stop_file, log_file=log_file,
+                                    record_as="gibbscluster", record_inputs={"input_file": str(input_fasta)})
                 safe_rerun()
 
         if is_completed:
@@ -2828,7 +2871,9 @@ elif step == "4. GibbsCluster":
             else:
                 st.warning("GibbsCluster completed, but no result files (*.out) were found.")
 
-            config.update_project_metadata(PROJECT_PATH, "gibbscluster", inputs={"input_file": str(input_fasta)}, outputs={"output_dir": str(out_dir)}, parameters={"clusters": n_clusters, "motif_len": motif_len, "elapsed_seconds": elapsed})
+            config.record_run_finish(PROJECT_PATH, "gibbscluster",
+                                     outputs={"output_dir": str(out_dir)},
+                                     parameters={"elapsed_seconds": elapsed})
         elif status_content == "failed":
             st.error("GibbsCluster failed. Check logs.")
 
@@ -3059,7 +3104,8 @@ elif step == "5. DeepLoc2":
         else:
             run_label = "Re-run DeepLoc2" if is_completed else "Run DeepLoc2"
             if st.button(run_label, disabled=(not input_fasta or not input_fasta.exists()), icon=":material/play_arrow:"):
-                launch_background_worker(status_file, stop_file, deeploc_worker.run, fasta_path=input_fasta, output_dir=deeploc_dir, model=dl_model, plot=dl_plot, log_file=log_file)
+                launch_background_worker(status_file, stop_file, deeploc_worker.run, fasta_path=input_fasta, output_dir=deeploc_dir, model=dl_model, plot=dl_plot, log_file=log_file,
+                                    record_as="deeploc2", record_inputs={"input_file": str(input_fasta)})
                 safe_rerun()
 
         if is_completed:
@@ -3122,10 +3168,9 @@ elif step == "5. DeepLoc2":
                     
                     st.dataframe(df_display, use_container_width=True, hide_index=True)
                     
-                    config.update_project_metadata(PROJECT_PATH, "deeploc2",
-                        inputs={"input_file": str(input_fasta)},
+                    config.record_run_finish(PROJECT_PATH, "deeploc2",
                         outputs={"output_csv": str(res_file)},
-                        parameters={"elapsed_seconds": elapsed, "model": dl_model, "plot": dl_plot, "stats": {**loc_counts, **mem_counts}}
+                        parameters={"elapsed_seconds": elapsed, "stats": {**loc_counts, **mem_counts}}
                     )
                 except Exception as e:
                     import traceback
@@ -3435,7 +3480,10 @@ elif step == "6. DeepTMHMM":
                         )
                     launch_background_worker(
                         status_file, stop_file, pipeline.run_deeptmhmm,
-                        fasta_file=filtered_fasta, stop_file=stop_file, machine=machine
+                        fasta_file=filtered_fasta, stop_file=stop_file, machine=machine,
+                        record_as="deeptmhmm",
+                        record_inputs={"input_file": str(filtered_fasta),
+                                       "sequences": valid_count}
                     )
                     safe_rerun()
             if blocked_reason:
@@ -3451,8 +3499,8 @@ elif step == "6. DeepTMHMM":
                 try:
                     tm_df = parsers.parse_deeptmhmm_results(results_file)
                     n_tm = int(tm_df["Class"].isin(["TM", "SP+TM"]).sum()) if not tm_df.empty else 0
-                    config.update_project_metadata(PROJECT_PATH, "deeptmhmm",
-                        inputs={"input_file": str(input_fasta)}, outputs={"result_file": str(results_file)},
+                    config.record_run_finish(PROJECT_PATH, "deeptmhmm",
+                        outputs={"result_file": str(results_file)},
                         parameters={"elapsed_seconds": elapsed, "proteins": len(tm_df), "membrane_spanning": n_tm,
                                     # from the log, not the radio: the radio may
                                     # have been moved since this result was made.
@@ -3542,7 +3590,8 @@ elif step == "7. Vaxign-ML":
             run_label = "Re-run Vaxign-ML" if is_completed else "Run Vaxign-ML"
             if st.button(run_label, icon=":material/play_arrow:"):
                 org_flag = {"Gram-positive": "g+", "Gram-negative": "g-"}.get(organism_selection.split(" ")[0], "virus")
-                launch_background_worker(status_file, stop_file, vaxign_worker.run, fasta_path=input_fasta, output_dir=vaxign_dir, organism_type=org_flag, sudo_password=sudo_password if sudo_password else None, progress_callback=None, log_file=log_file, threads=15)
+                launch_background_worker(status_file, stop_file, vaxign_worker.run, fasta_path=input_fasta, output_dir=vaxign_dir, organism_type=org_flag, sudo_password=sudo_password if sudo_password else None, progress_callback=None, log_file=log_file, threads=15,
+                                    record_as="vaxign_ml", record_inputs={"input_file": str(input_fasta)})
                 safe_rerun()
 
         if is_completed:
@@ -3630,9 +3679,9 @@ elif step == "7. Vaxign-ML":
                             st.warning("No proteins with prediction=1 found.")
                         
                         org_flag = {"Gram-positive": "g+", "Gram-negative": "g-"}.get(organism_selection.split(" ")[0], "virus")
-                        config.update_project_metadata(PROJECT_PATH, "vaxign_ml",
-                            inputs={"input_file": str(input_fasta)}, outputs={"output_file": str(expected_result)},
-                            parameters={"organism": org_flag, "elapsed_seconds": elapsed, "protective_count": int(n_protective)}
+                        config.record_run_finish(PROJECT_PATH, "vaxign_ml",
+                            outputs={"output_file": str(expected_result)},
+                            parameters={"elapsed_seconds": elapsed, "protective_count": int(n_protective)}
                         )
                 except Exception as e:
                     import traceback
@@ -3705,7 +3754,8 @@ elif step == "8. AlgPred":
                 filtered_fasta, valid_count, _ = filter_fasta_by_length(input_fasta, alg_dir, min_len=5)
                 if valid_count == 0: st.error("No valid peptides (>4 AA) found.")
                 else:
-                    launch_background_worker(status_file, stop_file, pipeline.run_algpred, fasta_file=filtered_fasta, threshold=threshold, model=model_type)
+                    launch_background_worker(status_file, stop_file, pipeline.run_algpred, fasta_file=filtered_fasta, threshold=threshold, model=model_type,
+                                    record_as="algpred", record_inputs={"input_file": str(filtered_fasta)})
                     safe_rerun()
 
         if is_completed:
@@ -3723,9 +3773,9 @@ elif step == "8. AlgPred":
                             total += 1
                             if row.get('Prediction') == 'Non-Allergen': n_safe += 1
                     st.info(f"**Result Summary:** Found {n_safe} Non-Allergenic peptides (Safe) out of {total}.", icon=":material/insights:")
-                    config.update_project_metadata(PROJECT_PATH, "algpred",
-                        inputs={"input_file": str(input_fasta)}, outputs={"result_file": str(results_file)},
-                        parameters={"threshold": threshold, "model": model_type, "elapsed_seconds": elapsed, "safe_count": n_safe}
+                    config.record_run_finish(PROJECT_PATH, "algpred",
+                        outputs={"result_file": str(results_file)},
+                        parameters={"elapsed_seconds": elapsed, "safe_count": n_safe}
                     )
                 except: pass
         elif status_content == "failed":
@@ -3790,7 +3840,8 @@ elif step == "9. ToxinPred":
                 filtered_fasta, valid_count, _ = filter_fasta_by_length(input_fasta, tox_dir, min_len=4)
                 if valid_count == 0: st.error("No valid peptides found.")
                 else:
-                    launch_background_worker(status_file, stop_file, pipeline.run_toxinpred, fasta_file=filtered_fasta, threshold=threshold, model=model_type)
+                    launch_background_worker(status_file, stop_file, pipeline.run_toxinpred, fasta_file=filtered_fasta, threshold=threshold, model=model_type,
+                                    record_as="toxinpred", record_inputs={"input_file": str(filtered_fasta)})
                     safe_rerun()
 
         if is_completed:
@@ -3808,9 +3859,9 @@ elif step == "9. ToxinPred":
                             total += 1
                             if row.get('Prediction') == 'Non-Toxin': n_safe += 1
                     st.info(f"**Result Summary:** Found {n_safe} Non-Toxic peptides (Safe) out of {total}.", icon=":material/insights:")
-                    config.update_project_metadata(PROJECT_PATH, "toxinpred",
-                        inputs={"input_file": str(input_fasta)}, outputs={"result_file": str(results_file)},
-                        parameters={"threshold": threshold, "model": model_type, "elapsed_seconds": elapsed, "safe_count": n_safe}
+                    config.record_run_finish(PROJECT_PATH, "toxinpred",
+                        outputs={"result_file": str(results_file)},
+                        parameters={"elapsed_seconds": elapsed, "safe_count": n_safe}
                     )
                 except: pass
         elif status_content == "failed":
@@ -3990,7 +4041,8 @@ elif step == "10. IL2Pred":
                 filtered_fasta, valid_count, _ = filter_fasta_by_length(input_fasta, il2_dir)
                 if valid_count == 0: st.error(f"No valid sequences found.")
                 else:
-                    launch_background_worker(status_file, stop_file, pipeline.run_il2pred, fasta_file=filtered_fasta, threshold=threshold, model=model_type, job=job_type)
+                    launch_background_worker(status_file, stop_file, pipeline.run_il2pred, fasta_file=filtered_fasta, threshold=threshold, model=model_type, job=job_type,
+                                    record_as="il2pred", record_inputs={"input_file": str(filtered_fasta)})
                     safe_rerun()
 
         if is_completed:
@@ -4008,9 +4060,9 @@ elif step == "10. IL2Pred":
                             total += 1
                             if row.get('Prediction') == 'il2 inducing': n_ind += 1
                     st.info(f"**Result Summary:** Found {n_ind} IL-2 Inducers out of {total}.", icon=":material/insights:")
-                    config.update_project_metadata(PROJECT_PATH, "il2pred",
-                        inputs={"input_file": str(input_fasta)}, outputs={"result_file": str(results_file)},
-                        parameters={"threshold": threshold, "model": model_type, "job": job_type, "elapsed_seconds": elapsed, "inducer_count": n_ind}
+                    config.record_run_finish(PROJECT_PATH, "il2pred",
+                        outputs={"result_file": str(results_file)},
+                        parameters={"elapsed_seconds": elapsed, "inducer_count": n_ind}
                     )
                 except: pass
         elif status_content == "failed":
@@ -4096,7 +4148,8 @@ elif step == "11. IL4Pred":
                     dropped = total_count - valid_count
                     if dropped:
                         st.warning(f"Skipped {dropped} of {total_count} sequences outside {config.IL4PRED_MIN_LEN}-{config.IL4PRED_MAX_LEN} aa; running on the remaining {valid_count}.")
-                    launch_background_worker(status_file, stop_file, pipeline.run_il4pred, fasta_file=filtered_fasta, threshold=il4_thresh, host=il4_host, job=il4_job)
+                    launch_background_worker(status_file, stop_file, pipeline.run_il4pred, fasta_file=filtered_fasta, threshold=il4_thresh, host=il4_host, job=il4_job,
+                                    record_as="il4pred", record_inputs={"input_file": str(filtered_fasta)})
                     safe_rerun()
 
         if is_completed:
@@ -4115,9 +4168,9 @@ elif step == "11. IL4Pred":
                             # il4pred2.py writes "IL4-inducing" / "IL4 non-inducing".
                             if row.get('Prediction') == 'IL4-inducing': n_ind += 1
                     st.info(f"**Result Summary:** Found {n_ind} IL-4 Inducers out of {total}.", icon=":material/insights:")
-                    config.update_project_metadata(PROJECT_PATH, "il4pred",
-                        inputs={"input_file": str(input_fasta)}, outputs={"result_file": str(results_file)},
-                        parameters={"threshold": il4_thresh, "host": il4_host, "job": il4_job, "elapsed_seconds": elapsed, "inducer_count": n_ind}
+                    config.record_run_finish(PROJECT_PATH, "il4pred",
+                        outputs={"result_file": str(results_file)},
+                        parameters={"elapsed_seconds": elapsed, "inducer_count": n_ind}
                     )
                 except Exception:
                     pass
@@ -4190,7 +4243,8 @@ elif step == "12. IFNEpitope":
                 if valid_count == 0:
                     st.error(f"No valid peptides found (Must be >= {ifn_window} AA).")
                 else:
-                    launch_background_worker(status_file, stop_file, pipeline.run_ifnepitope, fasta_file=filtered_fasta, threshold=ifn_thresh, host=ifn_host, job=ifn_job, window=ifn_window)
+                    launch_background_worker(status_file, stop_file, pipeline.run_ifnepitope, fasta_file=filtered_fasta, threshold=ifn_thresh, host=ifn_host, job=ifn_job, window=ifn_window,
+                                    record_as="ifnepitope", record_inputs={"input_file": str(filtered_fasta)})
                     safe_rerun()
 
         if is_completed:
@@ -4209,9 +4263,9 @@ elif step == "12. IFNEpitope":
                             total += 1
                             if r.get('Prediction') == 'IFN-γ inducer': ind += 1
                     st.info(f"**Result Summary:** Found {ind} IFN-γ Inducers out of {total}.", icon=":material/insights:")
-                    config.update_project_metadata(PROJECT_PATH, "ifnepitope",
-                        inputs={"input_file": str(input_fasta)}, outputs={"result_file": str(results_file)},
-                        parameters={"threshold": ifn_thresh, "host": ifn_host, "job": ifn_job, "window": ifn_window, "elapsed_seconds": elapsed, "inducer_count": ind}
+                    config.record_run_finish(PROJECT_PATH, "ifnepitope",
+                        outputs={"result_file": str(results_file)},
+                        parameters={"elapsed_seconds": elapsed, "inducer_count": ind}
                     )
                 except: pass
         elif status_content == "failed":

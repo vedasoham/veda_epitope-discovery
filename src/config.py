@@ -960,6 +960,105 @@ def check_paths():
         print(f"⚠️ WARNING: blastp not found at {BLASTP_BIN}")
         print("   -> AlgPred2/ToxinPred2/IFNEpitope2 hybrid modes need it")
 
+def _read_metadata(meta_file: Path) -> dict:
+    if meta_file.exists():
+        try:
+            with open(meta_file, 'r') as f:
+                return json.load(f)
+        except Exception:
+            pass  # Start fresh if file is corrupt or empty
+    return {}
+
+
+def _write_metadata(meta_file: Path, data: dict):
+    meta_file.parent.mkdir(parents=True, exist_ok=True)
+    with open(meta_file, 'w') as f:
+        json.dump(data, f, indent=4)
+
+
+def _jsonable(value):
+    """Paths and sets are common in the parameters a worker is launched with."""
+    if isinstance(value, Path):
+        return str(value)
+    if isinstance(value, (set, frozenset)):
+        return sorted(str(v) for v in value)
+    if isinstance(value, (list, tuple)):
+        return [_jsonable(v) for v in value]
+    if isinstance(value, dict):
+        return {str(k): _jsonable(v) for k, v in value.items()}
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        return value
+    return str(value)
+
+
+def record_run_start(project_dir: Path, step_name: str, inputs: dict,
+                     parameters: dict = None):
+    """Provenance, written at the moment a run is launched.
+
+    This exists because the metadata used to be written from the code that
+    *renders* a finished step, which runs on every page draw. The values it
+    had to hand were the widget's current ones, not the ones the run had
+    actually used, so merely opening a step's page rewrote its record: the
+    timestamp became "last viewed", a GibbsCluster run on peptide.fasta was
+    recorded as running on whatever the selectbox now defaulted to, and a
+    NetMHCpan run over 2,915 alleles was recorded as using none, because the
+    multiselect is empty on a freshly loaded page.
+
+    Written here, the inputs and parameters are the ones being handed to the
+    worker, and nothing that happens afterwards can overwrite them except
+    another run.
+    """
+    meta_file = project_dir / PROJECT_METADATA_FILENAME
+    data = _read_metadata(meta_file)
+    now = datetime.now().isoformat()
+    data[step_name] = {
+        "timestamp": now,
+        "started": now,
+        "state": "running",
+        "inputs": _jsonable(inputs or {}),
+        "outputs": {},
+        "parameters": _jsonable(parameters or {}),
+    }
+    _write_metadata(meta_file, data)
+
+
+def record_run_finish(project_dir: Path, step_name: str, outputs: dict,
+                      parameters: dict = None):
+    """Fill in what is only knowable once the run is over.
+
+    Safe to call from render code, which is where completion is noticed:
+    it never touches `inputs` or the parameters recorded at launch, and it
+    returns without writing once the step is already marked finished. So a
+    page can be redrawn any number of times without the record moving.
+
+    `parameters` here is for values derived from the *results* (elapsed
+    time, how many rows came back) -- not for widget state.
+    """
+    meta_file = project_dir / PROJECT_METADATA_FILENAME
+    data = _read_metadata(meta_file)
+    entry = data.get(step_name)
+
+    if entry is not None and entry.get("state") == "completed":
+        return  # Already recorded; a redraw must not move the record.
+
+    now = datetime.now().isoformat()
+    if entry is None:
+        # No launch record: a run from before this was tracked, or one
+        # started by another process. Keep what can be known truthfully and
+        # say nothing about inputs rather than inventing them.
+        entry = {"timestamp": now, "started": None,
+                 "inputs": {}, "parameters": {}}
+    entry["state"] = "completed"
+    entry["finished"] = now
+    entry["timestamp"] = now
+    entry["outputs"] = _jsonable(outputs or {})
+    if parameters:
+        entry.setdefault("parameters", {})
+        entry["parameters"].update(_jsonable(parameters))
+    data[step_name] = entry
+    _write_metadata(meta_file, data)
+
+
 def update_project_metadata(project_dir: Path, step_name: str, inputs: dict, outputs: dict, parameters: dict = None):
     """
     Updates the project JSON file with step execution details (time, inputs, outputs, parameters).
