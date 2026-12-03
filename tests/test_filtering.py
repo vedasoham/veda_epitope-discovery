@@ -192,3 +192,26 @@ def test_report_lists_what_it_wrote(project):
         assert path.exists(), name
     assert "SB_peptides" in report.written
     assert "SB_proteins" in report.written
+
+
+def test_the_summary_is_byte_reproducible():
+    """Same inputs, same file -- so a diff of two runs means a real change.
+
+    The rows are sorted by binding-event count, which ties often; before
+    `sorted(selected)` the ties fell in set-iteration order and the CSV
+    differed between processes for identical inputs.
+    """
+    peptides = {
+        "AAAAAAAAA": {"SB": {"HLA-A*01:01"}, "WB": set(), "NB": set()},
+        "CCCCCCCCC": {"SB": {"HLA-A*02:01"}, "WB": set(), "NB": set()},
+        "BBBBBBBBB": {"SB": {"HLA-A*03:01"}, "WB": set(), "NB": set()},
+        "DDDDDDDDD": {"SB": {"HLA-A*11:01"}, "WB": set(), "NB": set()},
+    }
+    chosen = {"SB": set(peptides), "WB": set(), "NB": set()}
+
+    frame = filtering.summary_frame(peptides, chosen)
+    # Every peptide ties at one binding event, so order is decided purely by
+    # the tie-break.
+    assert list(frame["Peptide"]) == sorted(peptides)
+    assert list(frame["Peptide"]) == list(
+        filtering.summary_frame(peptides, chosen)["Peptide"])

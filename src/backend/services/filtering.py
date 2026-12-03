@@ -205,7 +205,11 @@ def summary_frame(peptides, chosen, annotations=None):
         if chosen else set()
 
     rows = []
-    for seq in selected:
+    # Sorted, not set order: the sort below is stable, so peptides with the
+    # same binding-event count would otherwise come out in whatever order
+    # the set iterated -- which varies between processes, and made the same
+    # inputs produce a byte-different CSV every run.
+    for seq in sorted(selected):
         alleles = peptides.get(seq, {level: set() for level in LEVELS})
         ann = annotations.get(seq, {})
         uniprot = ann.get("uniprot_ids", [])
