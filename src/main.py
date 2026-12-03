@@ -26,7 +26,7 @@ from backend import pipeline
 from backend import parsers
 from backend import results as tool_results
 from backend import veda_log
-from backend.services import filtering
+from backend.services import fasta, filtering, uploads
 from backend.workers import vaxign_worker, deeploc_worker, gibbscluster_worker
 import dashboard
 import ui
@@ -77,31 +77,8 @@ def get_project_metadata(project_path):
 
 @st.cache_data(show_spinner=False)
 def parse_fasta_content(content_bytes):
-    """Parses FASTA content bytes into a DataFrame."""
-    ids = []
-    seqs = []
-    curr_id = None
-    curr_seq = []
-    
-    import io
-    text_stream = io.StringIO(content_bytes.decode("utf-8"))
-    
-    for line in text_stream:
-        line = line.strip()
-        if not line: continue
-        if line.startswith(">"):
-            if curr_id:
-                ids.append(curr_id)
-                seqs.append("".join(curr_seq))
-            curr_id = line[1:].split()[0]
-            curr_seq = []
-        else:
-            curr_seq.append(line)
-    if curr_id:
-        ids.append(curr_id)
-        seqs.append("".join(curr_seq))
-        
-    return pd.DataFrame({'UniProtID': ids, 'Sequence': seqs})
+    return fasta.parse_content(content_bytes)
+
 
 def get_size_str(path):
     """Returns formatted file size string."""
@@ -856,39 +833,9 @@ def launch_background_worker(status_file, stop_signal_file, func, *args, **kwarg
 
 
 def safe_upload_path(upload_dir, filename):
-    """Resolve an uploaded file's name to a path that cannot leave upload_dir.
+    """See services.uploads.safe_path -- kept as a name the pages already use."""
+    return uploads.safe_path(upload_dir, filename)
 
-    The name of an uploaded file is supplied by whoever made the request, not
-    by the browser's file picker: Streamlit takes it straight from the
-    multipart body (web/server/upload_file_request_handler.py) and applies only
-    an extension check, which rejects a null byte and a wrong suffix but not a
-    path. Two consequences, both verified against this Streamlit build:
-
-      "../../../../tmp/x.fasta"  ->  escapes upload_dir
-      "/etc/cron.d/x.fasta"      ->  ignores upload_dir entirely, because
-                                     Path("/a") / "/b" is "/b"
-
-    So the name is reduced to its basename and the result is then checked to
-    be inside upload_dir before anything is written. Returns None for a name
-    with no usable basename (".", "..", "" or a bare directory).
-    """
-    import posixpath
-    raw = str(filename or "")
-    # Both separators: a name coming off the wire is not bound to this OS.
-    base = raw.replace("\\", "/")
-    base = posixpath.basename(posixpath.normpath(base))
-    if base in ("", ".", "..", "/"):
-        return None
-
-    upload_dir = Path(upload_dir)
-    candidate = (upload_dir / base).resolve()
-    try:
-        candidate.relative_to(upload_dir.resolve())
-    except ValueError:
-        # normpath+basename should make this unreachable; refuse rather than
-        # trust that reasoning if the platform disagrees.
-        return None
-    return upload_dir / base
 
 
 def render_log_viewer(log_file, *, running=False, failed=False,
@@ -957,87 +904,18 @@ def worker_status(status_file):
     return content, False
 
 def split_fasta_batches(input_fasta, output_dir, batch_size=90):
-    """Splits a FASTA file into batches."""
-    output_dir.mkdir(parents=True, exist_ok=True)
-    
-    batch_files = []
-    with open(input_fasta, 'r') as f:
-        batch_idx = 1
-        curr_batch_count = 0
-        curr_file = None
-        curr_id = None
-        curr_seq = []
-        
-        def write_seq(pid, seq_list):
-            nonlocal curr_batch_count, batch_idx, curr_file
-            if curr_batch_count == 0:
-                b_file = output_dir / f"batch_{batch_idx}.fasta"
-                curr_file = open(b_file, 'w')
-                batch_files.append(b_file)
-            curr_file.write(f"{pid}\n{''.join(seq_list)}\n")
-            curr_batch_count += 1
-            if curr_batch_count >= batch_size:
-                curr_file.close()
-                curr_file = None
-                curr_batch_count = 0
-                batch_idx += 1
+    return fasta.split_batches(input_fasta, output_dir, batch_size=batch_size)
 
-        for line in f:
-            line = line.strip()
-            if not line: continue
-            if line.startswith(">"):
-                if curr_id: write_seq(curr_id, curr_seq)
-                curr_id = line
-                curr_seq = []
-            else:
-                curr_seq.append(line)
-        if curr_id: write_seq(curr_id, curr_seq)
-        if curr_file and not curr_file.closed: curr_file.close()
-
-    return batch_files
 
 def filter_fasta_by_length(input_path, output_dir, min_len=None, max_len=None):
-    """Filters FASTA file for sequences within length range."""
+    """Page-level wrapper over services.fasta.filter_by_length."""
     try:
-        input_path = Path(input_path)
-        output_dir = Path(output_dir)
-        output_dir.mkdir(parents=True, exist_ok=True)
-        output_path = output_dir / "input_filtered.fasta"
-        
-        valid_count = 0
-        total_count = 0
-        
-        with open(input_path, 'r') as f_in, open(output_path, 'w') as f_out:
-            header = None
-            seq = []
-            
-            def process_entry(h, s):
-                nonlocal valid_count, total_count
-                if not h: return
-                total_count += 1
-                s_str = "".join(s).strip().replace("*", "").upper()
-                length = len(s_str)
-                
-                if min_len is not None and length < min_len: return
-                if max_len is not None and length > max_len: return
-                
-                f_out.write(f">{h}\n{s_str}\n")
-                valid_count += 1
-
-            for line in f_in:
-                line = line.strip()
-                if not line: continue
-                if line.startswith(">"):
-                    if header: process_entry(header, seq)
-                    header = line[1:]
-                    seq = []
-                else: seq.append(line)
-            if header: process_entry(header, seq)
-                
-        return output_path, valid_count, total_count
-    except Exception as e:
+        return fasta.filter_by_length(input_path, output_dir,
+                                      min_len=min_len, max_len=max_len)
+    except OSError as e:
         st.error(f"Error preparing input file: {e}")
         return None, 0, 0
+
 
 @st.cache_data(ttl=30, show_spinner=False)
 def deeptmhmm_local_readiness():
