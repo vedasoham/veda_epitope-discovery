@@ -1,0 +1,35 @@
+# NetMHCIIpan version 4.3
+
+# Tmpdir made /tmp/netMHCIIpan_TEST00
+
+# Input is in PEPTIDE format
+
+# DRB1_0101 : Distance to training data  0.000 (using nearest neighbor DRB1_0101)
+
+# Allele: DRB1_0101
+# Rank Threshold for Strong binding peptides   1.000
+# Rank Threshold for Weak binding peptides   5.000
+--------------------------------------------------------------------------------------------
+ Pos               MHC              Peptide   Of        Core  Core_Rel Inverted        Identity      Score_EL %Rank_EL  Exp_Bind  BindLevel
+--------------------------------------------------------------------------------------------
+   1         DRB1_0101       KLASSIIPEPTIDE    2   ASSIIPEPT     0.880        0        Sequence      0.142000     0.500        NA
+   2         DRB1_0101          VKDTYFAELRM    1   KDTYFAELR     0.610        0        Sequence      0.020000     3.200        NA
+   3         DRB1_0101            AQYKLDEFG    0   AQYKLDEFG     1.000        0        Sequence      0.000030    60.000        NA
+--------------------------------------------------------------------------------------------
+Number of strong binders: 1 Number of weak binders: 1
+--------------------------------------------------------------------------------------------
+
+# DRB1_0102 : Distance to training data  0.000 (using nearest neighbor DRB1_0102)
+
+# Allele: DRB1_0102
+# Rank Threshold for Strong binding peptides   1.000
+# Rank Threshold for Weak binding peptides   5.000
+--------------------------------------------------------------------------------------------
+ Pos               MHC              Peptide   Of        Core  Core_Rel Inverted        Identity      Score_EL %Rank_EL  Exp_Bind  BindLevel
+--------------------------------------------------------------------------------------------
+   1         DRB1_0102       KLASSIIPEPTIDE    2   ASSIIPEPT     0.910        0        Sequence      0.188000     0.310        NA
+   2         DRB1_0102          VKDTYFAELRM    1   KDTYFAELR     0.550        0        Sequence      0.001100    22.400        NA
+   3         DRB1_0102            AQYKLDEFG    0   AQYKLDEFG     1.000        0        Sequence      0.000020    75.000        NA
+--------------------------------------------------------------------------------------------
+Number of strong binders: 1 Number of weak binders: 0
+--------------------------------------------------------------------------------------------

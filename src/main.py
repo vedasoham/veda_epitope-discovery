@@ -26,6 +26,7 @@ from backend import pipeline
 from backend import parsers
 from backend import results as tool_results
 from backend import veda_log
+from backend.services import filtering
 from backend.workers import vaxign_worker, deeploc_worker, gibbscluster_worker
 import dashboard
 import ui
@@ -1340,205 +1341,64 @@ def build_peptide_protein_index(wanted=None):
 
 
 def generate_mhc_filtered_sets(binding_types, mhc_tools, use_promiscuity, promiscuity_threshold):
+    """Build the SB/WB/NB peptide and protein sets Step 5 hands downstream.
+
+    The work is in backend.services.filtering, which knows nothing about
+    Streamlit; this function is the part that belongs to the page -- telling
+    the user what happened, and recording the choice in the project metadata.
+    The same service backs the planned POST /api/projects/{id}/filters/mhc,
+    so the two interfaces cannot drift apart.
     """
-    Parses NetMHC(II)pan JSON results to generate separate SB, WB, and NB
-    peptide and protein FASTA files based on binding strength and promiscuity.
-    """
-    st.info("Parsing MHC results... This may take a moment for large datasets.")
-    
-    # Data structure to hold all peptide information
-    # peptide_seq -> {'levels': {'SB', 'WB'}, 'alleles': {'HLA-A...', 'HLA-B...'}}
-    peptide_data = {}
+    st.info("Parsing MHC results... This may take a moment for large datasets.",
+            icon=":material/hourglass_top:")
 
-    # 1. Load data from JSONs
-    for tool in mhc_tools:
-        # "NetMHCIIpan" contains "pan" just as "NetMHCpan" does, so a test on
-        # "pan" sent both tools to the class I directory: picking NetMHCIIpan
-        # silently built class II binder sets out of class I predictions. The
-        # class is what distinguishes them, so test for the II.
-        tool_key = "netmhciipan" if "ii" in tool.lower() else "netmhcpan"
-        json_path = INTERMEDIATE_DIR / tool_key / "netmhc_results.json"
-        if not json_path.exists():
-            st.warning(f"Results for {tool} not found. Skipping.")
-            continue
-        
-        try:
-            with open(json_path, 'r') as f:
-                results = json.load(f)
-            
-            for res in results:
-                pep, lvl, allele = res.get('peptide'), res.get('level'), res.get('allele')
-                if not pep: continue
-                
-                if pep not in peptide_data:
-                    peptide_data[pep] = {'SB_alleles': set(), 'WB_alleles': set(), 'NB_alleles': set()}
+    def annotate(wanted):
+        return build_peptide_protein_index(wanted=wanted)
 
-                if lvl == 'SB':
-                    peptide_data[pep]['SB_alleles'].add(allele)
-                elif lvl == 'WB':
-                    peptide_data[pep]['WB_alleles'].add(allele)
-                else:
-                    peptide_data[pep]['NB_alleles'].add(allele)
-        except Exception as e:
-            st.error(f"Failed to load or parse {json_path.name}: {e}")
-            return False
-
-    if not peptide_data:
-        st.error("No peptide data could be loaded from the selected MHC results.")
+    try:
+        report = filtering.build_sets(
+            INTERMEDIATE_DIR, mhc_tools, binding_types,
+            use_promiscuity=use_promiscuity,
+            promiscuity_threshold=promiscuity_threshold,
+            annotate=annotate)
+    except filtering.FilterError as exc:
+        st.error(str(exc))
+        return False
+    except Exception as exc:
+        st.error(f"Failed to build the filtered sets: {exc}")
         return False
 
-    # 2. Filter peptides based on user criteria
-    sb_peps, wb_peps, nb_peps = set(), set(), set()
+    for note in report.warnings:
+        st.warning(note)
 
-    for pep, data in peptide_data.items():
-        sb_count = len(data['SB_alleles'])
-        wb_count = len(data['WB_alleles'])
-        nb_count = len(data['NB_alleles'])
-        
-        if use_promiscuity:
-            if 'Strong Binders (SB)' in binding_types and sb_count >= promiscuity_threshold: sb_peps.add(pep)
-            if 'Weak Binders (WB)' in binding_types and wb_count >= promiscuity_threshold: wb_peps.add(pep)
-            if 'Non-Binders (NB)' in binding_types and nb_count >= promiscuity_threshold: nb_peps.add(pep)
-        else:
-            if 'Strong Binders (SB)' in binding_types and sb_count > 0: sb_peps.add(pep)
-            if 'Weak Binders (WB)' in binding_types and wb_count > 0: wb_peps.add(pep)
-            if 'Non-Binders (NB)' in binding_types and nb_count > 0: nb_peps.add(pep)
+    for level in filtering.LEVELS:
+        count = report.peptides.get(level, 0)
+        if count:
+            st.success(
+                f"Generated `inputs/{level}_peptides.fasta` ({count}) and "
+                f"`inputs/{level}_proteins.fasta` "
+                f"({report.proteins.get(level, 0)})",
+                icon=":material/task_alt:")
 
-    if not (sb_peps or wb_peps or nb_peps):
-        st.warning("No peptides matched the selected criteria.")
-        return False
-
-    # 3. Get original headers -- and the protein each peptide came from
-    pep_index = build_peptide_protein_index(wanted=set(peptide_data))
-    peptide_to_header = {pep: rec["headers"][0]
-                         for pep, rec in pep_index.items() if rec["headers"]}
-
-    def write_pep_fasta(pep_set, filename):
-        if not pep_set: return 0
-        path = INTERMEDIATE_DIR / filename
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with open(path, 'w') as f:
-            for pep in sorted(list(pep_set)):
-                header = peptide_to_header.get(pep, pep)
-                f.write(f">{header}\n{pep}\n")
-        return len(pep_set)
-        
-    c_sb = write_pep_fasta(sb_peps, "inputs/SB_peptides.fasta")
-    c_wb = write_pep_fasta(wb_peps, "inputs/WB_peptides.fasta")
-    c_nb = write_pep_fasta(nb_peps, "inputs/NB_peptides.fasta")
-    
-    master_fasta = INTERMEDIATE_DIR / "master_proteins.fasta"
-    pc_sb, pc_wb, pc_nb = 0, 0, 0
-    
-    if master_fasta.exists() and (sb_peps or wb_peps or nb_peps):
-        f_sb = open(INTERMEDIATE_DIR / "inputs" / "SB_proteins.fasta", 'w') if sb_peps else None
-        f_wb = open(INTERMEDIATE_DIR / "inputs" / "WB_proteins.fasta", 'w') if wb_peps else None
-        f_nb = open(INTERMEDIATE_DIR / "inputs" / "NB_proteins.fasta", 'w') if nb_peps else None
-        
-        seen_sb, seen_wb, seen_nb = set(), set(), set()
-        
-        with open(master_fasta, 'r') as f_in:
-            pid, seq_lines = None, []
-            def process_protein(p_id, p_seq_lines):
-                nonlocal pc_sb, pc_wb, pc_nb
-                full_seq = "".join(p_seq_lines)
-                
-                if f_sb and p_id not in seen_sb:
-                    if any(pep in full_seq for pep in sb_peps):
-                        f_sb.write(f">{p_id}\n{full_seq}\n")
-                        seen_sb.add(p_id); pc_sb += 1
-                
-                if f_wb and p_id not in seen_wb:
-                    if any(pep in full_seq for pep in wb_peps):
-                        f_wb.write(f">{p_id}\n{full_seq}\n")
-                        seen_wb.add(p_id); pc_wb += 1
-                        
-                if f_nb and p_id not in seen_nb:
-                    if any(pep in full_seq for pep in nb_peps):
-                        f_nb.write(f">{p_id}\n{full_seq}\n")
-                        seen_nb.add(p_id); pc_nb += 1
-
-            for line in f_in:
-                line = line.strip()
-                if line.startswith(">"):
-                    if pid: process_protein(pid, seq_lines)
-                    pid, seq_lines = line[1:].split()[0], []
-                else: seq_lines.append(line)
-            if pid: process_protein(pid, seq_lines)
-            
-        if f_sb: f_sb.close()
-        if f_wb: f_wb.close()
-        if f_nb: f_nb.close()
-
-    # --- Generate Promiscuity / Binding Summary ---
-    summary_rows = []
-    for pep in (sb_peps | wb_peps | nb_peps):
-        data = peptide_data[pep]
-        
-        levels = [lvl for lvl, p_set in [("SB", sb_peps), ("WB", wb_peps), ("NB", nb_peps)] if pep in p_set]
-        
-        # Carry the source protein across. Without these columns the summary
-        # names a peptide and nothing else, so there was no way to get from a
-        # strong binder back to the protein it came out of without re-deriving
-        # the mapping by hand from peptide.fasta.
-        ann = pep_index.get(pep, {})
-        # UniProt_ID is the accession the rest of the pipeline is keyed on, so
-        # this CSV joins straight onto the DeepLoc, DeepTMHMM and Vaxign-ML
-        # results. Header_Accession is what NetMHC itself saw, and differs
-        # wherever FragPipe's "Mapped Proteins" overrode the protein column.
-        uniprot = ann.get("uniprot_ids", [])
-        header_acc = ann.get("accessions", [])
-        summary_rows.append({
-            "Peptide": pep,
-            "UniProt_ID": "; ".join(uniprot),
-            "Header_Accession": "; ".join(header_acc) if header_acc != uniprot else "",
-            "Entry_Name": "; ".join(ann.get("entries", [])),
-            "Gene": "; ".join(ann.get("genes", [])),
-            "Protein_Description": "; ".join(ann.get("descriptions", [])),
-            "FASTA_Header": "; ".join(ann.get("headers", [])),
-            "N_Source_Proteins": len(ann.get("proteins", [])),
-            "Binding_Levels": ", ".join(levels),
-            "SB_Allele_Count": len(data['SB_alleles']),
-            "SB_Allele_List": ", ".join(sorted(data['SB_alleles'])),
-            "WB_Allele_Count": len(data['WB_alleles']),
-            "WB_Allele_List": ", ".join(sorted(data['WB_alleles'])),
-            "NB_Allele_Count": len(data['NB_alleles']),
-            "NB_Allele_List": ", ".join(sorted(data['NB_alleles'])),
-        })
-    if summary_rows:
-        summary_path = INTERMEDIATE_DIR / "inputs" / "mhc_filtered_summary.csv"
-        summary_path.parent.mkdir(parents=True, exist_ok=True)
-        # Sort by the sum of allele counts to bring most promiscuous to top in raw file
-        df_summary = pd.DataFrame(summary_rows)
-        df_summary['Total_Events'] = df_summary['SB_Allele_Count'] + df_summary['WB_Allele_Count']
-        df_summary = df_summary.sort_values(by="Total_Events", ascending=False).drop(columns=['Total_Events'])
-        df_summary.insert(0, 'S.No.', range(1, 1 + len(df_summary)))
-        df_summary.to_csv(summary_path, index=False)
-
-    if c_sb > 0: st.success(f"Generated `inputs/SB_peptides.fasta` ({c_sb}) and `inputs/SB_proteins.fasta` ({pc_sb})")
-    if c_wb > 0: st.success(f"Generated `inputs/WB_peptides.fasta` ({c_wb}) and `inputs/WB_proteins.fasta` ({pc_wb})")
-    if c_nb > 0: st.success(f"Generated `inputs/NB_peptides.fasta` ({c_nb}) and `inputs/NB_proteins.fasta` ({pc_nb})")
-
-    # Save filter choices to metadata
-    config.update_project_metadata(PROJECT_PATH, "mhc_filtering",
-        inputs={"mhc_tools": mhc_tools},
+    inputs_dir = INTERMEDIATE_DIR / "inputs"
+    config.update_project_metadata(
+        PROJECT_PATH, "mhc_filtering",
+        inputs={"mhc_tools": list(mhc_tools)},
         outputs={
-            "summary_csv": str(summary_path),
-            "SB_peptides": str(INTERMEDIATE_DIR / "inputs" / "SB_peptides.fasta"),
-            "WB_peptides": str(INTERMEDIATE_DIR / "inputs" / "WB_peptides.fasta"),
-            "NB_peptides": str(INTERMEDIATE_DIR / "inputs" / "NB_peptides.fasta"),
-            "SB_proteins": str(INTERMEDIATE_DIR / "inputs" / "SB_proteins.fasta"),
-            "WB_proteins": str(INTERMEDIATE_DIR / "inputs" / "WB_proteins.fasta"),
-            "NB_proteins": str(INTERMEDIATE_DIR / "inputs" / "NB_proteins.fasta"),
+            "summary_csv": str(report.summary_csv or ""),
+            **{f"{level}_peptides": str(inputs_dir / f"{level}_peptides.fasta")
+               for level in filtering.LEVELS},
+            **{f"{level}_proteins": str(inputs_dir / f"{level}_proteins.fasta")
+               for level in filtering.LEVELS},
         },
         parameters={
             "binding_types": list(binding_types),
             "mhc_sources": list(mhc_tools),
             "use_promiscuity": use_promiscuity,
             "promiscuity_threshold": promiscuity_threshold,
-            "counts": {"SB_peptides": c_sb, "WB_peptides": c_wb, "NB_peptides": c_nb}
-        }
-    )
+            "counts": {f"{level}_peptides": report.peptides.get(level, 0)
+                       for level in filtering.LEVELS},
+        })
 
     return True
 

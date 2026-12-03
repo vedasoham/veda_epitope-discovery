@@ -1,0 +1,39 @@
+# NetMHCpan version 4.2b
+
+# Tmpdir made /tmp/netMHCpan_TEST00
+
+# Input is in PEPTIDE format
+
+# Prediction Mode: EL
+
+# HLA-A01:01 : Distance to training data  0.000 (using nearest neighbor HLA-A01:01)
+
+# Allele: HLA-A01:01
+# Rank Threshold for Strong prediction   0.500
+# Rank Threshold for Weak prediction   2.000
+-----------------------------------------------------------------------------------
+ Pos         MHC           Peptide      Core Of Gp Gl Ip Il             Icore        Identity    Score    %Rank BindLevel
+-----------------------------------------------------------------------------------
+   1 HLA-A*01:01         SYNPEPTID SYNPEPTID  0  0  0  0  0         SYNPEPTID         PEPLIST 0.412000    0.212 <= SB
+   2 HLA-A*01:01         AQYKLDEFG AQYKLDEFG  0  0  0  0  0         AQYKLDEFG         PEPLIST 0.081000    1.431 <= WB
+   3 HLA-A*01:01         MKWVTFISL MKWVTFISL  0  0  0  0  0         MKWVTFISL         PEPLIST 0.001200   12.004
+   4 HLA-A*01:01         GGVLKSLEE GGVLKSLEE  0  0  0  0  0         GGVLKSLEE         PEPLIST 0.233000    0.400
+-----------------------------------------------------------------------------------
+Number of strong binders: 1 Number of weak binders: 1
+-----------------------------------------------------------------------------------
+
+# HLA-B07:02 : Distance to training data  0.000 (using nearest neighbor HLA-B07:02)
+
+# Allele: HLA-B07:02
+# Rank Threshold for Strong prediction   0.500
+# Rank Threshold for Weak prediction   2.000
+-----------------------------------------------------------------------------------
+ Pos         MHC           Peptide      Core Of Gp Gl Ip Il             Icore        Identity    Score    %Rank BindLevel
+-----------------------------------------------------------------------------------
+   1 HLA-B*07:02         SYNPEPTID SYNPEPTID  0  0  0  0  0         SYNPEPTID         PEPLIST 0.301000    0.350 <= SB
+   2 HLA-B*07:02         AQYKLDEFG AQYKLDEFG  0  0  0  0  0         AQYKLDEFG         PEPLIST 0.002000    8.900
+   3 HLA-B*07:02         MKWVTFISL MKWVTFISL  0  0  0  0  0         MKWVTFISL         PEPLIST 0.066000    1.900 <= WB
+   4 HLA-B*07:02         GGVLKSLEE GGVLKSLEE  0  0  0  0  0         GGVLKSLEE         PEPLIST 0.000400   30.000
+-----------------------------------------------------------------------------------
+Number of strong binders: 1 Number of weak binders: 1
+-----------------------------------------------------------------------------------
