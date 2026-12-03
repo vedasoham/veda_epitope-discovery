@@ -29,6 +29,7 @@ from backend import veda_log
 from backend.workers import vaxign_worker, deeploc_worker, gibbscluster_worker
 import dashboard
 import ui
+import widgets
 from backend import projects as projects_mod
 
 # -----------------------------
@@ -45,7 +46,7 @@ if sys.version_info[:2] == (3, 7):
     try:
         import google.protobuf
         if google.protobuf.__version__.startswith("4"):
-            msg = "⚠️ CRITICAL: Protobuf 4.x detected on Python 3.7. This causes RecursionErrors. Run: pip install protobuf==3.20.3"
+            msg = "CRITICAL: Protobuf 4.x detected on Python 3.7. This causes RecursionErrors. Run: pip install protobuf==3.20.3"
             print(msg)
             st.error(msg)
     except (ImportError, Exception):
@@ -110,19 +111,38 @@ def get_size_str(path):
     elif size < 1024*1024: return f"{size/1024:.2f} KB"
     else: return f"{size/(1024*1024):.2f} MB"
 
+def plain_message(msg):
+    """A backend log line with its status emoji taken off the front.
+
+    `proteins.load_and_filter_fragpipe` marks its messages with a tick or a
+    cross, and the caller tests for the cross to decide which alert to put it
+    in. The marker therefore has to stay in the string -- but Streamlit draws
+    its own icon on the alert, so showing the emoji as well gave every
+    validation message two of them.
+    """
+    return str(msg).lstrip("\u274c\u2705\u26a0\ufe0f ").strip()
+
+
 def show_file_info(label, path):
-    """Displays file status, path, and size."""
+    """One row of a step's file listing: name, present or missing, path, size.
+
+    The pill and the path are drawn by `ui.file_line` so they take the
+    theme's colours and line up down the page; this used to be one markdown
+    sentence with a tick emoji in the middle of it.
+    """
     if path is None:
-        st.markdown(f"**{label}:** `None` &nbsp;&nbsp;|&nbsp;&nbsp; **Status:** ❌ Absent")
+        st.markdown(ui.file_line(label, None, present=False),
+                    unsafe_allow_html=True)
         return
     path = Path(path)
-    exists = "✅ Present" if path.exists() else "❌ Absent"
-    sz = get_size_str(path)
+    present = path.exists()
     try:
         disp_path = path.relative_to(PROJECT_PATH)
-    except:
+    except Exception:
         disp_path = path.name
-    st.markdown(f"**{label}:** `{disp_path}` &nbsp;&nbsp;|&nbsp;&nbsp; **Status:** {exists} &nbsp;&nbsp;|&nbsp;&nbsp; **Size:** `{sz}`")
+    st.markdown(
+        ui.file_line(label, str(disp_path), get_size_str(path), present),
+        unsafe_allow_html=True)
 
 def get_cpu_temperature():
     """Attempts to find a valid CPU temperature."""
@@ -146,7 +166,7 @@ def get_cpu_temperature():
 
 def render_resource_monitor():
     """Renders system resource usage with dynamic updates."""
-    with st.expander("💻 System Resource Monitor", expanded=False):
+    with st.expander("System Resource Monitor", icon=":material/monitor_heart:", expanded=False):
         monitor_placeholder = st.empty()
         
         def _update_metrics():
@@ -172,7 +192,7 @@ def render_resource_monitor():
                 c4.metric("GPU Status", "Present" if has_nvidia else "Not Found")
 
         _update_metrics()
-        if st.button("🔄 Live Monitor"):
+        if st.button("Live Monitor", icon=":material/refresh:"):
             for _ in range(5):
                 _update_metrics()
                 time.sleep(1)
@@ -362,8 +382,8 @@ def display_netmhc_stats(tool_name, json_path, res_dir, parameters=None):
 
     st.markdown("---")
     col_head, col_btn = st.columns([6, 1])
-    col_head.subheader("📊 Run Statistics")
-    if col_btn.button("🔄 Recount", key=f"recount_{tool_name}"):
+    col_head.markdown(ui.section_header("Run Statistics", "ui:chart"), unsafe_allow_html=True)
+    if col_btn.button("Recount", key=f"recount_{tool_name}", icon=":material/refresh:"):
         if stats_json_path.exists():
             stats_json_path.unlink()
         safe_rerun()
@@ -371,7 +391,7 @@ def display_netmhc_stats(tool_name, json_path, res_dir, parameters=None):
     with st.container():
         st.caption("**Input & Execution Summary**")
         if n_elapsed != "N/A":
-            st.caption(f"⏱️ **Elapsed Time:** `{n_elapsed} seconds`")
+            st.caption(f"**Elapsed time:** `{n_elapsed} seconds`")
         k1, k2, k3, k4 = st.columns(4)
         k1.metric("Peptides", n_peptides, help="Unique Sequences")
         k2.metric("Alleles", n_alleles, help="Target MHCs")
@@ -886,7 +906,7 @@ def render_log_viewer(log_file, *, running=False, failed=False,
     log_file = Path(log_file)
     if not log_file.exists():
         return
-    with st.expander(title if running else "📜 Run log", expanded=(running or failed)):
+    with st.expander(title if running else "Run log", icon=":material/description:", expanded=(running or failed)):
         try:
             with open(log_file, "r", errors="replace") as f:
                 lines = f.readlines()[-tail_lines:]
@@ -1015,7 +1035,7 @@ def filter_fasta_by_length(input_path, output_dir, min_len=None, max_len=None):
                 
         return output_path, valid_count, total_count
     except Exception as e:
-        st.error(f"❌ Error preparing input file: {e}")
+        st.error(f"Error preparing input file: {e}")
         return None, 0, 0
 
 @st.cache_data(ttl=30, show_spinner=False)
@@ -1122,7 +1142,7 @@ def run_batched_mhc(tool_name, input_fasta, output_dir, alleles, species="human"
 
             if expected_json.exists():
                 with open(log_file, "a") as f: 
-                    f.write(f"⏩ Skipping Batch {i+1}{part_suffix}: Results exist ({expected_json.name}).\n")
+                    f.write(f"[SKIP] Batch {i+1}{part_suffix}: Results exist ({expected_json.name}).\n")
                 # Update status so progress bar reflects this batch is 'done'
                 with open(status_file, "w") as f: f.write(f"running:{os.getpid()}:{i+1}:{total_batches}:{len(allele_chunks)}")
                 continue
@@ -1146,22 +1166,22 @@ def run_batched_mhc(tool_name, input_fasta, output_dir, alleles, species="human"
                     
                     # Enhanced Error Diagnostics
                     if "interpreter shutdown" in err_msg:
-                        f.write("\n[DIAGNOSIS] 🛑 Interpreter Shutdown\n")
+                        f.write("\n[DIAGNOSIS] Interpreter shutdown\n")
                         f.write("The background worker thread was terminated. This usually occurs if the application restarts while a job is initializing.\n")
                         f.write("-> ACTION: Please restart the run. If persistent, try reducing threads.\n")
                         # Mark as stopped so UI doesn't hang
                         with open(status_file, "w") as sf: sf.write("stopped")
                         return False
                     elif "No match" in err_msg or "not found" in err_msg:
-                        f.write("\n[DIAGNOSIS] 🔍 Binary Not Found\n")
+                        f.write("\n[DIAGNOSIS] Binary not found\n")
                         f.write(f"The system could not locate the executable for {tool_name}.\n")
                         f.write("-> ACTION: Verify the paths in 'src/config.py' match your installation.\n")
                     elif "Permission denied" in err_msg:
-                        f.write("\n[DIAGNOSIS] 🔒 Permission Denied\n")
+                        f.write("\n[DIAGNOSIS] Permission denied\n")
                         f.write("The tool binary is not executable.\n")
                         f.write(f"-> ACTION: Run 'chmod +x' on the {tool_name} binary.\n")
                     else:
-                        f.write(f"\n[DIAGNOSIS] ⚠️ Unknown Error: {err_msg}\n")
+                        f.write(f"\n[DIAGNOSIS] Unknown error: {err_msg}\n")
             finally:
                 if is_temp_file and current_fasta.exists():
                     current_fasta.unlink()
@@ -1183,7 +1203,7 @@ def run_batched_mhc(tool_name, input_fasta, output_dir, alleles, species="human"
         json_files = sorted(list(output_dir.glob(glob_pattern)))
 
     if not json_files:
-        with open(log_file, "a") as f: f.write("❌ No valid JSON results were generated. All batches failed.\n")
+        with open(log_file, "a") as f: f.write("[FAILED] No valid JSON results were generated. All batches failed.\n")
         with open(status_file, "w") as f: f.write("stopped")
         return False
 
@@ -1246,7 +1266,7 @@ def run_batched_mhc(tool_name, input_fasta, output_dir, alleles, species="human"
         }
         with open(stats_json_path, "w") as f_stats:
             json.dump(stats_data, f_stats, indent=4)
-        with open(log_file, "a") as f: f.write(f"✅ Stats summary saved to {stats_json_path.name}\n")
+        with open(log_file, "a") as f: f.write(f"[OK] Stats summary saved to {stats_json_path.name}\n")
 
         # 2. Fast I/O String Concatenation
         with open(log_file, "a") as f: f.write("Concatenating files natively...\n")
@@ -1294,7 +1314,7 @@ def run_batched_mhc(tool_name, input_fasta, output_dir, alleles, species="human"
         with open(log_file, "a") as f: f.write("Cleanup complete.\n")
 
     elapsed_total = time.time() - start_t
-    with open(log_file, "a") as f: f.write(f"\n✅ Finished in {elapsed_total:.2f}s\n")
+    with open(log_file, "a") as f: f.write(f"\n[OK] Finished in {elapsed_total:.2f}s\n")
     with open(log_file, "a") as f: f.write("Batch processing complete.\n")
     with open(status_file, "w") as f: f.write("completed")
     return True
@@ -1495,9 +1515,9 @@ def generate_mhc_filtered_sets(binding_types, mhc_tools, use_promiscuity, promis
         df_summary.insert(0, 'S.No.', range(1, 1 + len(df_summary)))
         df_summary.to_csv(summary_path, index=False)
 
-    if c_sb > 0: st.success(f"✅ Generated `inputs/SB_peptides.fasta` ({c_sb}) and `inputs/SB_proteins.fasta` ({pc_sb})")
-    if c_wb > 0: st.success(f"✅ Generated `inputs/WB_peptides.fasta` ({c_wb}) and `inputs/WB_proteins.fasta` ({pc_wb})")
-    if c_nb > 0: st.success(f"✅ Generated `inputs/NB_peptides.fasta` ({c_nb}) and `inputs/NB_proteins.fasta` ({pc_nb})")
+    if c_sb > 0: st.success(f"Generated `inputs/SB_peptides.fasta` ({c_sb}) and `inputs/SB_proteins.fasta` ({pc_sb})")
+    if c_wb > 0: st.success(f"Generated `inputs/WB_peptides.fasta` ({c_wb}) and `inputs/WB_proteins.fasta` ({pc_wb})")
+    if c_nb > 0: st.success(f"Generated `inputs/NB_peptides.fasta` ({c_nb}) and `inputs/NB_proteins.fasta` ({pc_nb})")
 
     # Save filter choices to metadata
     config.update_project_metadata(PROJECT_PATH, "mhc_filtering",
@@ -1526,7 +1546,8 @@ def generate_mhc_filtered_sets(binding_types, mhc_tools, use_promiscuity, promis
 with st.sidebar:
     st.markdown(ui.sidebar_brand(), unsafe_allow_html=True)
 
-    if st.button("\u2302  Home", key="veda_go_home", use_container_width=True,
+    if st.button("Home", key="veda_go_home", use_container_width=True,
+                 icon=":material/home:",
                  help="Back to the project chooser"):
         projects_mod.go_home()
         safe_rerun()
@@ -1591,24 +1612,52 @@ with st.sidebar:
     # The activity log is write-only unless it can be read without leaving the
     # app, which is the state every per-tool log file was already in.
     st.divider()
-    with st.expander("🧾 Activity log"):
+    with st.expander("Activity log", icon=":material/receipt_long:"):
         _logs = veda_log.current_log_files()
-        st.caption(f"Session `{veda_log.session_id()}`")
-
         _runs = veda_log.summarise_runs()
+        _errs = veda_log.read_events(limit=10, level="error",
+                                     session_only=False)
+        _inst = veda_log.install_history()
+        _last_i = _last_d = None
+        if _inst:
+            _last_i = next((i["when"] for i in reversed(_inst)
+                            if i["kind"] == "install"), None)
+            _last_d = next((i["when"] for i in reversed(_inst)
+                            if i["kind"] == "doctor"), None)
+
+        def _when(value, never="never"):
+            """A timestamp, trimmed to the minute and without the T."""
+            if not value:
+                return f'<span class="veda-log-v quiet">{never}</span>'
+            return ui._esc(str(value).replace("T", " ")[:16])
+
+        # One grid, so every label shares a left edge and every value shares
+        # its own -- the five separate captions this replaced each wrapped on
+        # their own and lined up with nothing.
+        _rows = [
+            ("Session", f'<span class="veda-log-v mono">'
+                        f'{ui._esc(veda_log.session_id() or "—")}</span>', "mono"),
+            ("Runs", ui.log_badge(f"{len(_runs)} recorded",
+                                  "" if _runs else "zero"), ""),
+            ("Errors", ui.log_badge(f"{len(_errs)} recent", "bad")
+                       if _errs else ui.log_badge("none", "zero"), ""),
+            ("Installed", _when(_last_i, "unknown"), ""),
+            ("Doctor", _when(_last_d, "never run"), ""),
+            ("Folder", f'<span class="veda-log-v mono">'
+                       f'{ui._esc(str(_logs["dir"]))}</span>', "mono"),
+        ]
+        st.markdown(ui.log_panel(_rows), unsafe_allow_html=True)
+
         if _runs:
-            st.markdown("**Run history**")
+            _df = pd.DataFrame(_runs)
             st.dataframe(
-                pd.DataFrame(_runs)[
-                    [c for c in ("step", "status", "elapsed_s", "started", "error")
-                     if c in pd.DataFrame(_runs).columns]
-                ].tail(15),
+                _df[[c for c in ("step", "status", "elapsed_s", "started",
+                                 "error") if c in _df.columns]].tail(15),
                 use_container_width=True, hide_index=True,
             )
         else:
-            st.caption("No runs recorded yet.")
+            st.caption("No step has been run on this machine yet.")
 
-        _errs = veda_log.read_events(limit=10, level="error", session_only=False)
         if _errs:
             st.markdown(f"**Last {len(_errs)} error(s)**")
             for _e in reversed(_errs):
@@ -1617,22 +1666,16 @@ with st.sidebar:
                     f"{_e.get('error') or _e.get('reason') or _e.get('action')}"
                 )
 
-        _inst = veda_log.install_history()
-        if _inst:
-            _last_i = next((i["when"] for i in reversed(_inst) if i["kind"] == "install"), "unknown")
-            _last_d = next((i["when"] for i in reversed(_inst) if i["kind"] == "doctor"), "never")
-            st.caption(f"Last install: {_last_i} · last doctor: {_last_d}")
-
         if _logs["activity"] and Path(_logs["activity"]).exists():
             try:
                 st.download_button(
-                    "⬇️ Download activity log",
+                    "Download log",
                     data=Path(_logs["activity"]).read_bytes(),
                     file_name="veda-activity.log", mime="text/plain",
+                    icon=":material/download:", use_container_width=True,
                 )
             except Exception:
                 pass
-        st.caption(f"Written to `{_logs['dir']}`")
 
 # ---------------------------------------------------------
 # HOME: choose a project, or make one
@@ -1641,6 +1684,11 @@ with st.sidebar:
 # run, so the fourteen step blocks below are never evaluated here -- they all
 # assume a project directory to read.
 if VIEW == "home":
+    # This page is three cards and a list. The step pages want the window --
+    # they hold tables twenty columns wide -- but here that width only turns
+    # the cards into letterboxes, so the home page narrows itself.
+    st.markdown(ui.home_width_css(), unsafe_allow_html=True)
+
     # Re-read the registry from disk and bring every cached stage back in line
     # with what is actually in each folder. Done on every draw of this page,
     # as asked: a progress bar that disagrees with the directory is worse than
@@ -1674,15 +1722,16 @@ if VIEW == "home":
             st.warning(
                 f"**{_m.get('name')}** had results, but nothing is at "
                 f"`{_m.get('directory')}` any more. If you moved the folder, "
-                f"give its new location.", icon="\U0001F4C1")
-            _c1, _c2 = st.columns([4, 1.2])
-            with _c1:
-                _newdir = st.text_input(
-                    "New location", key=f"veda_reloc_{_m['id']}",
-                    placeholder=_m.get("directory", ""),
-                    label_visibility="collapsed")
-            with _c2:
-                if st.button("Update", key=f"veda_relocbtn_{_m['id']}",
+                f"point it at the new place.", icon=":material/folder_off:")
+            _newdir = widgets.directory_picker(
+                f"veda_reloc_{_m['id']}", mode="existing",
+                start=Path(_m.get("directory", "")).parent
+                if Path(_m.get("directory", "")).parent.is_dir() else None,
+                prompt="Find the folder its data is in now",
+                manual_label="or type the new path")
+            _r1, _r2 = st.columns([1.2, 3])
+            with _r1:
+                if st.button("Use this folder", key=f"veda_relocbtn_{_m['id']}",
                              type="primary", use_container_width=True):
                     try:
                         _rec, _info = projects_mod.relocate(
@@ -1693,12 +1742,15 @@ if VIEW == "home":
                         safe_rerun()
                     except projects_mod.ProjectError as _e:
                         st.error(str(_e))
-            if st.button("Remove from the list instead",
-                         key=f"veda_relocdrop_{_m['id']}"):
-                projects_mod.remove(REGISTRY, _m["id"])
-                safe_rerun()
+            with _r2:
+                if st.button("Remove it from the list instead",
+                             key=f"veda_relocdrop_{_m['id']}"):
+                    projects_mod.remove(REGISTRY, _m["id"])
+                    safe_rerun()
 
     # --- the three ways in -------------------------------------------------
+    # Order and wording come from ui.HOME_CARDS: New Run first, because that
+    # is the one action that works on a fresh install.
     _counts = {
         "open": (f"{len(_ongoing)} unfinished" if _ongoing else "none yet",
                  not _ongoing),
@@ -1724,9 +1776,59 @@ if VIEW == "home":
 
     st.markdown("")
 
+    def _export_panel(rec, prefix):
+        """Write the project out as a zip, to hand to someone else."""
+        st.caption(
+            "**Results & figures** is what a collaborator or a reviewer "
+            "wants: the collected tables, the publication figures and the "
+            "settings, without the raw tool output a finished run buries "
+            "them in. **Everything** is the whole folder, byte for byte.")
+        _e1, _e2 = st.columns([1.1, 2])
+        with _e1:
+            _scope = st.radio(
+                "What to include", ["Results & figures", "Everything"],
+                key=f"{prefix}_zipscope_{rec['id']}", label_visibility="collapsed")
+        with _e2:
+            _dest = st.text_input(
+                "Where to write the .zip",
+                value=str(Path(rec.get("directory", ".")).parent),
+                key=f"{prefix}_zipdest_{rec['id']}")
+        _z1, _z2 = st.columns([1.1, 2])
+        with _z2:
+            # Walking the tree is the expensive half of an export, so the
+            # size is offered rather than computed on every draw: a finished
+            # project is tens of thousands of files.
+            if st.button("How big would it be?", type="tertiary",
+                         key=f"{prefix}_zipsize_{rec['id']}"):
+                try:
+                    _items, _bytes = projects_mod.export_contents(
+                        rec.get("directory", ""),
+                        "all" if _scope == "Everything" else "results")
+                    st.caption(
+                        f"{len(_items)} files, "
+                        f"{projects_mod.human_bytes(_bytes)} before compression.")
+                except projects_mod.ProjectError as _e:
+                    st.caption(str(_e))
+        if _z1.button("Create the zip", key=f"{prefix}_zip_{rec['id']}",
+                      icon=":material/folder_zip:"):
+            _mode = "all" if _scope == "Everything" else "results"
+            try:
+                with st.spinner("Collecting files and compressing…"):
+                    _out, _n, _bytes = projects_mod.export_zip(
+                        REGISTRY, rec["id"], _dest, mode=_mode)
+                veda_log.event("project", "exported", project=rec["id"],
+                               mode=_mode, files=_n, path=str(_out))
+                st.success(
+                    f"{_n} files ({projects_mod.human_bytes(_bytes)} before "
+                    f"compression) written to `{_out}`.")
+            except projects_mod.ProjectError as _e:
+                st.error(str(_e))
+            except Exception as _e:               # noqa: BLE001 - shown, not raised
+                st.error(f"Export failed: {_e}")
+
     def _project_actions(rec, prefix):
-        """Rename, duplicate, archive and delete, for one project."""
-        with st.expander("Manage", expanded=False):
+        """Rename, note, export, duplicate, archive and delete, for one project."""
+        with st.expander("Manage", icon=":material/tune:", expanded=False):
             _n1, _n2 = st.columns([4, 1.2])
             with _n1:
                 _newname = st.text_input("Name", value=rec.get("name", ""),
@@ -1741,6 +1843,20 @@ if VIEW == "home":
                         safe_rerun()
                     except projects_mod.ProjectError as _e:
                         st.error(str(_e))
+
+            # A name is not enough six months later. This is the place to
+            # write down which antigen, which hypothesis, which parameters.
+            _note = st.text_area(
+                "Notes", value=rec.get("note", ""), height=80,
+                key=f"{prefix}_note_{rec['id']}",
+                placeholder="What this run is: the organism, the antigen, "
+                            "the question it was meant to answer.")
+            if st.button("Save notes", key=f"{prefix}_notebtn_{rec['id']}"):
+                projects_mod.set_note(REGISTRY, rec["id"], _note)
+                safe_rerun()
+
+            st.divider()
+            _export_panel(rec, prefix)
 
             st.divider()
             st.caption(
@@ -1760,7 +1876,8 @@ if VIEW == "home":
                     key=f"{prefix}_dupdir_{rec['id']}")
             _copy = st.checkbox("Copy the tool output too",
                                 key=f"{prefix}_dupdata_{rec['id']}")
-            if st.button("Duplicate", key=f"{prefix}_dup_{rec['id']}"):
+            if st.button("Duplicate", key=f"{prefix}_dup_{rec['id']}",
+                         icon=":material/content_copy:"):
                 try:
                     _new = projects_mod.duplicate(
                         REGISTRY, rec["id"], _dupname, _dupdir,
@@ -1775,18 +1892,21 @@ if VIEW == "home":
             with _a1:
                 if st.button("Archive", key=f"{prefix}_arch_{rec['id']}",
                              use_container_width=True,
+                             icon=":material/inventory_2:",
                              help="Hide it from these lists. Nothing is deleted."):
                     projects_mod.archive(REGISTRY, rec["id"])
                     safe_rerun()
             with _a2:
                 if rec.get("status") == "finished":
                     if st.button("Reopen", key=f"{prefix}_reopen_{rec['id']}",
-                                 use_container_width=True):
+                                 use_container_width=True,
+                                 icon=":material/lock_open:"):
                         projects_mod.mark_finished(REGISTRY, rec["id"],
                                                    finished=False)
                         safe_rerun()
                 elif st.button("Mark finished", key=f"{prefix}_fin_{rec['id']}",
-                               use_container_width=True):
+                               use_container_width=True,
+                               icon=":material/task_alt:"):
                     projects_mod.mark_finished(REGISTRY, rec["id"])
                     safe_rerun()
 
@@ -1799,7 +1919,9 @@ if VIEW == "home":
                 f"Type the project name to confirm removal",
                 key=f"{prefix}_confirm_{rec['id']}",
                 placeholder=rec.get("name", ""))
-            if st.button("Remove project", key=f"{prefix}_del_{rec['id']}"):
+            _danger = st.container(key=f"vedadanger_{prefix}_{rec['id']}")
+            if _danger.button("Remove project", key=f"{prefix}_del_{rec['id']}",
+                              icon=":material/delete:"):
                 if _typed.strip() != rec.get("name", "").strip():
                     st.error("The name typed does not match. Nothing removed.")
                 else:
@@ -1812,8 +1934,23 @@ if VIEW == "home":
                     except projects_mod.ProjectError as _e:
                         st.error(str(_e))
 
+    #: Above this many, a list stops being something you read and starts
+    #: being something you search.
+    SEARCH_THRESHOLD = 6
+
     def _project_list(records, action_label, step, prefix):
-        for _r in records:
+        shown = records
+        if len(records) > SEARCH_THRESHOLD:
+            _q = st.text_input(
+                "Search", key=f"{prefix}_search",
+                placeholder="Search by name, folder or note",
+                label_visibility="collapsed")
+            shown = projects_mod.search(records, _q)
+            if not shown:
+                st.caption(f"Nothing matches “{_q}”.")
+            elif _q:
+                st.caption(f"{len(shown)} of {len(records)} projects.")
+        for _r in shown:
             with st.container(border=True):
                 _c1, _c2 = st.columns([5, 1.2])
                 with _c1:
@@ -1832,57 +1969,44 @@ if VIEW == "home":
         _project_list(_ongoing, "Resume", None, "veda_open")
 
     elif _panel == "new":
-        st.markdown("#### New project")
+        st.markdown("#### New run")
         with st.container(border=True):
             if not _all:
                 st.info(
-                    "Nothing is set up yet. Give this analysis a name and say "
-                    "where its data should live — the folder is created "
-                    "if it does not exist, and everything the pipeline writes "
-                    "goes there.", icon="\U0001F4C1")
-            _n1, _n2 = st.columns([2, 3])
-            with _n1:
-                _name = st.text_input("Project name",
-                                      placeholder="e.g. Tau screen",
-                                      key="veda_new_name")
-            with _n2:
-                _suggest = str(Path.home() / "VEDA" /
-                               projects_mod.slugify(_name or "my-project"))
-                _dir = st.text_input("Data folder", placeholder=_suggest,
-                                     key="veda_new_dir")
-            st.caption(
-                f"Full path, e.g. `{_suggest}`. Put it on whichever disk has "
-                "the room — a run writes tens of megabytes of tables, and "
-                "the model downloads for DeepLoc and DeepTMHMM are several "
-                "gigabytes each.")
+                    "Nothing is set up yet. Give this analysis a name and "
+                    "choose where its data should live — everything the "
+                    "pipeline writes goes into that folder.",
+                    icon=":material/rocket_launch:")
+            _name = st.text_input("Project name", placeholder="e.g. Tau screen",
+                                  key="veda_new_name")
+            # Browsing is the main route: the external disk is mounted
+            # somewhere nobody types from memory, and a mistyped path makes a
+            # project in a folder no one looks in again.
+            _dir = widgets.directory_picker(
+                "veda_new", mode="new", suggest_name=_name,
+                start=Path.home(),
+                prompt="Where should its data live?",
+                manual_label="or add the path manually")
 
-            _b1, _b2 = st.columns([1.4, 4])
-            with _b1:
-                if st.button("Create & start", type="primary",
-                             use_container_width=True, key="veda_create"):
-                    try:
-                        _rec, _adopted = projects_mod.create(
-                            REGISTRY, _name, _dir or _suggest)
-                        veda_log.event("project", "created",
-                                       project=_rec["id"],
-                                       directory=_rec["directory"])
-                        if _adopted:
-                            st.success(
-                                f"That folder already holds output from "
-                                f"{_rec['stage']['done']} steps — adopted "
-                                f"as “{_rec['name']}”.")
-                        projects_mod.open_project(
-                            _rec, None if _adopted else "1. Upload & Filter")
-                        st.session_state["veda_home_panel"] = None
-                        safe_rerun()
-                    except projects_mod.ProjectError as _e:
-                        st.error(str(_e))
-            with _b2:
-                _space = projects_mod.free_space(
-                    Path(_dir).parent if _dir else Path.home())
-                if _space:
-                    st.caption(
-                        f"{projects_mod.human_bytes(_space[0])} free there.")
+            if st.button("Create & start", type="primary", key="veda_create",
+                         icon=":material/play_arrow:"):
+                try:
+                    _rec, _adopted = projects_mod.create(
+                        REGISTRY, _name, _dir)
+                    veda_log.event("project", "created",
+                                   project=_rec["id"],
+                                   directory=_rec["directory"])
+                    if _adopted:
+                        st.success(
+                            f"That folder already holds output from "
+                            f"{_rec['stage']['done']} steps — adopted "
+                            f"as “{_rec['name']}”.")
+                    projects_mod.open_project(
+                        _rec, None if _adopted else "1. Upload & Filter")
+                    st.session_state["veda_home_panel"] = None
+                    safe_rerun()
+                except projects_mod.ProjectError as _e:
+                    st.error(str(_e))
 
     elif _panel == "results" and _with_output:
         st.markdown("#### Projects with output")
@@ -1890,7 +2014,8 @@ if VIEW == "home":
 
     # --- archived ----------------------------------------------------------
     if _archived:
-        with st.expander(f"Archived ({len(_archived)})", expanded=False):
+        with st.expander(f"Archived ({len(_archived)})",
+                         icon=":material/inventory_2:", expanded=False):
             for _r in _archived:
                 _c1, _c2 = st.columns([5, 1.2])
                 with _c1:
@@ -1955,7 +2080,7 @@ if step == "1. Upload & Filter":
                             safe_rerun()
                         else:
                             for msg in logs:
-                                if "❌" in msg: auto_load_errs.append(msg)
+                                if "❌" in msg: auto_load_errs.append(plain_message(msg))
         except Exception as e:
             st.warning(f"Could not auto-load project state: {e}")
 
@@ -1975,7 +2100,7 @@ if step == "1. Upload & Filter":
                 
                 species_list = meta.get("selected_organisms_keywords", [])
                 species_disp = ", ".join(species_list) if species_list else "None"
-                st.info(f"📂 **Active File:** `{f_name}` | 📏 **Size:** `{f_size_str}` | 🧬 **Species:** `{species_disp}`")
+                st.info(f"**Active file:** `{f_name}`  ·  **Size:** `{f_size_str}`  ·  **Species:** `{species_disp}`", icon=":material/description:")
         except Exception:
             pass
 
@@ -1986,7 +2111,7 @@ if step == "1. Upload & Filter":
     if input_source == "Protein FASTA":
         uploaded_file = st.file_uploader("Upload Protein FASTA", type=["fasta", "fa"], key="fasta_uploader")
         if uploaded_file:
-            if st.button("✅ Process FASTA", use_container_width=True):
+            if st.button("Process FASTA", use_container_width=True):
                 with st.spinner("Processing FASTA..."):
                     # Save File
                     save_path = safe_upload_path(UPLOAD_DIR, uploaded_file.name)
@@ -2013,7 +2138,7 @@ if step == "1. Upload & Filter":
                         "found_species_in_input": ["FASTA (Unknown)"],
                         "validation_status": "success",
                         "validation_timestamp": timestamp,
-                        "validation_logs": ["✅ FASTA processed successfully."]
+                        "validation_logs": ["FASTA processed successfully."]
                     }
                     with open(PROJECT_CONFIG, 'w') as f: json.dump(cfg, f, indent=4)
                     
@@ -2032,7 +2157,7 @@ if step == "1. Upload & Filter":
                         parameters={"type": "fasta"}
                     )
 
-                    st.success(f"✅ Loaded {len(df)} sequences.")
+                    st.success(f"Loaded {len(df)} sequences.")
                     time.sleep(1)
                     safe_rerun()
         
@@ -2088,7 +2213,7 @@ if step == "1. Upload & Filter":
             col_val, col_gen = st.columns([1, 1])
             
             with col_val:
-                if st.button("✅ Validate & Filter", use_container_width=True):
+                if st.button("Validate & Filter", use_container_width=True):
                     if not selected_labels:
                         st.error("Please select a species.")
                     else:
@@ -2119,8 +2244,8 @@ if step == "1. Upload & Filter":
                             # Run Logic
                             df, logs, stats = proteins.load_and_filter_fragpipe(save_path, selected_keywords)
                             for msg in logs:
-                                if "❌" in msg: st.error(msg)
-                                else: st.success(msg)
+                                if "❌" in msg: st.error(plain_message(msg))
+                                else: st.success(plain_message(msg))
                             
                             st.session_state['filtered_df'] = df
                             st.session_state['peptide_count'] = stats.get('n_peptides', 0)
@@ -2133,7 +2258,7 @@ if step == "1. Upload & Filter":
                             safe_rerun()
 
             with col_gen:
-                if st.button("📄 Generate peptide.fasta", use_container_width=True, disabled=not is_validated):
+                if st.button("Generate peptide.fasta", use_container_width=True, disabled=not is_validated, icon=":material/description:"):
                     with st.spinner("Generating peptide.fasta..."):
                         # Save File (ensure it exists)
                         save_path = safe_upload_path(UPLOAD_DIR, uploaded_file.name)
@@ -2158,7 +2283,7 @@ if step == "1. Upload & Filter":
                             st.error(msg)
             
             if is_validated:
-                st.success("✅ File has been validated and filtered.")
+                st.success("File has been validated and filtered.")
                 
                 df_val = st.session_state.get('filtered_df')
                 if df_val is not None:
@@ -2179,7 +2304,7 @@ if step == "1. Upload & Filter":
                         n_total_peps = n_prots
                         n_unique_peps = n_prots
 
-                    st.markdown("#### 📊 Target Species Statistics")
+                    st.markdown(ui.section_header("Target Species Statistics", "ui:chart"), unsafe_allow_html=True)
                     c1, c2, c3 = st.columns(3)
                     c1.metric("Total Peptides", n_total_peps, help="Total peptides matched in target species")
                     c2.metric("Unique Peptides", n_unique_peps, help="Unique peptide sequences")
@@ -2220,12 +2345,12 @@ if step == "1. Upload & Filter":
             
             # Progress UI
             st.divider()
-            st.markdown("### ⏳ Fetching in progress...")
+            st.markdown(ui.section_header("Fetching in progress", "ui:clock"), unsafe_allow_html=True)
             pbar = st.progress(min(current_idx / total_prots, 1.0))
             status_col, stop_col = st.columns([3, 1])
             
             with stop_col:
-                if st.button("🛑 Stop Fetching"):
+                if st.button("Stop Fetching", icon=":material/stop_circle:"):
                     st.session_state['is_fetching'] = False
                     st.warning("Fetching stopped by user. Saving partial results...")
                     time.sleep(1)
@@ -2277,7 +2402,7 @@ if step == "1. Upload & Filter":
             import gc; gc.collect()
             
             if final_df.empty:
-                st.error("❌ No sequences were successfully fetched. The Protein IDs might not be valid UniProt accessions (e.g., custom genome IDs). Please use the 'Protein FASTA' upload mode instead.")
+                st.error("No sequences were successfully fetched. The Protein IDs might not be valid UniProt accessions (e.g., custom genome IDs). Please use the 'Protein FASTA' upload mode instead.")
                 if st.button("Try Again"):
                     st.session_state['fetched_seq_cache'] = {}
                     safe_rerun()
@@ -2314,7 +2439,7 @@ if step == "1. Upload & Filter":
             except (FileNotFoundError, json.JSONDecodeError):
                 pass
 
-        st.success(f"✅ Sequences Ready: {len(st.session_state['protein_df'])} proteins loaded.{last_updated}")
+        st.success(f"Sequences Ready: {len(st.session_state['protein_df'])} proteins loaded.{last_updated}")
         
         # --- Dataset Statistics ---
         n_proteins = len(st.session_state['protein_df'])
@@ -2342,7 +2467,7 @@ if step == "1. Upload & Filter":
                 if not lengths.empty:
                     min_len, max_len = lengths.min(), lengths.max()
 
-        st.markdown("#### 📊 Dataset Statistics")
+        st.markdown(ui.section_header("Dataset Statistics", "ui:chart"), unsafe_allow_html=True)
         c1, c2, c3, c4 = st.columns(4)
         c1.metric("Total Proteins", n_proteins)
         c2.metric("Unique Peptides", n_peptides)
@@ -2363,10 +2488,10 @@ if step == "1. Upload & Filter":
             outputs={"fasta_path": str(master_fasta)}
         )
 
-        st.markdown("#### 📂 File Status")
+        st.markdown(ui.section_header("File Status", "ui:folder"), unsafe_allow_html=True)
         show_file_info("Master Proteins FASTA", master_fasta)
 
-        with st.expander("🔄 Re-fetch Sequences"):
+        with st.expander("Re-fetch sequences", icon=":material/refresh:"):
             st.warning("This will overwrite existing sequences.")
             
             # 1. Start Button
@@ -2388,12 +2513,12 @@ if step == "1. Upload & Filter":
                 current_idx = st.session_state['fetch_progress_idx']
                 BATCH_SIZE = 5
 
-                st.markdown("### ⏳ Re-fetching in progress...")
+                st.markdown(ui.section_header("Re-fetching in progress", "ui:clock"), unsafe_allow_html=True)
                 pbar = st.progress(min(current_idx / total_prots, 1.0))
                 status_col, stop_col = st.columns([3, 1])
 
                 with stop_col:
-                    if st.button("🛑 Stop"):
+                    if st.button("Stop", icon=":material/stop_circle:"):
                         st.session_state['is_refetching'] = False
                         st.warning("Re-fetching stopped. Saving partial results...")
                         time.sleep(1)
@@ -2441,7 +2566,7 @@ if step == "1. Upload & Filter":
                 import gc; gc.collect()
                 
                 if final_df.empty:
-                    st.error("❌ No sequences were successfully fetched. The Protein IDs might not be valid UniProt accessions.")
+                    st.error("No sequences were successfully fetched. The Protein IDs might not be valid UniProt accessions.")
                     if st.button("Acknowledge"):
                         st.session_state['refetch_seq_cache'] = {}
                         safe_rerun()
@@ -2466,7 +2591,7 @@ if step == "1. Upload & Filter":
         st.divider()
         _, col_proceed = st.columns([3, 2])
         with col_proceed:
-            st.button("➡️ Proceed to NetMHCpan", on_click=set_step, args=("2. NetMHCpan",), use_container_width=True)
+            st.button("Proceed to NetMHCpan", on_click=set_step, args=("2. NetMHCpan",), use_container_width=True, icon=":material/arrow_forward:")
 
 # ---------------------------------------------------------
 # STEP 2: NetMHCpan
@@ -2512,7 +2637,7 @@ elif step == "2. NetMHCpan":
     status_file = res_dir / "status.txt"
     stop_file = res_dir / "STOP"
     
-    st.markdown("#### 📂 File Status")
+    st.markdown(ui.section_header("File Status", "ui:folder"), unsafe_allow_html=True)
     show_file_info("Input Peptides", target_fasta)
     show_file_info("Result JSON", json_out)
     show_file_info("Log File", log_file)
@@ -2549,9 +2674,9 @@ elif step == "2. NetMHCpan":
     
     if is_running or is_finalizing:
         if is_finalizing:
-            st.info("⏳ Finalizing results and generating stats...")
+            st.info("Finalizing results and generating stats...", icon=":material/hourglass_top:")
         else:
-            st.info("⏳ NetMHCpan is running...")
+            st.info("NetMHCpan is running...", icon=":material/hourglass_top:")
         
         # Parse Progress
         parts = status_content.split(":")
@@ -2577,7 +2702,7 @@ elif step == "2. NetMHCpan":
                 if total > 0: st.progress(completed / total)
             except ValueError: pass
 
-        if is_running and st.button("🛑 Stop NetMHCpan"):
+        if is_running and st.button("Stop NetMHCpan", icon=":material/stop_circle:"):
             with open(stop_file, "w") as f: f.write("stop")
             st.warning("Stopping...")
         
@@ -2586,7 +2711,7 @@ elif step == "2. NetMHCpan":
         safe_rerun()
 
     elif status_content == "stale":
-        st.warning("⚠️ Detected interrupted run from previous session. Resetting state.")
+        st.warning("Detected interrupted run from previous session. Resetting state.")
         with open(status_file, "w") as f: f.write("stopped")
         safe_rerun()
 
@@ -2596,7 +2721,7 @@ elif step == "2. NetMHCpan":
         has_partial = len(partial_files) > 0 and not json_out.exists()
 
         if has_partial:
-            st.info("📋 **Resume Analysis?**")
+            st.info("**Resume Analysis?**", icon=":material/history:")
             st.markdown(f"""
             We found **{len(partial_files)} completed batches** from a previous run.
             
@@ -2604,8 +2729,8 @@ elif step == "2. NetMHCpan":
             *   **Start Fresh:** Delete previous results and start over.
             """)
             c_resume, c_reset = st.columns([1, 1])
-            do_resume = c_resume.button("▶️ Resume Run", key="mhc1_resume", use_container_width=True)
-            do_reset = c_reset.button("🔄 Start Fresh", key="mhc1_reset", use_container_width=True)
+            do_resume = c_resume.button("Resume Run", key="mhc1_resume", use_container_width=True, icon=":material/play_circle:")
+            do_reset = c_reset.button("Start Fresh", key="mhc1_reset", use_container_width=True, icon=":material/refresh:")
             
             if do_resume or do_reset:
                 if not selected_alleles: st.error("Please select at least one allele.")
@@ -2629,8 +2754,8 @@ elif step == "2. NetMHCpan":
                     t.start()
                     safe_rerun()
         else:
-            run_btn_label = "🔄 Re-run NetMHCpan" if st.session_state.get('netmhcpan_complete') else "🚀 Run NetMHCpan"
-            if st.button(run_btn_label, key="mhc1_run"):
+            run_btn_label = "Re-run NetMHCpan" if st.session_state.get('netmhcpan_complete') else "Run NetMHCpan"
+            if st.button(run_btn_label, key="mhc1_run", icon=":material/play_arrow:"):
                 if not selected_alleles: st.error("Please select at least one allele.")
                 elif not target_fasta.exists(): st.error("'peptide.fasta' not found. Please complete Step 1.")
                 else:
@@ -2650,7 +2775,7 @@ elif step == "2. NetMHCpan":
     if st.session_state.get('netmhcpan_complete') and json_out.exists():
         # Check file size to prevent OOM during rendering
         file_size_mb = json_out.stat().st_size / (1024 * 1024)
-        st.success("✅ NetMHCpan Results Available.")
+        st.success("NetMHCpan Results Available.")
         display_netmhc_stats("netmhcpan", json_out, res_dir, parameters={"alleles": selected_alleles, "threads": num_threads, "length": pep_length})
 
     if not is_running:
@@ -2660,7 +2785,7 @@ elif step == "2. NetMHCpan":
     st.divider()
     _, col_proceed = st.columns([3, 2])
     with col_proceed:
-        st.button("➡️ Proceed to NetMHCIIpan", on_click=set_step, args=("3. NetMHCIIpan",), use_container_width=True)
+        st.button("Proceed to NetMHCIIpan", on_click=set_step, args=("3. NetMHCIIpan",), use_container_width=True, icon=":material/arrow_forward:")
 
 # ---------------------------------------------------------
 # STEP 3: NetMHCIIpan
@@ -2708,7 +2833,7 @@ elif step == "3. NetMHCIIpan":
     status_file_ii = res_dir_ii / "status.txt"
     stop_file_ii = res_dir_ii / "STOP"
 
-    st.markdown("#### 📂 File Status")
+    st.markdown(ui.section_header("File Status", "ui:folder"), unsafe_allow_html=True)
     show_file_info("Input Peptides", target_fasta)
     show_file_info("Result JSON", json_out_ii)
     show_file_info("Log File", log_file_ii)
@@ -2745,9 +2870,9 @@ elif step == "3. NetMHCIIpan":
 
     if is_running or is_finalizing:
         if is_finalizing:
-            st.info("⏳ Finalizing results and generating stats...")
+            st.info("Finalizing results and generating stats...", icon=":material/hourglass_top:")
         else:
-            st.info("⏳ NetMHCIIpan is running...")
+            st.info("NetMHCIIpan is running...", icon=":material/hourglass_top:")
         
         # Parse Progress
         parts = status_content.split(":")
@@ -2773,7 +2898,7 @@ elif step == "3. NetMHCIIpan":
                 if total > 0: st.progress(completed / total)
             except: pass
 
-        if is_running and st.button("🛑 Stop NetMHCIIpan"):
+        if is_running and st.button("Stop NetMHCIIpan", icon=":material/stop_circle:"):
             with open(stop_file_ii, "w") as f: f.write("stop")
             st.warning("Stopping...")
         
@@ -2782,7 +2907,7 @@ elif step == "3. NetMHCIIpan":
         safe_rerun()
     
     elif status_content == "stale":
-        st.warning("⚠️ Detected interrupted run from previous session. Resetting state.")
+        st.warning("Detected interrupted run from previous session. Resetting state.")
         with open(status_file_ii, "w") as f: f.write("stopped")
         safe_rerun()
 
@@ -2792,7 +2917,7 @@ elif step == "3. NetMHCIIpan":
         has_partial = len(partial_files) > 0 and not json_out_ii.exists()
         
         if has_partial:
-            st.info("📋 **Resume Analysis?**")
+            st.info("**Resume Analysis?**", icon=":material/history:")
             st.markdown(f"""
             We found **{len(partial_files)} completed batches** from a previous run.
             
@@ -2800,8 +2925,8 @@ elif step == "3. NetMHCIIpan":
             *   **Start Fresh:** Delete previous results and start over.
             """)
             c_resume, c_reset = st.columns([1, 1])
-            do_resume = c_resume.button("▶️ Resume Run", key="mhc2_resume", use_container_width=True)
-            do_reset = c_reset.button("🔄 Start Fresh", key="mhc2_reset", use_container_width=True)
+            do_resume = c_resume.button("Resume Run", key="mhc2_resume", use_container_width=True, icon=":material/play_circle:")
+            do_reset = c_reset.button("Start Fresh", key="mhc2_reset", use_container_width=True, icon=":material/refresh:")
             
             if do_resume or do_reset:
                 if not selected_alleles_ii: st.error("Please select at least one allele.")
@@ -2824,8 +2949,8 @@ elif step == "3. NetMHCIIpan":
                     t.start()
                     safe_rerun()
         else:
-            run_btn_label_ii = "🔄 Re-run NetMHCIIpan" if st.session_state.get('netmhciipan_complete') else "🚀 Run NetMHCIIpan"
-            if st.button(run_btn_label_ii, key="mhc2_run"):
+            run_btn_label_ii = "Re-run NetMHCIIpan" if st.session_state.get('netmhciipan_complete') else "Run NetMHCIIpan"
+            if st.button(run_btn_label_ii, key="mhc2_run", icon=":material/play_arrow:"):
                 if not selected_alleles_ii: st.error("Please select at least one allele.")
                 elif not target_fasta.exists(): st.error("'peptide.fasta' not found. Please complete Step 1.")
                 else:
@@ -2844,7 +2969,7 @@ elif step == "3. NetMHCIIpan":
 
     if st.session_state.get('netmhciipan_complete') and json_out_ii.exists():
         file_size_mb = json_out_ii.stat().st_size / (1024 * 1024)
-        st.success("✅ NetMHCIIpan Results Available.")
+        st.success("NetMHCIIpan Results Available.")
         display_netmhc_stats("netmhciipan", json_out_ii, res_dir_ii, parameters={"alleles": selected_alleles_ii, "threads": num_threads_ii, "length": pep_length_ii})
 
     if not is_running:
@@ -2854,7 +2979,7 @@ elif step == "3. NetMHCIIpan":
     st.divider()
     _, col_proceed = st.columns([3, 2])
     with col_proceed:
-        st.button("➡️ Proceed to GibbsCluster", on_click=set_step, args=("4. GibbsCluster",), use_container_width=True)
+        st.button("Proceed to GibbsCluster", on_click=set_step, args=("4. GibbsCluster",), use_container_width=True, icon=":material/arrow_forward:")
 
 # ---------------------------------------------------------
 # STEP 4: GibbsCluster
@@ -2870,7 +2995,7 @@ elif step == "4. GibbsCluster":
     else:
         input_fasta = INTERMEDIATE_DIR / "peptide.fasta"
 
-    if not input_fasta.exists(): st.warning("⚠️ Input FASTA not found. Please complete Step 1.")
+    if not input_fasta.exists(): st.warning("Input FASTA not found. Please complete Step 1.")
     else:
         st.info(f"Using input: {input_fasta.name}")
         out_dir = INTERMEDIATE_DIR / "gibbscluster"
@@ -2881,7 +3006,7 @@ elif step == "4. GibbsCluster":
         status_content, is_running = worker_status(status_file)
         is_completed = status_content.startswith("completed")
         
-        st.markdown("#### 📂 File Status")
+        st.markdown(ui.section_header("File Status", "ui:folder"), unsafe_allow_html=True)
         show_file_info("Input", input_fasta)
         show_file_info("Output Dir", out_dir)
         show_file_info("Log File", log_file)
@@ -2891,28 +3016,28 @@ elif step == "4. GibbsCluster":
         with c2: motif_len = st.slider("Motif Length", 8, 20, 9, key="gibbs_len")
         
         if is_running:
-            st.info("⏳ GibbsCluster is running...")
-            if st.button("🛑 Stop GibbsCluster"):
+            st.info("GibbsCluster is running...", icon=":material/hourglass_top:")
+            if st.button("Stop GibbsCluster", icon=":material/stop_circle:"):
                 with open(stop_file, "w") as f: f.write("stop")
                 st.warning("Stop signal sent.")
             render_log_viewer(log_file, running=True)
             time.sleep(2); safe_rerun()
         else:
-            run_btn_label_gibbs = "🔄 Re-run GibbsCluster" if is_completed else "🚀 Run GibbsCluster"
-            if st.button(run_btn_label_gibbs):
+            run_btn_label_gibbs = "Re-run GibbsCluster" if is_completed else "Run GibbsCluster"
+            if st.button(run_btn_label_gibbs, icon=":material/play_arrow:"):
                 launch_background_worker(status_file, stop_file, gibbscluster_worker.run, peptide_file=input_fasta, output_dir=out_dir, clusters=n_clusters, motif_len=motif_len, stop_file=stop_file, log_file=log_file)
                 safe_rerun()
 
         if is_completed:
             elapsed = status_content.split(":")[1] if ":" in status_content else "N/A"
-            st.success("✅ GibbsCluster Results Available.")
-            st.caption(f"⏱️ Elapsed Time: {elapsed} seconds")
+            st.success("GibbsCluster Results Available.")
+            st.caption(f"Elapsed time: {elapsed} seconds")
 
             # --- Show GibbsCluster Results ---
             all_out_files = sorted(list(out_dir.rglob("*.out")))
             if all_out_files:
                 st.markdown("---")
-                st.subheader("🧩 GibbsCluster Results")
+                st.markdown(ui.section_header("GibbsCluster Results", "ui:cluster"), unsafe_allow_html=True)
                 st.markdown("The optimal number of clusters is a suggestion. Inspect all solutions below.")
 
                 with st.expander("Result File Status", expanded=False):
@@ -2946,7 +3071,7 @@ elif step == "4. GibbsCluster":
 
             config.update_project_metadata(PROJECT_PATH, "gibbscluster", inputs={"input_file": str(input_fasta)}, outputs={"output_dir": str(out_dir)}, parameters={"clusters": n_clusters, "motif_len": motif_len, "elapsed_seconds": elapsed})
         elif status_content == "failed":
-            st.error("❌ GibbsCluster failed. Check logs.")
+            st.error("GibbsCluster failed. Check logs.")
 
         if not is_running:
             render_log_viewer(log_file, running=False,
@@ -2955,7 +3080,7 @@ elif step == "4. GibbsCluster":
     st.divider()
     _, col_proceed = st.columns([3, 2])
     with col_proceed:
-        st.button("➡️ Proceed to DeepLoc2", on_click=set_step, args=("5. DeepLoc2",), use_container_width=True)
+        st.button("Proceed to DeepLoc2", on_click=set_step, args=("5. DeepLoc2",), use_container_width=True, icon=":material/arrow_forward:")
 
 # ---------------------------------------------------------
 # STEP 5: DeepLoc2
@@ -3005,11 +3130,11 @@ elif step == "5. DeepLoc2":
             can_proceed = True
             
     elif mhc_results_exist and filtered_files_exist:
-        st.success("✅ MHC filtered files already exist. Proceeding to DeepLoc2...")
+        st.success("MHC filtered files already exist. Proceeding to DeepLoc2...")
         
         summary_file = INTERMEDIATE_DIR / "inputs" / "mhc_filtered_summary.csv"
         if summary_file.exists():
-            with st.expander("📊 View Promiscuity / Binding Summary", expanded=True):
+            with st.expander("Promiscuity / binding summary", icon=":material/insights:", expanded=True):
                 st.markdown("Filter the summary table to inspect peptides based on their binding strength and promiscuity.")
                 
                 try:
@@ -3075,22 +3200,24 @@ elif step == "5. DeepLoc2":
                                  "Non-Binders (NB)": "NB"}[filter_choice]
                     d1, d2, d3 = st.columns(3)
                     with open(summary_file, "rb") as f:
-                        d1.download_button("📥 Summary CSV", f,
+                        d1.download_button("Summary CSV", f,
                                            file_name="mhc_binding_summary.csv",
-                                           mime="text/csv", use_container_width=True)
+                                           mime="text/csv", use_container_width=True, icon=":material/download:")
                     pep_fa = INTERMEDIATE_DIR / "inputs" / f"{level_tag}_peptides.fasta"
                     if pep_fa.exists():
                         with open(pep_fa, "rb") as f:
-                            d2.download_button(f"🧬 {level_tag} peptides FASTA", f,
+                            d2.download_button(f"{level_tag} peptides FASTA", f,
                                                file_name=pep_fa.name, mime="text/plain",
+                                               icon=":material/science:",
                                                use_container_width=True)
                     else:
                         d2.caption(f"No {level_tag}_peptides.fasta yet")
                     prot_fa = INTERMEDIATE_DIR / "inputs" / f"{level_tag}_proteins.fasta"
                     if prot_fa.exists():
                         with open(prot_fa, "rb") as f:
-                            d3.download_button(f"🧬 {level_tag} proteins FASTA", f,
+                            d3.download_button(f"{level_tag} proteins FASTA", f,
                                                file_name=prot_fa.name, mime="text/plain",
+                                               icon=":material/science:",
                                                use_container_width=True)
                     else:
                         d3.caption(f"No {level_tag}_proteins.fasta yet")
@@ -3132,29 +3259,29 @@ elif step == "5. DeepLoc2":
     # Debug info
     st.caption(f"DEBUG: status='{status_content}', is_completed={is_completed}, can_proceed={can_proceed}")
     
-    st.markdown("#### 📂 File Status")
+    st.markdown(ui.section_header("File Status", "ui:folder"), unsafe_allow_html=True)
     if input_fasta: show_file_info("Input", input_fasta)
     show_file_info("Output Dir", deeploc_dir)
     show_file_info("Log File", log_file)
 
     if can_proceed:
         if is_running:
-            st.info("⏳ DeepLoc2 is running...")
-            if st.button("🛑 Stop DeepLoc2"):
+            st.info("DeepLoc2 is running...", icon=":material/hourglass_top:")
+            if st.button("Stop DeepLoc2", icon=":material/stop_circle:"):
                 with open(stop_file, "w") as f: f.write("stop")
                 st.warning("Stop signal sent.")
             render_log_viewer(log_file, running=True)
             time.sleep(2); safe_rerun()
         else:
-            run_label = "🔄 Re-run DeepLoc2" if is_completed else "🚀 Run DeepLoc2"
-            if st.button(run_label, disabled=(not input_fasta or not input_fasta.exists())):
+            run_label = "Re-run DeepLoc2" if is_completed else "Run DeepLoc2"
+            if st.button(run_label, disabled=(not input_fasta or not input_fasta.exists()), icon=":material/play_arrow:"):
                 launch_background_worker(status_file, stop_file, deeploc_worker.run, fasta_path=input_fasta, output_dir=deeploc_dir, model=dl_model, plot=dl_plot, log_file=log_file)
                 safe_rerun()
 
         if is_completed:
             elapsed = status_content.split(":")[1] if ":" in status_content else "N/A"
-            st.success("✅ DeepLoc2 Results Available.")
-            st.caption(f"⏱️ Elapsed Time: {elapsed} seconds")
+            st.success("DeepLoc2 Results Available.")
+            st.caption(f"Elapsed time: {elapsed} seconds")
             res_file = deeploc_dir / "results.csv"
             show_file_info("Output CSV", res_file)
             if res_file.exists():
@@ -3163,7 +3290,7 @@ elif step == "5. DeepLoc2":
                     df = pd.read_csv(res_file)
                     
                     # --- Statistical Summary ---
-                    st.info("📊 **Result Summary:**")
+                    st.info("**Result Summary:**", icon=":material/insights:")
                     
                     # Define all possible localizations and membrane types
                     all_localizations = ['Cytoplasm', 'Nucleus', 'Extracellular', 'Cell membrane', 
@@ -3199,7 +3326,7 @@ elif step == "5. DeepLoc2":
                     
                     # --- Detailed Results Table ---
                     st.markdown("---")
-                    st.markdown("### 📋 Detailed Results")
+                    st.markdown(ui.section_header("Detailed Results", "ui:list"), unsafe_allow_html=True)
                     
                     # Add Sr.no. column
                     df_display = df.copy()
@@ -3221,12 +3348,12 @@ elif step == "5. DeepLoc2":
                     st.error(f"Error reading results: {e}")
                     st.code(traceback.format_exc())
         elif status_content == "failed":
-            st.error("❌ DeepLoc2 failed. Check logs.")
+            st.error("DeepLoc2 failed. Check logs.")
 
     # --- Filter Proteins by Localization/Membrane Type ---
     if is_completed and res_file.exists():
         st.markdown("---")
-        st.subheader("🧬 Filter Proteins for Vaxign-ML")
+        st.markdown(ui.section_header("Filter Proteins for Vaxign-ML", "ui:dna"), unsafe_allow_html=True)
         st.markdown("Select localization and membrane type criteria to extract specific proteins:")
         
         # Define options
@@ -3259,7 +3386,7 @@ elif step == "5. DeepLoc2":
             key="filter_mode"
         )
         
-        if st.button("📥 Extract Filtered Proteins", key="extract_filtered_proteins"):
+        if st.button("Extract Filtered Proteins", key="extract_filtered_proteins", icon=":material/download:"):
             try:
                 df = pd.read_csv(res_file)
                 
@@ -3317,7 +3444,7 @@ elif step == "5. DeepLoc2":
                             count = -1
                     
                     if count > 0:
-                        st.success(f"✅ Extracted {count} proteins to `inputs/deeploc_filtered_proteins.fasta`")
+                        st.success(f"Extracted {count} proteins to `inputs/deeploc_filtered_proteins.fasta`")
                         # Save filter choices to metadata
                         config.update_project_metadata(PROJECT_PATH, "deeploc_filter",
                             inputs={"source_file": str(res_file), "master_fasta": str(master_fasta)},
@@ -3343,7 +3470,7 @@ elif step == "5. DeepLoc2":
     st.divider()
     _, col_proceed = st.columns([3, 2])
     with col_proceed:
-        st.button("➡️ Proceed to DeepTMHMM", on_click=set_step, args=("6. DeepTMHMM",), use_container_width=True)
+        st.button("Proceed to DeepTMHMM", on_click=set_step, args=("6. DeepTMHMM",), use_container_width=True, icon=":material/arrow_forward:")
 
 # ---------------------------------------------------------
 # STEP 6: DeepTMHMM
@@ -3368,7 +3495,7 @@ elif step == "6. DeepTMHMM":
     status_content, is_running = worker_status(status_file)
     is_completed = status_content.startswith("completed")
 
-    st.markdown("#### 📂 File Status")
+    st.markdown(ui.section_header("File Status", "ui:folder"), unsafe_allow_html=True)
     show_file_info("Input FASTA", input_fasta)
     show_file_info("Log File", log_file)
 
@@ -3377,7 +3504,7 @@ elif step == "6. DeepTMHMM":
     # predictions but have opposite costs, so this is the user's call rather
     # than ours -- and in cloud mode the sequences leave the machine, which has
     # to be said plainly instead of happening as a side effect of pressing Run.
-    st.markdown("#### 🌐 Where to run")
+    st.markdown(ui.section_header("Where to run", "ui:globe"), unsafe_allow_html=True)
 
     # While a job is in flight the radio must not imply the running job's mode,
     # so read it back from the log the backend writes rather than from session
@@ -3396,7 +3523,7 @@ elif step == "6. DeepTMHMM":
 
     mode_label = st.radio(
         "Execution mode",
-        ["☁️ Cloud (BioLib servers)", "💻 Local (Docker on this machine)"],
+        ["Cloud (BioLib servers)", "Local (Docker on this machine)"],
         horizontal=True,
         key="tmhmm_mode",
         disabled=is_running,
@@ -3409,7 +3536,7 @@ elif step == "6. DeepTMHMM":
 
     with st.expander("How the two modes compare (measured on this project)"):
         st.markdown(
-            "| | ☁️ Cloud | 💻 Local |\n"
+            "| | Cloud | Local |\n"
             "|---|---|---|\n"
             "| Sequences leave this machine | **Yes** | No |\n"
             "| Data moved per run | ~1.4 KB down, <1 KB up | none |\n"
@@ -3432,7 +3559,7 @@ elif step == "6. DeepTMHMM":
 
     if machine == "cloud":
         st.warning(
-            "⚠️ **This mode sends your sequences to a third party.** The "
+            "**This mode sends your sequences to a third party.** The "
             "selected FASTA is uploaded to BioLib's servers (`DTU/DeepTMHMM`) "
             "and processed there. Do not use it for sequences you may not share "
             "externally — switch to local mode instead."
@@ -3441,7 +3568,7 @@ elif step == "6. DeepTMHMM":
         docker_ok, docker_reason, image_present, image_size = deeptmhmm_local_readiness()
         if not docker_ok:
             st.error(
-                f"❌ Local mode needs a reachable Docker daemon, and this machine "
+                f"Local mode needs a reachable Docker daemon, and this machine "
                 f"has none: {docker_reason}"
             )
             st.caption(
@@ -3449,12 +3576,12 @@ elif step == "6. DeepTMHMM":
             )
         elif image_present:
             st.success(
-                f"✅ Local mode ready, and the DeepTMHMM app image is already here"
+                f"Local mode ready, and the DeepTMHMM app image is already here"
                 f"{f' ({image_size})' if image_size else ''} — this run downloads nothing."
             )
         else:
             st.info(
-                f"ℹ️ Local mode ready ({docker_reason}). The app image is not on this "
+                f"Local mode ready ({docker_reason}). The app image is not on this "
                 "machine yet, so **this run will first download ~7.7 GB** and needs "
                 "roughly twice that free in Docker's storage directory while it unpacks. "
                 "Later runs reuse it."
@@ -3483,14 +3610,14 @@ elif step == "6. DeepTMHMM":
 
         if is_running:
             if running_mode == "local":
-                st.info("⏳ DeepTMHMM is running locally. CPU-only prediction is slow;"
-                        " a first run is also pulling a ~7.7 GB image.")
+                st.info("DeepTMHMM is running locally. CPU-only prediction is slow;"
+                        " a first run is also pulling a ~7.7 GB image.", icon=":material/hourglass_top:")
             elif running_mode == "cloud":
-                st.info("⏳ DeepTMHMM is running in the BioLib cloud."
-                        " Queue waits of several minutes are normal.")
+                st.info("DeepTMHMM is running in the BioLib cloud."
+                        " Queue waits of several minutes are normal.", icon=":material/hourglass_top:")
             else:
-                st.info("⏳ DeepTMHMM is running.")
-            if st.button("🛑 Stop DeepTMHMM"):
+                st.info("DeepTMHMM is running.", icon=":material/hourglass_top:")
+            if st.button("Stop DeepTMHMM", icon=":material/stop_circle:"):
                 with open(stop_file, "w") as f: f.write("stop")
                 st.warning("Stop signal sent.")
                 if running_mode == "cloud":
@@ -3499,10 +3626,10 @@ elif step == "6. DeepTMHMM":
             render_log_viewer(log_file, running=True)
             time.sleep(2); safe_rerun()
         else:
-            run_label = "🔄 Re-run DeepTMHMM" if is_completed else "🚀 Run DeepTMHMM"
+            run_label = "Re-run DeepTMHMM" if is_completed else "Run DeepTMHMM"
             if machine == "local":
                 run_label += " (local)"
-            if st.button(run_label, disabled=blocked_reason is not None):
+            if st.button(run_label, disabled=blocked_reason is not None, icon=":material/play_arrow:"):
                 filtered_fasta, valid_count, total_count = filter_fasta_by_length(input_fasta, tmhmm_dir)
                 if valid_count == 0:
                     st.error(f"No usable sequences in `{input_fasta.name}`.")
@@ -3532,9 +3659,9 @@ elif step == "6. DeepTMHMM":
 
         if is_completed:
             elapsed = status_content.split(":")[1] if ":" in status_content else "N/A"
-            st.success("✅ DeepTMHMM Results Available.")
+            st.success("DeepTMHMM Results Available.")
             mode_note = {"local": " · ran locally", "cloud": " · ran in the BioLib cloud"}.get(logged_mode, "")
-            st.caption(f"⏱️ Elapsed Time: {elapsed} seconds{mode_note}")
+            st.caption(f"Elapsed time: {elapsed} seconds{mode_note}")
             show_file_info("Result JSON", results_file)
             if results_file.exists():
                 try:
@@ -3551,12 +3678,12 @@ elif step == "6. DeepTMHMM":
                     pass
             ui_logic.render_deeptmhmm_results(results_file)
         elif status_content == "failed":
-            st.error("❌ DeepTMHMM failed. Check logs.")
+            st.error("DeepTMHMM failed. Check logs.")
             if log_file.exists():
                 with st.expander("Logs", expanded=True):
                     with open(log_file, "r") as f: st.code("".join(f.readlines()[-60:]))
         elif status_content == "stopped":
-            st.warning("🛑 The last DeepTMHMM run was stopped.")
+            st.warning("The last DeepTMHMM run was stopped.")
 
     if not is_running:
         render_log_viewer(log_file, running=False,
@@ -3565,7 +3692,7 @@ elif step == "6. DeepTMHMM":
     st.divider()
     _, col_proceed = st.columns([3, 2])
     with col_proceed:
-        st.button("➡️ Proceed to Vaxign-ML", on_click=set_step, args=("7. Vaxign-ML",), use_container_width=True)
+        st.button("Proceed to Vaxign-ML", on_click=set_step, args=("7. Vaxign-ML",), use_container_width=True, icon=":material/arrow_forward:")
 
 # ---------------------------------------------------------
 # STEP 7: Vaxign-ML
@@ -3584,7 +3711,7 @@ elif step == "7. Vaxign-ML":
         input_fasta = INTERMEDIATE_DIR / "inputs" / "deeploc_filtered_proteins.fasta" if (INTERMEDIATE_DIR / "inputs" / "deeploc_filtered_proteins.fasta").exists() else INTERMEDIATE_DIR / "master_proteins.fasta"
     
     if not input_fasta.exists():
-        st.warning("⚠️ Input FASTA not found. Please run an earlier step to generate filtered protein files.")
+        st.warning("Input FASTA not found. Please run an earlier step to generate filtered protein files.")
     else:
         st.info(f"Using input: `{input_fasta.name}`")
         
@@ -3598,7 +3725,7 @@ elif step == "7. Vaxign-ML":
                             if aa in line:
                                 found_ambiguous.add(aa)
             if found_ambiguous:
-                st.warning(f"⚠️ **Sanitization Notice:** Found non-standard amino acids (**{', '.join(sorted(found_ambiguous))}**) in `{input_fasta.name}`. They will be automatically replaced with standard equivalents (e.g. U → C, X → A) during the run to prevent Vaxign-ML errors.")
+                st.warning(f"**Sanitization Notice:** Found non-standard amino acids (**{', '.join(sorted(found_ambiguous))}**) in `{input_fasta.name}`. They will be automatically replaced with standard equivalents (e.g. U → C, X → A) during the run to prevent Vaxign-ML errors.")
         except Exception:
             pass
 
@@ -3615,29 +3742,29 @@ elif step == "7. Vaxign-ML":
         status_content, is_running = worker_status(status_file)
         is_completed = status_content.startswith("completed")
         
-        st.markdown("#### 📂 File Status")
+        st.markdown(ui.section_header("File Status", "ui:folder"), unsafe_allow_html=True)
         show_file_info("Input", input_fasta)
         show_file_info("Output Dir", vaxign_dir)
         show_file_info("Log File", log_file)
 
         if is_running:
-            st.info("⏳ Vaxign-ML is running...")
-            if st.button("🛑 Stop Vaxign-ML"):
+            st.info("Vaxign-ML is running...", icon=":material/hourglass_top:")
+            if st.button("Stop Vaxign-ML", icon=":material/stop_circle:"):
                 with open(stop_file, "w") as f: f.write("stop")
                 st.warning("Stop signal sent.")
             render_log_viewer(log_file, running=True)
             time.sleep(2); safe_rerun()
         else:
-            run_label = "🔄 Re-run Vaxign-ML" if is_completed else "🚀 Run Vaxign-ML"
-            if st.button(run_label):
+            run_label = "Re-run Vaxign-ML" if is_completed else "Run Vaxign-ML"
+            if st.button(run_label, icon=":material/play_arrow:"):
                 org_flag = {"Gram-positive": "g+", "Gram-negative": "g-"}.get(organism_selection.split(" ")[0], "virus")
                 launch_background_worker(status_file, stop_file, vaxign_worker.run, fasta_path=input_fasta, output_dir=vaxign_dir, organism_type=org_flag, sudo_password=sudo_password if sudo_password else None, progress_callback=None, log_file=log_file, threads=15)
                 safe_rerun()
 
         if is_completed:
             elapsed = status_content.split(":")[1] if ":" in status_content else "N/A"
-            st.success("✅ Vaxign-ML Results Available.")
-            st.caption(f"⏱️ Elapsed Time: {elapsed} seconds")
+            st.success("Vaxign-ML Results Available.")
+            st.caption(f"Elapsed time: {elapsed} seconds")
             show_file_info("Result File", expected_result)
             if expected_result and expected_result.exists():
                 try:
@@ -3646,11 +3773,11 @@ elif step == "7. Vaxign-ML":
                     if 'prediction' in df.columns:
                         df['prediction'] = pd.to_numeric(df['prediction'], errors='coerce').fillna(0)
                         n_protective = (df['prediction'] == 1).sum()
-                        st.info(f"📊 **Result Summary:** Found {n_protective} Protective Antigens out of {len(df)} candidates.")
+                        st.info(f"**Result Summary:** Found {n_protective} Protective Antigens out of {len(df)} candidates.", icon=":material/insights:")
                         
                         # --- Filter Protective Antigens and Extract Peptides ---
                         st.markdown("---")
-                        st.subheader("🧬 Extract SB Peptides from Protective Antigens")
+                        st.markdown(ui.section_header("Extract SB Peptides from Protective Antigens", "ui:dna"), unsafe_allow_html=True)
                         st.markdown("Filter proteins with prediction=1 and extract their peptides that are Strong Binders (SB) from NetMHC.")
                         
                         protective_proteins = df[df['prediction'] == 1]['sample'].tolist() if 'sample' in df.columns else []
@@ -3705,7 +3832,7 @@ elif step == "7. Vaxign-ML":
                                     for pep in sorted(extracted_peptides):
                                         header = sb_pep_headers.get(pep, f"peptide_{pep}")
                                         f.write(f">{header}\n{pep}\n")
-                                st.success(f"✅ Extracted {len(extracted_peptides)} SB peptides from {len(protective_proteins)} protective proteins -> `inputs/vaxign_sb_peptides.fasta`")
+                                st.success(f"Extracted {len(extracted_peptides)} SB peptides from {len(protective_proteins)} protective proteins -> `inputs/vaxign_sb_peptides.fasta`")
                                 
                                 # Save to metadata
                                 config.update_project_metadata(PROJECT_PATH, "vaxign_sb_extraction",
@@ -3728,7 +3855,7 @@ elif step == "7. Vaxign-ML":
                     st.error(f"Error processing results: {e}")
                     st.code(traceback.format_exc())
         elif status_content == "failed":
-            st.error("❌ Vaxign-ML failed. Check logs.")
+            st.error("Vaxign-ML failed. Check logs.")
 
         if not is_running:
             render_log_viewer(log_file, running=False,
@@ -3737,7 +3864,7 @@ elif step == "7. Vaxign-ML":
     st.divider()
     _, col_proceed = st.columns([3, 1])
     with col_proceed:
-        st.button("➡️ Proceed to AlgPred", on_click=set_step, args=("8. AlgPred",), use_container_width=True)
+        st.button("Proceed to AlgPred", on_click=set_step, args=("8. AlgPred",), use_container_width=True, icon=":material/arrow_forward:")
 
 # ---------------------------------------------------------
 # STEP 8: AlgPred
@@ -3755,7 +3882,7 @@ elif step == "8. AlgPred":
     else:
         input_fasta = INTERMEDIATE_DIR / "inputs" / "vaxign_sb_peptides.fasta"
 
-    st.markdown("#### 📂 File Status")
+    st.markdown(ui.section_header("File Status", "ui:folder"), unsafe_allow_html=True)
     alg_dir = INTERMEDIATE_DIR / "algpred"
     results_file = alg_dir / "algpred" / "algpred_results.csv"
     log_file = alg_dir / "algpred" / "algpred.log"
@@ -3781,15 +3908,15 @@ elif step == "8. AlgPred":
         stop_file = alg_dir / "STOP"
 
         if is_running:
-            st.info("⏳ AlgPred 2.0 is running...")
-            if st.button("🛑 Stop AlgPred"):
+            st.info("AlgPred 2.0 is running...", icon=":material/hourglass_top:")
+            if st.button("Stop AlgPred", icon=":material/stop_circle:"):
                 with open(stop_file, "w") as f: f.write("stop")
                 st.warning("Stop signal sent.")
             render_log_viewer(log_file, running=True)
             time.sleep(2); safe_rerun()
         else:
-            run_label = "🔄 Re-run AlgPred 2.0" if is_completed else "🚀 Run AlgPred 2.0"
-            if st.button(run_label):
+            run_label = "Re-run AlgPred 2.0" if is_completed else "Run AlgPred 2.0"
+            if st.button(run_label, icon=":material/play_arrow:"):
                 # Filter peptides (AlgPred generally handles >4 AA)
                 filtered_fasta, valid_count, _ = filter_fasta_by_length(input_fasta, alg_dir, min_len=5)
                 if valid_count == 0: st.error("No valid peptides (>4 AA) found.")
@@ -3799,8 +3926,8 @@ elif step == "8. AlgPred":
 
         if is_completed:
             elapsed = status_content.split(":")[1] if ":" in status_content else "N/A"
-            st.success("✅ AlgPred Results Available.")
-            st.caption(f"⏱️ Elapsed Time: {elapsed} seconds")
+            st.success("AlgPred Results Available.")
+            st.caption(f"Elapsed time: {elapsed} seconds")
             show_file_info("Result CSV", results_file)
             if results_file.exists():
                 try:
@@ -3811,14 +3938,14 @@ elif step == "8. AlgPred":
                         for row in reader:
                             total += 1
                             if row.get('Prediction') == 'Non-Allergen': n_safe += 1
-                    st.info(f"📊 **Result Summary:** Found {n_safe} Non-Allergenic peptides (Safe) out of {total}.")
+                    st.info(f"**Result Summary:** Found {n_safe} Non-Allergenic peptides (Safe) out of {total}.", icon=":material/insights:")
                     config.update_project_metadata(PROJECT_PATH, "algpred",
                         inputs={"input_file": str(input_fasta)}, outputs={"result_file": str(results_file)},
                         parameters={"threshold": threshold, "model": model_type, "elapsed_seconds": elapsed, "safe_count": n_safe}
                     )
                 except: pass
         elif status_content == "failed":
-            st.error("❌ AlgPred failed. Check logs.")
+            st.error("AlgPred failed. Check logs.")
 
     if not is_running:
         render_log_viewer(log_file, running=False,
@@ -3827,7 +3954,7 @@ elif step == "8. AlgPred":
     st.divider()
     _, col_proceed = st.columns([3, 2])
     with col_proceed:
-        st.button("➡️ Proceed to ToxinPred", on_click=set_step, args=("9. ToxinPred",), use_container_width=True)
+        st.button("Proceed to ToxinPred", on_click=set_step, args=("9. ToxinPred",), use_container_width=True, icon=":material/arrow_forward:")
 
 # ---------------------------------------------------------
 # STEP 9: ToxinPred
@@ -3851,12 +3978,12 @@ elif step == "9. ToxinPred":
     status_content, is_running = worker_status(status_file)
     is_completed = status_content.startswith("completed")
 
-    st.markdown("#### 📂 File Status")
+    st.markdown(ui.section_header("File Status", "ui:folder"), unsafe_allow_html=True)
     show_file_info("Input FASTA", input_fasta)
     show_file_info("Log File", log_file)
 
     if not input_fasta.exists():
-        st.warning("⚠️ Input FASTA not found. Please run an earlier step to generate it.")
+        st.warning("Input FASTA not found. Please run an earlier step to generate it.")
     else:
         col1, col2 = st.columns(2)
         with col1: threshold = st.slider("Threshold", 0.0, 1.0, 0.6, help="Score is proportional to toxic potential.", key="tox_thresh")
@@ -3866,15 +3993,15 @@ elif step == "9. ToxinPred":
         stop_file = tox_dir / "STOP"
 
         if is_running:
-            st.info("⏳ ToxinPred 2.0 is running...")
-            if st.button("🛑 Stop ToxinPred"):
+            st.info("ToxinPred 2.0 is running...", icon=":material/hourglass_top:")
+            if st.button("Stop ToxinPred", icon=":material/stop_circle:"):
                 with open(stop_file, "w") as f: f.write("stop")
                 st.warning("Stop signal sent.")
             render_log_viewer(log_file, running=True)
             time.sleep(2); safe_rerun()
         else:
-            run_label = "🔄 Re-run ToxinPred 2.0" if is_completed else "🚀 Run ToxinPred 2.0"
-            if st.button(run_label):
+            run_label = "Re-run ToxinPred 2.0" if is_completed else "Run ToxinPred 2.0"
+            if st.button(run_label, icon=":material/play_arrow:"):
                 # Filter peptides
                 filtered_fasta, valid_count, _ = filter_fasta_by_length(input_fasta, tox_dir, min_len=4)
                 if valid_count == 0: st.error("No valid peptides found.")
@@ -3884,8 +4011,8 @@ elif step == "9. ToxinPred":
 
         if is_completed:
             elapsed = status_content.split(":")[1] if ":" in status_content else "N/A"
-            st.success("✅ ToxinPred Results Available.")
-            st.caption(f"⏱️ Elapsed Time: {elapsed} seconds")
+            st.success("ToxinPred Results Available.")
+            st.caption(f"Elapsed time: {elapsed} seconds")
             show_file_info("Result CSV", results_file)
             if results_file.exists():
                 try:
@@ -3896,14 +4023,14 @@ elif step == "9. ToxinPred":
                         for row in reader:
                             total += 1
                             if row.get('Prediction') == 'Non-Toxin': n_safe += 1
-                    st.info(f"📊 **Result Summary:** Found {n_safe} Non-Toxic peptides (Safe) out of {total}.")
+                    st.info(f"**Result Summary:** Found {n_safe} Non-Toxic peptides (Safe) out of {total}.", icon=":material/insights:")
                     config.update_project_metadata(PROJECT_PATH, "toxinpred",
                         inputs={"input_file": str(input_fasta)}, outputs={"result_file": str(results_file)},
                         parameters={"threshold": threshold, "model": model_type, "elapsed_seconds": elapsed, "safe_count": n_safe}
                     )
                 except: pass
         elif status_content == "failed":
-            st.error("❌ ToxinPred failed. Check logs.")
+            st.error("ToxinPred failed. Check logs.")
 
     if not is_running:
         render_log_viewer(log_file, running=False,
@@ -3912,7 +4039,7 @@ elif step == "9. ToxinPred":
     st.divider()
     _, col_proceed = st.columns([3, 2])
     with col_proceed:
-        st.button("➡️ Proceed to IL2Pred", on_click=set_step, args=("10. IL2Pred",), use_container_width=True)
+        st.button("Proceed to IL2Pred", on_click=set_step, args=("10. IL2Pred",), use_container_width=True, icon=":material/arrow_forward:")
 
 # ---------------------------------------------------------
 # STEP 10: IL2Pred
@@ -3931,7 +4058,7 @@ elif step == "10. IL2Pred":
         can_generate = algpred_res.exists() and toxinpred_res.exists()
 
         if not can_generate:
-            st.warning("⚠️ AlgPred or ToxinPred results not found. Please run them in Step 7 & 8.")
+            st.warning("AlgPred or ToxinPred results not found. Please run them in Step 7 & 8.")
 
         if st.button("Generate Input FASTA from Safety Results", disabled=not can_generate):
             try:
@@ -3945,7 +4072,7 @@ elif step == "10. IL2Pred":
                             if row.get('Prediction') == 'Non-Allergen':
                                 non_allergens.add(row.get(alg_id_col))
                 except Exception as e:
-                    st.error(f"❌ Error reading AlgPred results: {e}"); st.stop()
+                    st.error(f"Error reading AlgPred results: {e}"); st.stop()
                 
                 try:
                     non_toxins = set()
@@ -3956,7 +4083,7 @@ elif step == "10. IL2Pred":
                             if row.get('Prediction') == 'Non-Toxin':
                                 non_toxins.add(row.get(tox_id_col))
                 except Exception as e:
-                    st.error(f"❌ Error reading ToxinPred results: {e}"); st.stop()
+                    st.error(f"Error reading ToxinPred results: {e}"); st.stop()
 
                 safe_subjects = non_allergens.intersection(non_toxins)
 
@@ -3994,7 +4121,7 @@ elif step == "10. IL2Pred":
                                 f.write(f">{subject}\n{seq_map[subject]}\n")
                                 safe_pep_seqs.add(seq_map[subject])
                                 count += 1
-                        st.success(f"✅ Generated `{cytokine_input_fasta.name}` with {count} safe peptides.")
+                        st.success(f"Generated `{cytokine_input_fasta.name}` with {count} safe peptides.")
 
                     # Generate Safe Proteins (Proteins containing safe peptides)
                     prot_source = INTERMEDIATE_DIR / "inputs" / "SB_proteins.fasta"
@@ -4025,11 +4152,11 @@ elif step == "10. IL2Pred":
                             if p_header: prot_count += process_protein(p_header, p_seq)
                         
                         if prot_count > 0:
-                            st.success(f"✅ Generated `{safe_proteins_fasta.name}` with {prot_count} proteins containing safe peptides.")
+                            st.success(f"Generated `{safe_proteins_fasta.name}` with {prot_count} proteins containing safe peptides.")
                             show_file_info("Safe Proteins", safe_proteins_fasta)
 
             except Exception as e:
-                st.error(f"❌ Failed to process safety results: {e}")
+                st.error(f"Failed to process safety results: {e}")
                 traceback.print_exc()
 
     # --- Cytokine Tool Execution ---
@@ -4049,7 +4176,7 @@ elif step == "10. IL2Pred":
     status_content, is_running = worker_status(status_file)
     is_completed = status_content.startswith("completed")
 
-    st.markdown("#### 📂 File Status")
+    st.markdown(ui.section_header("File Status", "ui:folder"), unsafe_allow_html=True)
     show_file_info("Input FASTA", input_fasta)
     if (INTERMEDIATE_DIR / "inputs" / "safe_proteins.fasta").exists():
         show_file_info("Safe Proteins", INTERMEDIATE_DIR / "inputs" / "safe_proteins.fasta")
@@ -4067,15 +4194,15 @@ elif step == "10. IL2Pred":
         stop_file = il2_dir / "STOP"
 
         if is_running:
-            st.info("⏳ IL2Pred is running...")
-            if st.button("🛑 Stop IL2Pred"):
+            st.info("IL2Pred is running...", icon=":material/hourglass_top:")
+            if st.button("Stop IL2Pred", icon=":material/stop_circle:"):
                 with open(stop_file, "w") as f: f.write("stop")
                 st.warning("Stop signal sent.")
             render_log_viewer(log_file, running=True)
             time.sleep(2); safe_rerun()
         else:
-            run_label = "🔄 Re-run IL2Pred" if is_completed else "🚀 Run IL2Pred"
-            if st.button(run_label):
+            run_label = "Re-run IL2Pred" if is_completed else "Run IL2Pred"
+            if st.button(run_label, icon=":material/play_arrow:"):
                 filtered_fasta, valid_count, _ = filter_fasta_by_length(input_fasta, il2_dir)
                 if valid_count == 0: st.error(f"No valid sequences found.")
                 else:
@@ -4084,8 +4211,8 @@ elif step == "10. IL2Pred":
 
         if is_completed:
             elapsed = status_content.split(":")[1] if ":" in status_content else "N/A"
-            st.success("✅ IL2Pred Results Available.")
-            st.caption(f"⏱️ Elapsed Time: {elapsed} seconds")
+            st.success("IL2Pred Results Available.")
+            st.caption(f"Elapsed time: {elapsed} seconds")
             show_file_info("Result CSV", results_file)
             if results_file.exists():
                 try:
@@ -4096,14 +4223,14 @@ elif step == "10. IL2Pred":
                         for row in reader:
                             total += 1
                             if row.get('Prediction') == 'il2 inducing': n_ind += 1
-                    st.info(f"📊 **Result Summary:** Found {n_ind} IL-2 Inducers out of {total}.")
+                    st.info(f"**Result Summary:** Found {n_ind} IL-2 Inducers out of {total}.", icon=":material/insights:")
                     config.update_project_metadata(PROJECT_PATH, "il2pred",
                         inputs={"input_file": str(input_fasta)}, outputs={"result_file": str(results_file)},
                         parameters={"threshold": threshold, "model": model_type, "job": job_type, "elapsed_seconds": elapsed, "inducer_count": n_ind}
                     )
                 except: pass
         elif status_content == "failed":
-            st.error("❌ IL2Pred failed. Check logs.")
+            st.error("IL2Pred failed. Check logs.")
 
     if not is_running:
         render_log_viewer(log_file, running=False,
@@ -4112,7 +4239,7 @@ elif step == "10. IL2Pred":
     st.divider()
     _, col_proceed = st.columns([3, 2])
     with col_proceed:
-        st.button("➡️ Proceed to IL4Pred", on_click=set_step, args=("11. IL4Pred",), use_container_width=True)
+        st.button("Proceed to IL4Pred", on_click=set_step, args=("11. IL4Pred",), use_container_width=True, icon=":material/arrow_forward:")
 
 # ---------------------------------------------------------
 # STEP 11: IL4Pred
@@ -4137,7 +4264,7 @@ elif step == "11. IL4Pred":
     status_content, is_running = worker_status(status_file)
     is_completed = status_content.startswith("completed")
 
-    st.markdown("#### 📂 File Status")
+    st.markdown(ui.section_header("File Status", "ui:folder"), unsafe_allow_html=True)
     show_file_info("Input FASTA", input_fasta)
     show_file_info("Log File", log_file)
 
@@ -4145,7 +4272,7 @@ elif step == "11. IL4Pred":
     # single peptide falls outside 9-22 aa, so the run below filters first.
     # Say so before the run rather than letting the count change silently.
     st.caption(
-        f"ℹ️ IL4Pred only accepts peptides of {config.IL4PRED_MIN_LEN}-{config.IL4PRED_MAX_LEN} "
+        f"IL4Pred only accepts peptides of {config.IL4PRED_MIN_LEN}-{config.IL4PRED_MAX_LEN} "
         "amino acids. Anything outside that range is dropped from the input before the run, "
         "and the counts below report how many were kept."
     )
@@ -4162,15 +4289,15 @@ elif step == "11. IL4Pred":
         stop_file = il4_dir / "STOP"
 
         if is_running:
-            st.info("⏳ IL4Pred is running...")
-            if st.button("🛑 Stop IL4Pred"):
+            st.info("IL4Pred is running...", icon=":material/hourglass_top:")
+            if st.button("Stop IL4Pred", icon=":material/stop_circle:"):
                 with open(stop_file, "w") as f: f.write("stop")
                 st.warning("Stop signal sent.")
             render_log_viewer(log_file, running=True)
             time.sleep(2); safe_rerun()
         else:
-            run_label = "🔄 Re-run IL4Pred" if is_completed else "🚀 Run IL4Pred"
-            if st.button(run_label):
+            run_label = "Re-run IL4Pred" if is_completed else "Run IL4Pred"
+            if st.button(run_label, icon=":material/play_arrow:"):
                 filtered_fasta, valid_count, total_count = filter_fasta_by_length(
                     input_fasta, il4_dir,
                     min_len=config.IL4PRED_MIN_LEN, max_len=config.IL4PRED_MAX_LEN
@@ -4184,14 +4311,14 @@ elif step == "11. IL4Pred":
                 else:
                     dropped = total_count - valid_count
                     if dropped:
-                        st.warning(f"⚠️ Skipped {dropped} of {total_count} sequences outside {config.IL4PRED_MIN_LEN}-{config.IL4PRED_MAX_LEN} aa; running on the remaining {valid_count}.")
+                        st.warning(f"Skipped {dropped} of {total_count} sequences outside {config.IL4PRED_MIN_LEN}-{config.IL4PRED_MAX_LEN} aa; running on the remaining {valid_count}.")
                     launch_background_worker(status_file, stop_file, pipeline.run_il4pred, fasta_file=filtered_fasta, threshold=il4_thresh, host=il4_host, job=il4_job)
                     safe_rerun()
 
         if is_completed:
             elapsed = status_content.split(":")[1] if ":" in status_content else "N/A"
-            st.success("✅ IL4Pred Results Available.")
-            st.caption(f"⏱️ Elapsed Time: {elapsed} seconds")
+            st.success("IL4Pred Results Available.")
+            st.caption(f"Elapsed time: {elapsed} seconds")
             show_file_info("Result CSV", results_file)
             if results_file.exists():
                 try:
@@ -4203,7 +4330,7 @@ elif step == "11. IL4Pred":
                             total += 1
                             # il4pred2.py writes "IL4-inducing" / "IL4 non-inducing".
                             if row.get('Prediction') == 'IL4-inducing': n_ind += 1
-                    st.info(f"📊 **Result Summary:** Found {n_ind} IL-4 Inducers out of {total}.")
+                    st.info(f"**Result Summary:** Found {n_ind} IL-4 Inducers out of {total}.", icon=":material/insights:")
                     config.update_project_metadata(PROJECT_PATH, "il4pred",
                         inputs={"input_file": str(input_fasta)}, outputs={"result_file": str(results_file)},
                         parameters={"threshold": il4_thresh, "host": il4_host, "job": il4_job, "elapsed_seconds": elapsed, "inducer_count": n_ind}
@@ -4212,7 +4339,7 @@ elif step == "11. IL4Pred":
                     pass
             ui_logic.render_il4pred_results(results_file)
         elif status_content == "failed":
-            st.error("❌ IL4Pred failed. Check logs.")
+            st.error("IL4Pred failed. Check logs.")
             if log_file.exists():
                 with st.expander("Logs", expanded=True):
                     with open(log_file, "r") as f: st.code("".join(f.readlines()[-50:]))
@@ -4224,7 +4351,7 @@ elif step == "11. IL4Pred":
     st.divider()
     _, col_proceed = st.columns([3, 2])
     with col_proceed:
-        st.button("➡️ Proceed to IFNEpitope", on_click=set_step, args=("12. IFNEpitope",), use_container_width=True)
+        st.button("Proceed to IFNEpitope", on_click=set_step, args=("12. IFNEpitope",), use_container_width=True, icon=":material/arrow_forward:")
 
 # ---------------------------------------------------------
 # STEP 12: IFNEpitope
@@ -4248,12 +4375,12 @@ elif step == "12. IFNEpitope":
     status_content, is_running = worker_status(status_file)
     is_completed = status_content.startswith("completed")
 
-    st.markdown("#### 📂 File Status")
+    st.markdown(ui.section_header("File Status", "ui:folder"), unsafe_allow_html=True)
     show_file_info("Input FASTA", input_fasta)
     show_file_info("Log File", log_file)
 
     if not input_fasta.exists():
-        st.warning("⚠️ Input FASTA not found. Please run an earlier step to generate it.")
+        st.warning("Input FASTA not found. Please run an earlier step to generate it.")
     else:
         col1, col2, col3 = st.columns(3)
         with col1: ifn_job = st.selectbox("Job Type", [1, 3], format_func=lambda x: "1: Predict" if x == 1 else "3: Scan", key="ifn_job")
@@ -4266,15 +4393,15 @@ elif step == "12. IFNEpitope":
         stop_file = ifn_dir / "STOP"
 
         if is_running:
-            st.info("⏳ IFNEpitope is running...")
-            if st.button("🛑 Stop IFNEpitope"):
+            st.info("IFNEpitope is running...", icon=":material/hourglass_top:")
+            if st.button("Stop IFNEpitope", icon=":material/stop_circle:"):
                 with open(stop_file, "w") as f: f.write("stop")
                 st.warning("Stop signal sent.")
             render_log_viewer(log_file, running=True)
             time.sleep(2); safe_rerun()
         else:
-            run_label = "🔄 Re-run IFNEpitope" if is_completed else "🚀 Run IFNEpitope"
-            if st.button(run_label):
+            run_label = "Re-run IFNEpitope" if is_completed else "Run IFNEpitope"
+            if st.button(run_label, icon=":material/play_arrow:"):
                 filtered_fasta, valid_count, _ = filter_fasta_by_length(input_fasta, ifn_dir, min_len=ifn_window)
                 if valid_count == 0:
                     st.error(f"No valid peptides found (Must be >= {ifn_window} AA).")
@@ -4284,8 +4411,8 @@ elif step == "12. IFNEpitope":
 
         if is_completed:
             elapsed = status_content.split(":")[1] if ":" in status_content else "N/A"
-            st.success("✅ IFNEpitope Results Available.")
-            st.caption(f"⏱️ Elapsed Time: {elapsed} seconds")
+            st.success("IFNEpitope Results Available.")
+            st.caption(f"Elapsed time: {elapsed} seconds")
             show_file_info("Result CSV", results_file)
             
             if results_file.exists():
@@ -4297,14 +4424,14 @@ elif step == "12. IFNEpitope":
                         for r in reader:
                             total += 1
                             if r.get('Prediction') == 'IFN-γ inducer': ind += 1
-                    st.info(f"📊 **Result Summary:** Found {ind} IFN-γ Inducers out of {total}.")
+                    st.info(f"**Result Summary:** Found {ind} IFN-γ Inducers out of {total}.", icon=":material/insights:")
                     config.update_project_metadata(PROJECT_PATH, "ifnepitope",
                         inputs={"input_file": str(input_fasta)}, outputs={"result_file": str(results_file)},
                         parameters={"threshold": ifn_thresh, "host": ifn_host, "job": ifn_job, "window": ifn_window, "elapsed_seconds": elapsed, "inducer_count": ind}
                     )
                 except: pass
         elif status_content == "failed":
-            st.error("❌ IFNEpitope failed. Check logs.")
+            st.error("IFNEpitope failed. Check logs.")
 
     if not is_running:
         render_log_viewer(log_file, running=False,
@@ -4313,19 +4440,19 @@ elif step == "12. IFNEpitope":
     st.divider()
     _, col_proceed = st.columns([3, 2])
     with col_proceed:
-        st.button("➡️ Proceed to Results", on_click=set_step, args=("13. Results",), use_container_width=True)
+        st.button("Proceed to Results", on_click=set_step, args=("13. Results",), use_container_width=True, icon=":material/arrow_forward:")
 
 # ---------------------------------------------------------
 # STEP 13: Results Dashboard
 # ---------------------------------------------------------
 # elif step == "13. Dashboard":
-#     st.warning("⚠️ Dashboard is currently disabled.")
+#     st.warning("Dashboard is currently disabled.")
 #     # dashboard.render_dashboard()
 #     
 #     st.divider()
 #     _, col_proceed = st.columns([3, 2])
 #     with col_proceed:
-#         st.button("➡️ Proceed to Publication Figures", on_click=set_step, args=("14. Publication Figures",), use_container_width=True)
+#         st.button("Proceed to Publication Figures", on_click=set_step, args=("14. Publication Figures",), use_container_width=True)
 
 # ---------------------------------------------------------
 # STEP 13: Results

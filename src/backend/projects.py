@@ -493,6 +493,148 @@ def duplicate(state, project_id, new_name, directory, copy_data=False,
     return rec
 
 
+def set_note(state, project_id, note, app_dir=None):
+    """Store the project's note -- what it is, which antigen, which question.
+
+    A name is not enough six months later. Kept in the registry rather than a
+    file in the project folder so it survives the folder being moved, and so
+    the home page can show it without opening every directory.
+    """
+    rec = get(state, project_id)
+    if rec is None:
+        raise ProjectError("That project is no longer in the list.")
+    rec["note"] = str(note or "").strip()[:2000]
+    rec["modified"] = _now()
+    save_state(state, app_dir)
+    return rec
+
+
+#: What goes into a "results only" export. The raw tool output under a
+#: finished project can be tens of gigabytes -- NetMHCpan's .txt alone was
+#: 247,775 rows -- and none of it is what a collaborator asked for.
+EXPORT_KEEP_DIRS = (RESULTS_SUBDIR, FIGURES_SUBDIR)
+EXPORT_KEEP_FILES = ("project_config.json", "metadata.json")
+EXPORT_KEEP_SUFFIXES = (".csv", ".tsv", ".xlsx", ".fasta", ".faa", ".json",
+                        ".png", ".svg", ".pdf", ".html", ".md", ".txt")
+
+#: Never exported, whatever the mode: the lock is about this machine, and the
+#: caches are rebuildable and large.
+EXPORT_SKIP = {LOCK_FILENAME, "__pycache__", ".git", ".ipynb_checkpoints"}
+
+
+def export_contents(directory, mode="results"):
+    """[(path_on_disk, name_in_zip)] and the total bytes they come to.
+
+    Listed before anything is written so the caller can show the size and the
+    file count first: a 40 GB "all" export of a finished project should be a
+    decision, not a surprise.
+    """
+    root = Path(directory)
+    if not root.is_dir():
+        raise ProjectError(f"{root} is not there, so there is nothing to export.")
+    items, total = [], 0
+    for path in sorted(root.rglob("*")):
+        if not path.is_file() or path.is_symlink():
+            continue
+        rel = path.relative_to(root)
+        if any(part in EXPORT_SKIP for part in rel.parts):
+            continue
+        if mode == "results":
+            top = rel.parts[0]
+            keep = (top in EXPORT_KEEP_DIRS
+                    or (len(rel.parts) == 1
+                        and (rel.name in EXPORT_KEEP_FILES
+                             or path.suffix.lower() in EXPORT_KEEP_SUFFIXES)))
+            if not keep:
+                continue
+        try:
+            total += path.stat().st_size
+        except OSError:
+            continue
+        items.append((path, rel))
+    return items, total
+
+
+def export_zip(state, project_id, dest_dir, mode="results", app_dir=None):
+    """Write the project to a .zip next to wherever the user asked.
+
+    Written to a file rather than held in memory for a download button: a
+    results export of a complete run is in the hundreds of megabytes and an
+    "everything" export is in the tens of gigabytes, and Streamlit's download
+    button keeps the whole payload in the server's RAM and then in the
+    browser's. The path is reported instead, which also means the zip is
+    still there after the tab is closed.
+    """
+    import zipfile
+
+    rec = get(state, project_id)
+    if rec is None:
+        raise ProjectError("That project is no longer in the list.")
+    src = Path(rec.get("directory", ""))
+    items, total = export_contents(src, mode)
+    if not items:
+        raise ProjectError(
+            "Nothing to export yet -- that project has no results or figures "
+            "in it." if mode == "results" else f"{src} is empty.")
+
+    dest_dir = validate_directory(dest_dir or src.parent)
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    space = free_space(dest_dir)
+    if space and space[0] < total * 1.1:
+        raise ProjectError(
+            f"The export is about {human_bytes(total)} and only "
+            f"{human_bytes(space[0])} is free at {dest_dir}. "
+            "Pick somewhere with more room.")
+
+    stamp = datetime.now().strftime("%Y%m%d-%H%M")
+    out = dest_dir / f"{slugify(rec.get('name', 'project'))}-{mode}-{stamp}.zip"
+    root_name = slugify(rec.get("name", "project"))
+    tmp = out.with_suffix(".zip.part")
+    try:
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED,
+                             compresslevel=6, allowZip64=True) as zf:
+            manifest = {
+                "project": rec.get("name"),
+                "exported": _now(),
+                "mode": mode,
+                "source_directory": str(src),
+                "steps_done": (rec.get("stage") or {}).get("done"),
+                "note": rec.get("note", ""),
+                "files": len(items),
+            }
+            zf.writestr(f"{root_name}/veda-export.json",
+                        json.dumps(manifest, indent=2))
+            for path, rel in items:
+                zf.write(path, f"{root_name}/{rel.as_posix()}")
+        os.replace(tmp, out)
+    except OSError as exc:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise ProjectError(f"Export failed: {exc}")
+    return out, len(items), total
+
+
+def search(records, query):
+    """Filter a project list by name, folder or note.
+
+    Matches every whitespace-separated word, in any order and anywhere in
+    those three fields, so "tau drive2" finds the tau project on the second
+    drive without the user remembering which came first in the name.
+    """
+    words = [w for w in str(query or "").lower().split() if w]
+    if not words:
+        return list(records)
+    out = []
+    for rec in records:
+        hay = " ".join(str(rec.get(k, "") or "").lower()
+                       for k in ("name", "directory", "note", "id"))
+        if all(w in hay for w in words):
+            out.append(rec)
+    return out
+
+
 def archive(state, project_id, archived=True, app_dir=None):
     rec = get(state, project_id)
     if rec is None:
@@ -663,6 +805,158 @@ def space_warning(directory):
     return (f"Only {human_bytes(free)} free on the disk holding this project "
             f"({human_bytes(total)} total). A step that runs out of space "
             f"part-way leaves a half-written result behind.")
+
+
+# --- where a folder actually lives ------------------------------------------
+# "290 GB free" is not useful on its own: on this machine /home, an external
+# USB disk and a mounted share all have different amounts of room, and the
+# whole point of choosing a project directory is to put it on the one that
+# has space. So every free-space figure is reported together with the mount
+# point it was measured on, and the device behind it.
+
+def mount_point(path):
+    """The filesystem a path belongs to, whether or not the path exists.
+
+    Walks up until a directory is a mount point, so /media/me/ONETOUCH/work
+    reports /media/me/ONETOUCH and not /.
+    """
+    p = Path(path).expanduser()
+    try:
+        p = p.resolve()
+    except OSError:
+        pass
+    while True:
+        try:
+            if os.path.ismount(p):
+                return p
+        except OSError:
+            pass
+        if p.parent == p:
+            return p
+        p = p.parent
+
+
+def device_for(mount):
+    """The device mounted there -- /dev/sda2, a share, or None.
+
+    Read from /proc/mounts rather than shelled out to `df`, which costs a
+    process on every page draw.
+    """
+    target = str(mount)
+    try:
+        with open("/proc/mounts", encoding="utf-8", errors="replace") as f:
+            rows = [line.split() for line in f]
+    except OSError:
+        return None
+    best = None
+    for row in rows:
+        if len(row) < 2:
+            continue
+        # /proc/mounts escapes spaces and a few other characters as octal.
+        point = row[1].replace("\\040", " ").replace("\\011", "\t")
+        if point == target:
+            best = row[0]          # later mounts shadow earlier ones
+    return best
+
+
+def space_info(path):
+    """Everything needed to say *where* the free space is, or None.
+
+    Keys: free, total, used, used_pct, mount, device, label, low.
+    `label` is what to show the user -- the mount point, except on the root
+    filesystem where the mount point ("/") says nothing, and the folder's own
+    location is more recognisable.
+    """
+    path = Path(path).expanduser()
+    probe = path
+    while not probe.exists() and probe.parent != probe:
+        probe = probe.parent
+    try:
+        usage = shutil.disk_usage(probe)
+    except OSError:
+        return None
+    mount = mount_point(probe)
+    device = device_for(mount)
+    label = str(mount)
+    if label == "/":
+        # Everything is "on /" there, which tells the user nothing. Name the
+        # first two levels of the path instead: /home/jrf-1, /opt, /srv.
+        parts = [p for p in str(probe).split("/") if p]
+        label = "/" + "/".join(parts[:2]) if parts else "/"
+    return {
+        "free": usage.free,
+        "total": usage.total,
+        "used": usage.total - usage.free,
+        "used_pct": int(round(100 * (usage.total - usage.free)
+                              / max(usage.total, 1))),
+        "mount": str(mount),
+        "device": device,
+        "label": label,
+        "low": usage.free < LOW_SPACE_BYTES,
+    }
+
+
+#: Places worth offering as a starting point in the folder browser. Removable
+#: disks and mounted shares are listed by what they are called, because that
+#: is how the user thinks of them -- "the ONETOUCH drive", not /media/jrf-1.
+def quick_locations(extra=()):
+    """[(label, Path)] of likely homes for a project's data."""
+    out = []
+    seen = set()
+
+    def add(label, p):
+        try:
+            p = Path(p).expanduser()
+        except Exception:
+            return
+        key = str(p)
+        if key in seen or not p.is_dir():
+            return
+        seen.add(key)
+        out.append((label, p))
+
+    for p in extra:
+        add(Path(p).name or str(p), p)
+    home = Path.home()
+    add("Home", home)
+    for name in ("Desktop", "Documents", "VEDA"):
+        add(name, home / name)
+    user = home.name
+    for root in (Path("/media") / user, Path("/run/media") / user,
+                 Path("/media"), Path("/mnt")):
+        try:
+            if not root.is_dir():
+                continue
+            for child in sorted(root.iterdir()):
+                if not child.is_dir() or child.name.startswith("."):
+                    continue
+                if child.name == user:
+                    continue   # /media/<user> itself: its children are listed
+                add(child.name, child)
+        except OSError:
+            continue
+    return out
+
+
+def subdirectories(path, limit=400):
+    """The folders inside `path`, sorted, hidden ones left out.
+
+    Returns (list_of_paths, error_message). An unreadable folder is a normal
+    thing to click on -- /root, a share that dropped -- so it comes back as a
+    message to show rather than an exception to handle at every call site.
+    """
+    p = Path(path).expanduser()
+    if not p.is_dir():
+        return [], f"{p} is not a folder."
+    try:
+        kids = sorted((c for c in p.iterdir()
+                       if c.is_dir() and not c.name.startswith(".")),
+                      key=lambda c: c.name.lower())
+    except PermissionError:
+        return [], f"No permission to look inside {p}."
+    except OSError as exc:
+        return [], f"Cannot read {p}: {exc}"
+    return kids[:limit], None
 
 
 # --- locking ----------------------------------------------------------------

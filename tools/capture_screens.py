@@ -364,10 +364,11 @@ def main():
 
         # --- home page, and each of its three panels ---------------------
         home = f"{args.url}/?view=home"
+        # In the order the home page shows them.
         panels = [
             (None, "01-home"),
-            ("Open a run", "02-home-open-a-run"),
-            ("Run Analysis", "03-home-run-analysis"),
+            ("New Run", "02-home-new-run"),
+            ("Open a Run", "03-home-open-a-run"),
             ("View Results", "04-home-view-results"),
         ]
         for click, name in panels:

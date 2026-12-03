@@ -14,6 +14,8 @@ import matplotlib.pyplot as plt
 from matplotlib_venn import venn2, venn3
 import subprocess
 
+import ui
+
 # --- Add src to path to import config ---
 SRC_DIR = Path(__file__).parent.parent.resolve()
 if str(SRC_DIR) not in sys.path:
@@ -117,8 +119,9 @@ def render_figure_downloads(fig, slug, width=800, height=600, key=None):
 
     try:
         html = fig.to_html(include_plotlyjs="cdn", full_html=True).encode("utf-8")
-        c1.download_button("⬇ HTML", html, file_name=f"{slug}.html",
+        c1.download_button("HTML", html, file_name=f"{slug}.html",
                            mime="text/html", key=f"dl_{key}_html",
+                           icon=":material/download:",
                            use_container_width=True)
     except Exception as exc:
         html = None
@@ -149,7 +152,8 @@ def render_figure_downloads(fig, slug, width=800, height=600, key=None):
             st.error(f"Could not save into the project: {exc}")
 
     if not kaleido_available():
-        c2.caption(f"📷 icon → {int(width)*PUB_SCALE}×{int(height)*PUB_SCALE} px PNG")
+        c2.caption(f"Camera icon in the figure toolbar: "
+               f"{int(width)*PUB_SCALE}\u00d7{int(height)*PUB_SCALE} px PNG")
         return
 
     if not c2.checkbox("PNG / SVG / PDF", key=f"img_{key}",
@@ -165,7 +169,7 @@ def render_figure_downloads(fig, slug, width=800, height=600, key=None):
         try:
             payload = pio.to_image(fig, format=ext, width=int(width),
                                    height=int(height), scale=PUB_SCALE)
-            col.download_button(f"⬇ {label}", payload,
+            col.download_button(label, payload, icon=":material/download:",
                                 file_name=f"{slug}_{EXPORT_DPI}dpi.{ext}",
                                 mime=mime, key=f"dl_{key}_{ext}",
                                 use_container_width=True)
@@ -471,7 +475,8 @@ def get_mock_data():
 # 2. DASHBOARD UI & VISUALIZATIONS
 # =============================================================================
 def render_dashboard():
-    st.title("🧬 IEL Pipeline: Immunoinformatics Dashboard")
+    st.markdown(ui.section_header("Immunoinformatics dashboard", "ui:dna"),
+                unsafe_allow_html=True)
 
     # Connect to the live pipeline output directory
     state = StateManager(_data())
@@ -483,7 +488,8 @@ def render_dashboard():
         return "N/A"
 
     # --- 1. The Statistical "Funnel" Header ---
-    st.markdown("### 📊 Pipeline Attrition Summary")
+    st.markdown(ui.section_header("Pipeline attrition summary", "ui:chart"),
+                unsafe_allow_html=True)
     cols = st.columns(5)
 
     cols[0].metric("Input Peptides", counts["Input"])
@@ -517,10 +523,11 @@ def render_dashboard():
     master_df = state.get_real_master_df()
     if master_df.empty:
         _, _, _, _, master_df = get_mock_data()
-        st.info("ℹ️ Showing mock data for the Candidate Matrix because real pipeline results are not yet available.")
+        st.info("Showing mock data for the Candidate Matrix because real pipeline results are not yet available.")
 
     # --- 2. Interactive Graphs ---
-    st.markdown("### 📈 Interactive Analytics")
+    st.markdown(ui.section_header("Interactive analytics", "ui:chart"),
+                unsafe_allow_html=True)
 
     tab1, tab2, tab3 = st.tabs(["Overview & Binding", "Protegenicity & Structure", "Safety & Final Candidates"])
 
@@ -565,7 +572,7 @@ def render_dashboard():
                 fig_heat.update_layout(margin=dict(l=0, r=0, t=30, b=0), height=max(400, len(hm_df) * 25))
                 st.plotly_chart(fig_heat, use_container_width=True)
             else:
-                st.info("ℹ️ MHC Prediction was skipped for this run.")
+                st.info("MHC Prediction was skipped for this run.")
 
     with tab2:
         colC, colD = st.columns(2)
@@ -583,7 +590,7 @@ def render_dashboard():
                 fig_sun.update_layout(margin=dict(l=0, r=0, t=30, b=0), height=400)
                 st.plotly_chart(fig_sun, use_container_width=True)
             else:
-                st.info("ℹ️ DeepTMHMM was skipped for this run.")
+                st.info("DeepTMHMM was skipped for this run.")
                 
         with colD:
             st.markdown("#### D. Protegenicity Distribution")
@@ -599,7 +606,7 @@ def render_dashboard():
                 fig_vio.update_layout(margin=dict(l=0, r=0, t=30, b=0), height=400)
                 st.plotly_chart(fig_vio, use_container_width=True)
             else:
-                st.info("ℹ️ Vaxign-ML was skipped for this run.")
+                st.info("Vaxign-ML was skipped for this run.")
 
     with tab3:
         colE, colF = st.columns(2)
@@ -622,7 +629,7 @@ def render_dashboard():
                 fig_safe.update_layout(margin=dict(l=0, r=0, t=30, b=0), height=max(400, len(num_df) * 25))
                 st.plotly_chart(fig_safe, use_container_width=True)
             else:
-                st.info("ℹ️ Safety or Cytokine predictive tools were skipped.")
+                st.info("Safety or Cytokine predictive tools were skipped.")
 
         with colF:
             st.markdown("#### F. The Candidate Matrix (All Results)")
@@ -651,7 +658,8 @@ def render_dashboard():
             st.plotly_chart(fig_scatter, use_container_width=True)
 
     st.divider()
-    st.markdown("### 📋 Final Candidate Data Table")
+    st.markdown(ui.section_header("Final candidate data table", "ui:list"),
+                unsafe_allow_html=True)
     st.dataframe(
         master_df.style.map(
             lambda x: 'color: #d62728; font-weight: bold;' if x == 'Toxic' else 'color: #2ca02c;', subset=['Safety_Status']
@@ -1050,16 +1058,18 @@ def _load_figure_data(_signature, counts):
 # =============================================================================
 def render_publication_figures():
     """Generate publication-quality figures for research papers."""
-    st.title("📊 Publication Figures Dashboard")
+    st.markdown(ui.section_header("Publication figures", "ui:chart"),
+                unsafe_allow_html=True)
     if kaleido_available():
         st.markdown(
-            "Each figure has its own **⬇ HTML** button and a **PNG / SVG / PDF** "
+            "Each figure has its own **HTML** button and a **PNG / SVG / PDF** "
             "checkbox, and exports at the Width/Height you set for it."
         )
     else:
         st.markdown(
-            "Each figure has its own **⬇ HTML** button, and the 📷 camera icon on "
-            f"a figure exports it as a PNG at {PUB_SCALE}× the Width/Height you "
+            "Each figure has its own **HTML** button, and the camera icon in "
+            f"a figure's own toolbar exports it as a PNG at {PUB_SCALE}\u00d7 the "
+            f"Width/Height you "
             "set for it (800×600 → 2400×1800 px, i.e. 300 DPI at 8×6 in). "
             "For PNG/SVG/PDF buttons instead, install kaleido into `veda-ui`."
         )

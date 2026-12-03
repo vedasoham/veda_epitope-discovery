@@ -133,6 +133,34 @@ ICONS = {
     "new":
         '<circle cx="12" cy="12" r="8.6"/><path d="M12 7.8v8.4"/>'
         '<path d="M7.8 12h8.4"/>',
+    # --- in-page section headers. Prefixed so a step label can never
+    # --- collide with one of these.
+    "ui:folder":
+        '<path d="M3.5 6.4a1.4 1.4 0 0 1 1.4-1.4h4.2l1.9 2.4h7.6a1.4 1.4 0 0 1 '
+        '1.4 1.4v9.4a1.4 1.4 0 0 1-1.4 1.4H4.9a1.4 1.4 0 0 1-1.4-1.4z"/>',
+    "ui:chart":
+        '<path d="M4 19.5h16"/><path d="M7.5 19.5v-6.2"/>'
+        '<path d="M12 19.5V6.5"/><path d="M16.5 19.5v-9"/>',
+    "ui:list":
+        '<path d="M8.5 6.5h11"/><path d="M8.5 12h11"/><path d="M8.5 17.5h11"/>'
+        '<circle cx="4.8" cy="6.5" r=".9"/><circle cx="4.8" cy="12" r=".9"/>'
+        '<circle cx="4.8" cy="17.5" r=".9"/>',
+    "ui:globe":
+        '<circle cx="12" cy="12" r="8.6"/><path d="M3.4 12h17.2"/>'
+        '<path d="M12 3.4c2.3 2.4 3.5 5.4 3.5 8.6s-1.2 6.2-3.5 8.6'
+        'c-2.3-2.4-3.5-5.4-3.5-8.6S9.7 5.8 12 3.4z"/>',
+    "ui:dna":
+        '<path d="M7 3.5c0 5.7 10 8.8 10 14.5"/>'
+        '<path d="M17 3.5c0 5.7-10 8.8-10 14.5"/>'
+        '<path d="M8.1 7.5h7.8"/><path d="M8.1 15.5h7.8"/>'
+        '<path d="M7 20.5h10"/>',
+    "ui:cluster":
+        '<rect x="3.6" y="3.6" width="7" height="7" rx="1.6"/>'
+        '<rect x="13.4" y="3.6" width="7" height="7" rx="1.6"/>'
+        '<rect x="3.6" y="13.4" width="7" height="7" rx="1.6"/>'
+        '<path d="M14.4 17h5.8"/><path d="M17.3 14.1v5.8"/>',
+    "ui:clock":
+        '<circle cx="12" cy="12" r="8.6"/><path d="M12 7.2V12l3.2 2"/>',
     "results":
         '<path d="M4.2 19.6h15.6"/><path d="M7.6 19.6V9.4"/>'
         '<path d="M12 19.6V4.8"/><path d="M16.4 19.6v-6.8"/>'
@@ -417,6 +445,53 @@ def theme_css():
 }}
 .veda-counters b {{ color: var(--veda-teal); font-weight: 700; }}
 
+/* ---------- in-page section header ----------
+   Replaces `st.markdown("#### \U0001F4C2 File Status")`. A markdown heading with an
+   emoji in front renders at whatever size and colour the browser's emoji
+   font feels like; this is the same drawing system as the sidebar, so a
+   section header matches the step icon above it. */
+.veda-section {{
+  display: flex; align-items: center; gap: 9px;
+  margin: 1.25rem 0 .55rem 0; padding-bottom: .3rem;
+  border-bottom: 1px solid var(--veda-line);
+}}
+.veda-section-icon {{
+  display: inline-flex; width: 22px; height: 22px; flex: 0 0 auto;
+  align-items: center; justify-content: center;
+}}
+.veda-section-text {{
+  font-size: .98rem; font-weight: 700; color: var(--veda-ink);
+  letter-spacing: -.1px;
+}}
+.veda-section-note {{ font-size: .74rem; color: var(--veda-muted); margin-left: auto; }}
+
+/* present / absent, for a file listing */
+.veda-pill {{
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: .68rem; font-weight: 700; letter-spacing: .3px;
+  border-radius: 999px; padding: 2px 9px; border: 1px solid transparent;
+}}
+.veda-pill.present {{ color: #00695c; background: #d7f2ec; border-color: #a9e0d5; }}
+.veda-pill.absent {{ color: #9a2b2b; background: #fdeaea; border-color: #f3c0c0; }}
+.veda-pill::before {{
+  content: ""; width: 6px; height: 6px; border-radius: 50%;
+  background: currentColor;
+}}
+.veda-fileline {{
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  font-size: .8rem; color: var(--veda-text); margin: 2px 0;
+}}
+.veda-fileline-label {{ font-weight: 650; color: var(--veda-ink); }}
+.veda-fileline-path {{
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: .72rem; color: var(--veda-muted);
+  background: #f5f9f9; border: 1px solid var(--veda-line);
+  border-radius: 5px; padding: 1px 6px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  max-width: 100%;
+}}
+.veda-fileline-size {{ font-size: .72rem; color: var(--veda-muted); }}
+
 /* ---------- step page header ---------- */
 .veda-steptitle {{
   display: flex; align-items: center; gap: 13px; margin-bottom: 2px;
@@ -443,45 +518,266 @@ def theme_css():
   border-radius: 999px; padding: 4px 11px;
 }}
 
-/* ---------- width and rhythm ----------
-   layout="wide" let every page stretch to the window, so on a 1600px screen
-   a line of body text ran the full width and the three home cards were
-   pulled into letterboxes. The column is capped and centred instead; wide
-   tables and the plotly figures still set their own width inside it. */
+/* ---------- width, and clearing Streamlit's own header ----------
+   Streamlit draws a 60px opaque bar at the top of the page, positioned over
+   the content rather than above it. The previous padding-top of 1.1rem put
+   the banner underneath it, which is why its top edge looked cut off. The
+   padding has to be at least that bar's height.
+
+   The width is proportional rather than a fixed column: the gutters are a
+   share of the window, so the page fills a wide screen and closes up on a
+   small one, with a guard at 100rem so a 4K monitor does not give a single
+   line of text a metre to run across. */
 .block-container {{
-  max-width: 1080px !important;
-  padding-top: 1.1rem !important;
+  max-width: min(100%, 100rem) !important;
+  padding-top: calc(3.75rem + .7rem) !important;
+  padding-left: clamp(1rem, 3.4vw, 4rem) !important;
+  padding-right: clamp(1rem, 3.4vw, 4rem) !important;
   padding-bottom: 3.5rem !important;
 }}
 
-/* The banner was 180px tall and repeated on all fifteen pages, pushing the
-   actual content below the fold on a laptop. Same design, less of it. */
+/* The banner scales with the window instead of sitting at one height: 180px
+   fixed pushed the actual content below the fold on a laptop, and 96px fixed
+   left a wide screen with a letterbox. */
 .main-header {{
-  min-height: 96px !important;
-  border-radius: 12px !important;
-  padding: 10px clamp(12px, 1.4vw, 22px) !important;
-  margin-bottom: 1.2rem !important;
-  box-shadow: 0 6px 16px -8px rgba(0, 121, 107, .45) !important;
+  min-height: clamp(88px, 7.2vw, 132px) !important;
+  border-radius: 14px !important;
+  padding: 12px clamp(14px, 1.6vw, 26px) !important;
+  margin-bottom: 1.3rem !important;
+  box-shadow: 0 8px 20px -10px rgba(0, 121, 107, .5) !important;
 }}
 .main-header h1 {{
-  font-size: clamp(.78rem, 1.35vw, 1.3rem) !important;
+  font-size: clamp(.8rem, 1.45vw, 1.5rem) !important;
   letter-spacing: .5px !important;
 }}
 .IEL-logo {{
-  font-size: clamp(1rem, 1.6vw, 1.6rem) !important;
-  letter-spacing: 3.5px !important;
-  margin-bottom: 1px !important;
+  font-size: clamp(1.05rem, 1.9vw, 2rem) !important;
+  letter-spacing: 4px !important;
+  margin-bottom: 2px !important;
 }}
 .institute-logo {{
-  width: clamp(44px, 4.2vw, 62px) !important;
-  height: clamp(44px, 4.2vw, 62px) !important;
+  width: clamp(46px, 4.8vw, 84px) !important;
+  height: clamp(46px, 4.8vw, 84px) !important;
   box-shadow: 0 2px 8px rgba(0,0,0,.35) !important;
 }}
 .right-logo {{
-  width: clamp(38px, 3.6vw, 54px) !important;
-  height: clamp(38px, 3.6vw, 54px) !important;
+  width: clamp(40px, 4.2vw, 74px) !important;
+  height: clamp(40px, 4.2vw, 74px) !important;
 }}
 .right-logo-container {{ gap: clamp(6px, .8vw, 12px) !important; }}
+
+/* ---------- activity log ----------
+   Every line here used to be a separate st.caption, so the labels and the
+   values wrapped independently and nothing lined up down the sidebar. One
+   grid: labels in a column of their own, values in a column of their own,
+   each value free to wrap under its own label and not under the next one. */
+.veda-log {{
+  border: 1px solid var(--veda-line);
+  border-radius: 10px;
+  background: linear-gradient(180deg, #f7fcfc, #ffffff);
+  padding: 9px 11px;
+  margin-bottom: 9px;
+}}
+.veda-log-row {{
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr);
+  gap: 3px 7px;
+  align-items: baseline;
+  padding: 3px 0;
+  border-bottom: 1px dashed rgba(15,61,58,.10);
+}}
+.veda-log-row:last-child {{ border-bottom: none; }}
+.veda-log-k {{
+  font-size: .58rem; font-weight: 700; letter-spacing: .7px;
+  text-transform: uppercase; color: var(--veda-muted);
+  white-space: nowrap;
+}}
+.veda-log-v {{
+  font-size: .66rem; color: var(--veda-ink); font-weight: 600;
+  min-width: 0; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis;
+}}
+/* A session id and a log path have no spaces to break at, so they get the
+   smaller face and are allowed to wrap mid-string rather than overflow. */
+.veda-log-v.mono {{
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: .575rem; font-weight: 500; color: var(--veda-teal);
+  white-space: normal; overflow-wrap: anywhere; line-height: 1.3;
+}}
+.veda-log-v.quiet {{ color: var(--veda-muted); font-weight: 500; }}
+.veda-log-v.warn {{ color: #b45309; }}
+.veda-log-badge {{
+  display: inline-block; border-radius: 999px; padding: 1px 7px;
+  font-size: .6rem; font-weight: 700;
+  color: var(--veda-teal); background: var(--veda-tint);
+  border: 1px solid rgba(0,172,193,.3);
+}}
+.veda-log-badge.zero {{
+  color: var(--veda-muted); background: #f1f5f5; border-color: var(--veda-line);
+}}
+.veda-log-badge.bad {{
+  color: #9a2b2b; background: #fdeaea; border-color: #f3c0c0;
+}}
+
+/* ---------- free space ----------
+   Grey caption text is exactly where the eye does not go, and the number was
+   the one thing worth reading before choosing a disk. */
+.veda-space {{
+  display: flex; align-items: center; gap: 9px;
+  border: 1px solid var(--veda-line);
+  border-left: 3px solid var(--veda-mid);
+  border-radius: 9px;
+  background: #f6fcfb;
+  padding: 7px 11px;
+  margin: 2px 0 4px 0;
+}}
+.veda-space.low {{ border-left-color: #e0922a; background: #fdf7ec; }}
+.veda-space.critical {{ border-left-color: #c23b3b; background: #fdf0f0; }}
+.veda-space-main {{ font-size: .86rem; color: var(--veda-text); line-height: 1.35; }}
+.veda-space-free {{ font-weight: 800; font-size: .95rem; color: #00796b; }}
+.veda-space.low .veda-space-free {{ color: #b4690e; }}
+.veda-space.critical .veda-space-free {{ color: #b02a2a; }}
+.veda-space-where {{
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-weight: 700; font-size: .83rem; color: var(--veda-ink);
+  background: #e9f5f4; border: 1px solid var(--veda-line);
+  border-radius: 5px; padding: 0 5px;
+}}
+.veda-space-sub {{
+  font-size: .68rem; color: var(--veda-muted); margin-top: 2px;
+}}
+.veda-space-gauge {{
+  flex: 0 0 74px; height: 6px; border-radius: 3px;
+  background: #e4edec; overflow: hidden; margin-left: auto;
+}}
+.veda-space-gauge > span {{
+  display: block; height: 100%;
+  background: linear-gradient(90deg, var(--veda-cyan), var(--veda-mid));
+}}
+.veda-space.low .veda-space-gauge > span {{ background: #e0922a; }}
+.veda-space.critical .veda-space-gauge > span {{ background: #c23b3b; }}
+
+/* ---------- folder browser ---------- */
+.veda-pick-head {{
+  font-size: .78rem; font-weight: 700; color: var(--veda-ink);
+  margin: 2px 0 6px 0;
+}}
+.veda-crumb {{
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: .72rem; color: var(--veda-teal); font-weight: 600;
+  background: #f1f8f8; border: 1px solid var(--veda-line);
+  border-radius: 7px; padding: 5px 9px; margin-bottom: 6px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}}
+/* The scrolling list of folders, and the row of quick places above it.
+
+   `src/app/css/styles.css` styles every `.stButton > button` in the app as an
+   uppercase teal gradient block -- right for an action, wrong for a list of
+   sixty folder names, so these two containers opt out. The hook is the
+   `st-key-...` class that `st.container(key=...)` writes into the DOM.
+
+   The selectors say `button`, not `.stButton > button`: a button given a
+   `help=` tooltip gets an extra wrapper element between the two, and the
+   child combinator then matches nothing. */
+[class*="st-key-vedafolders"] button {{
+  text-align: left !important;
+  justify-content: flex-start !important;
+  text-transform: none !important;
+  letter-spacing: 0 !important;
+  font-weight: 500 !important;
+  font-size: .78rem !important;
+  color: var(--veda-text) !important;
+  border: 1px solid transparent !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  padding: .2rem .5rem !important;
+  min-height: 0 !important;
+}}
+[class*="st-key-vedafolders"] button:hover {{
+  background: var(--veda-tint) !important;
+  border-color: rgba(0,172,193,.35) !important;
+  color: var(--veda-teal) !important;
+  transform: none !important;
+}}
+/* The label sits in a flex wrapper of Streamlit's own, which centres it. */
+[class*="st-key-vedafolders"] button > div {{
+  justify-content: flex-start !important;
+  width: 100% !important;
+}}
+[class*="st-key-vedafolders"] button p {{
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  text-align: left !important;
+}}
+[class*="st-key-vedaquick"] button {{
+  text-transform: none !important;
+  letter-spacing: 0 !important;
+  font-size: .74rem !important;
+  font-weight: 600 !important;
+  color: var(--veda-teal) !important;
+  background: #f4fbfb !important;
+  border: 1px solid var(--veda-line) !important;
+  box-shadow: none !important;
+  padding: .22rem .5rem !important;
+}}
+[class*="st-key-vedaquick"] button:hover {{
+  background: var(--veda-tint) !important;
+  border-color: var(--veda-cyan) !important;
+  transform: none !important;
+}}
+[class*="st-key-vedaquick"] button p {{
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}}
+.veda-dest {{
+  font-size: .76rem; color: var(--veda-muted); margin: 6px 0 2px 0;
+}}
+.veda-dest b {{
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--veda-ink); font-size: .78rem; font-weight: 700;
+}}
+/* the "add manually" link under the browser */
+/* "or add the path manually" and friends: a link, not a button. The
+   stylesheet above paints every button as a gradient block, so each of those
+   properties has to be undone by name. */
+.stButton > button[kind="tertiary"] {{
+  background: none !important; background-image: none !important;
+  box-shadow: none !important; border: none !important;
+  text-transform: none !important; letter-spacing: 0 !important;
+  font-size: .74rem !important; font-weight: 600 !important;
+  color: var(--veda-muted) !important;
+  padding: 0 !important; min-height: 0 !important;
+  text-decoration: underline dotted !important;
+}}
+.stButton > button[kind="tertiary"]:hover {{
+  color: var(--veda-teal) !important; background: none !important;
+  transform: none !important; box-shadow: none !important;
+}}
+
+/* Removing a project is the one action here that cannot be undone, so it
+   does not get the same confident teal as "Rename". */
+[class*="st-key-vedadanger"] button {{
+  background: #fff !important; background-image: none !important;
+  color: #b02a2a !important;
+  border: 1px solid #f0c3c3 !important;
+  box-shadow: none !important;
+}}
+[class*="st-key-vedadanger"] button:hover {{
+  background: #fdf0f0 !important; border-color: #d98787 !important;
+  color: #8f2020 !important; transform: none !important;
+}}
+
+/* a project's note, wherever the project is shown */
+.veda-note {{
+  font-size: .74rem; color: var(--veda-text); line-height: 1.4;
+  margin-top: 5px; padding-left: 8px;
+  border-left: 2px solid rgba(0,172,193,.4);
+}}
+.veda-runcard-note {{
+  font-size: .64rem; color: var(--veda-muted); line-height: 1.35;
+  margin-top: 6px; padding-left: 7px;
+  border-left: 2px solid rgba(0,172,193,.35);
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  overflow: hidden;
+}}
 
 /* Streamlit's own bordered container, themed to match */
 [data-testid="stVerticalBlockBorderWrapper"] {{
@@ -492,6 +788,100 @@ def theme_css():
 }}
 </style>
 """
+
+
+def home_width_css():
+    """The home page, narrowed.
+
+    The step pages want the window -- they hold tables with twenty columns.
+    The home page holds three cards and a list, and at 1500px those cards
+    become letterboxes. Only this page is narrowed, and by a proportion, so
+    it still closes up on a laptop.
+    """
+    return """
+<style>
+/* A share of the window, not a fixed column: it fills a laptop screen and
+   stops growing once the three cards are comfortable. Because the cap is in
+   rem and the floor is 100%, zooming in simply fills the window. */
+.block-container { max-width: clamp(20rem, 86vw, 80rem) !important; }
+</style>
+"""
+
+
+def space_line(info, prefix="", path_hint=None):
+    """Free space, said where it is.
+
+    `info` is `projects.space_info(...)`. A bare "290.3 GB free" does not
+    answer the question being asked at the moment it is shown -- which disk
+    should this project go on -- so the mount point and the device are part
+    of the sentence, and the number is the thing the eye lands on.
+    """
+    if not info:
+        return ('<div class="veda-space low"><div class="veda-space-main">'
+                'Cannot read the free space for that location.</div></div>')
+    free = runs_mod.human_bytes(info["free"])
+    total = runs_mod.human_bytes(info["total"])
+    cls = ""
+    if info.get("low"):
+        cls = " critical"
+    elif info["free"] < 20 * 1024 ** 3:
+        cls = " low"
+    where = _esc(path_hint or info["label"])
+    bits = [f'{_esc(info["device"])}' if info.get("device") else "",
+            f'{info["used_pct"]}% used of {total}']
+    if info.get("mount") and info["mount"] != info["label"]:
+        bits.insert(0, f'mounted at {_esc(info["mount"])}')
+    sub = " · ".join(b for b in bits if b)
+    return (
+        f'<div class="veda-space{cls}"><div>'
+        f'<div class="veda-space-main">{_esc(prefix)}'
+        f'<span class="veda-space-free">{_esc(free)} free</span> on '
+        f'<span class="veda-space-where">{where}</span></div>'
+        f'<div class="veda-space-sub">{sub}</div></div>'
+        f'<div class="veda-space-gauge"><span style="width:'
+        f'{min(100, max(2, info["used_pct"]))}%"></span></div></div>'
+    )
+
+
+def crumb(path):
+    return f'<div class="veda-crumb" title="{_esc(path)}">{_esc(path)}</div>'
+
+
+def destination_line(path, exists):
+    tail = ("exists already — its contents will be adopted"
+            if exists else "will be created")
+    return (f'<div class="veda-dest">Project folder: <b>{_esc(path)}</b> '
+            f'<span>({tail})</span></div>')
+
+
+def log_panel(rows):
+    """The activity log's facts as one aligned grid.
+
+    `rows` is [(label, value, css_class)]. Built as HTML rather than a stack
+    of st.caption calls because captions wrap as independent paragraphs: the
+    session id, the install date and the log folder each found their own left
+    edge, which is what made that panel look thrown together.
+    """
+    out = ['<div class="veda-log">']
+    for label, value, cls in rows:
+        klass = f"veda-log-v {cls}".strip()
+        out.append(
+            f'<div class="veda-log-row"><span class="veda-log-k">'
+            f'{_esc(label)}</span><span class="{klass}">{value}</span></div>')
+    out.append("</div>")
+    return "".join(out)
+
+
+def log_badge(text, kind=""):
+    """A count, for the value side of a log row. Pre-escaped: goes in raw."""
+    return f'<span class="veda-log-badge {kind}">{_esc(text)}</span>'
+
+
+def note_block(text, small=False):
+    if not str(text or "").strip():
+        return ""
+    cls = "veda-runcard-note" if small else "veda-note"
+    return f'<div class="{cls}">{_esc(text)}</div>'
 
 
 def step_styles(statuses):
@@ -590,19 +980,24 @@ def project_card(rec, warning=None):
         '</div>'
         f'<div class="veda-bar"><span style="width:{pct}%"></span></div>'
         f'<div class="veda-runcard-path" title="{_esc(directory)}">{_esc(directory)}</div>'
+        f'{note_block(rec.get("note"), small=True)}'
         f'{warn}</div>'
     )
 
 
 # --- home page -------------------------------------------------------------
 
+#: Order matters: this is the order they appear in, and the first one is the
+#: action a new user needs. "New Run" rather than "Run Analysis" because the
+#: button does not start an analysis -- it creates the project the analysis
+#: will then be run in.
 HOME_CARDS = [
-    ("open", "open", "Open a run",
-     "Continue a project that was started but not finished, at the step it "
-     "stopped on."),
-    ("new", "new", "Run Analysis",
+    ("new", "new", "New Run",
      "Name a new project and choose the folder its data lives in. Everything "
      "it produces is written there."),
+    ("open", "open", "Open a Run",
+     "Continue a project that was started but not finished, at the step it "
+     "stopped on."),
     ("results", "results", "View Results",
      "Go straight to the collected tables and publication figures of a "
      "project that already has output."),
@@ -685,6 +1080,7 @@ def project_row(rec):
         f'<div class="veda-runrow-path" title="{_esc(rec.get("directory",""))}">'
         f'{_esc(rec.get("directory",""))}</div>'
         f'<div class="veda-bar" style="margin-top:7px"><span style="width:{pct}%"></span></div>'
+        f'{note_block(rec.get("note"), small=True)}'
         '</div>'
         f'<span class="veda-chip {chip_cls}">{_esc(chip_text)}</span>'
         '</div>'
@@ -692,6 +1088,36 @@ def project_row(rec):
 
 
 # --- step pages ------------------------------------------------------------
+
+def section_header(text, icon="ui:folder", note=""):
+    """A heading inside a step page, drawn rather than typed as an emoji."""
+    tail = f'<span class="veda-section-note">{_esc(note)}</span>' if note else ""
+    return (
+        '<div class="veda-section">'
+        f'<span class="veda-section-icon">{svg(icon, TEAL, 20)}</span>'
+        f'<span class="veda-section-text">{_esc(text)}</span>{tail}</div>'
+    )
+
+
+def file_line(label, path, size=None, present=False):
+    """One row of a file listing: name, state, path, size.
+
+    Replaces a markdown line that said "Status: \u2705 Present". The pill takes
+    the theme's colours, which an emoji cannot, and the three fields line up
+    down the page instead of running together in one sentence.
+    """
+    pill = ('<span class="veda-pill present">present</span>' if present
+            else '<span class="veda-pill absent">missing</span>')
+    size_html = (f'<span class="veda-fileline-size">{_esc(size)}</span>'
+                 if size and present else "")
+    path_html = (f'<span class="veda-fileline-path" title="{_esc(path)}">'
+                 f'{_esc(path)}</span>' if path else "")
+    return (
+        '<div class="veda-fileline">'
+        f'<span class="veda-fileline-label">{_esc(label)}</span>'
+        f'{pill}{path_html}{size_html}</div>'
+    )
+
 
 def step_header(label, blurb, run=None):
     """A step page's title block: icon, name, one line of what it does."""
