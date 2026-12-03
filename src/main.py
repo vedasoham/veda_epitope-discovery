@@ -2861,10 +2861,15 @@ elif step == "5. DeepLoc2":
     
     can_proceed = not mhc_results_exist or filtered_files_exist
 
-    if mhc_results_exist and not filtered_files_exist:
-        st.info("MHC prediction results found. Please generate filtered peptide/protein sets before proceeding.")
-        
-        with st.expander("Generate Peptide & Protein Sets from MHC Results", expanded=True):
+    def render_mhc_filter_panel(title, expanded, button_label):
+        """The Step 5 generator. Shown whether or not the sets already exist.
+
+        It used to be reachable only while `inputs/` was empty, so a project
+        whose sets were built by an older version -- or with the wrong
+        options -- had no way back to this form; the sets had to be deleted
+        from the filesystem first, or rebuilt by hand outside the app.
+        """
+        with st.expander(title, expanded=expanded):
             binding_types = st.multiselect("1. Select Binding Types to Fetch", ['Strong Binders (SB)', 'Weak Binders (WB)', 'Non-Binders (NB)'], default=['Strong Binders (SB)', 'Weak Binders (WB)', 'Non-Binders (NB)'], key="mhc_filter_types")
             
             default_sources = [src for src, path in [('NetMHCpan', mhc1_res), ('NetMHCIIpan', mhc2_res)] if path.exists()]
@@ -2875,7 +2880,7 @@ elif step == "5. DeepLoc2":
             if use_promiscuity:
                 promiscuity_threshold = st.number_input("Minimum number of alleles a peptide must bind to:", min_value=2, value=2, step=1, key="mhc_filter_prom_thresh")
 
-            if st.button("Generate Filtered Files", key="mhc_filter_generate"):
+            if st.button(button_label, key="mhc_filter_generate"):
                 if not binding_types or not mhc_sources:
                     st.error("Please select at least one binding type and one MHC source.")
                 else:
@@ -2884,12 +2889,35 @@ elif step == "5. DeepLoc2":
                         if success:
                             st.session_state['mhc_filtered_files_generated'] = True
                             time.sleep(1); safe_rerun()
+
+    if mhc_results_exist and not filtered_files_exist:
+        st.info("MHC prediction results found. Please generate filtered peptide/protein sets before proceeding.")
+        render_mhc_filter_panel(
+            "Generate Peptide & Protein Sets from MHC Results",
+            expanded=True, button_label="Generate Filtered Files")
         
         if st.session_state.get('mhc_filtered_files_generated', False):
             can_proceed = True
             
     elif mhc_results_exist and filtered_files_exist:
         st.success("MHC filtered files already exist. Proceeding to DeepLoc2...")
+
+        # What is actually on disk, so a stale or wrongly-built set is
+        # visible rather than implied by "already exist".
+        _written = []
+        for _tag, _path in (("SB", sb_pep), ("WB", wb_pep), ("NB", nb_pep)):
+            if _path.exists():
+                _written.append(f"{_tag} {fasta.count_records(_path)}")
+        if _written:
+            _newest = max(p.stat().st_mtime for p in (sb_pep, wb_pep, nb_pep)
+                          if p.exists())
+            st.caption(
+                f"Peptides on disk: {', '.join(_written)} \u2014 written "
+                + datetime.datetime.fromtimestamp(_newest).strftime(
+                    "%d %b %Y, %H:%M"))
+        render_mhc_filter_panel(
+            "Rebuild peptide & protein sets", expanded=False,
+            button_label="Rebuild Filtered Files (overwrites the files above)")
         
         summary_file = INTERMEDIATE_DIR / "inputs" / "mhc_filtered_summary.csv"
         if summary_file.exists():
