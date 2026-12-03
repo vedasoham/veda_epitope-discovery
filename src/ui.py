@@ -366,9 +366,15 @@ def theme_css():
   max-width: 620px; margin: -.2rem auto 1.1rem auto;
   color: var(--veda-muted); font-size: .86rem; line-height: 1.5;
 }}
+/* A height in vh, so the three cards are a share of the window rather than
+   whatever their text happens to come to: on a tall screen the home page was
+   three short cards at the top and half a screen of white below them. */
 .veda-card {{
   text-align: center;
-  padding: 4px 6px 2px 6px;
+  padding: 10px 6px 4px 6px;
+  min-height: clamp(148px, 20vh, 290px);
+  display: flex; flex-direction: column;
+  align-items: center; justify-content: center;
 }}
 .veda-card-icon {{
   width: 46px; height: 46px; margin: 2px auto 11px auto;
@@ -382,9 +388,13 @@ def theme_css():
   font-size: .96rem; font-weight: 700; color: var(--veda-ink);
   margin-bottom: 5px;
 }}
+/* Now that the cards take a third of a wide window each, the two sentences
+   in them would otherwise run across 700px as a single line. The card grows
+   with the window; its sentence keeps a readable measure inside it. */
 .veda-card-body {{
   font-size: .79rem; color: var(--veda-muted); line-height: 1.45;
   min-height: 2.7rem;
+  max-width: 27rem; margin-left: auto; margin-right: auto;
 }}
 .veda-card-count {{
   display: inline-block; margin-bottom: 10px;
@@ -524,45 +534,53 @@ def theme_css():
    the banner underneath it, which is why its top edge looked cut off. The
    padding has to be at least that bar's height.
 
-   The width is proportional rather than a fixed column: the gutters are a
-   share of the window, so the page fills a wide screen and closes up on a
-   small one, with a guard at 100rem so a 4K monitor does not give a single
-   line of text a metre to run across. */
+   One width for every page in the app, home included. There was a second,
+   narrower rule for the home page; with it, the banner on the home page and
+   the banner on a step page were different sizes and sat at different
+   centres, which is the first thing you notice flicking between them.
+
+   No cap: the gutters are a percentage of the area left by the sidebar, so
+   the content keeps the same proportion of the window at every size and
+   zoom level instead of stopping dead at a fixed column. 2.2% a side leaves
+   roughly 86% of a 2560px window in use, and the 3.5rem ceiling only ever
+   applies past about 2800px, where a gutter in percent would start to look
+   like a margin. */
 .block-container {{
-  max-width: min(100%, 100rem) !important;
+  max-width: none !important;
+  width: 100% !important;
   padding-top: calc(3.75rem + .7rem) !important;
-  padding-left: clamp(1rem, 3.4vw, 4rem) !important;
-  padding-right: clamp(1rem, 3.4vw, 4rem) !important;
-  padding-bottom: 3.5rem !important;
+  padding-left: clamp(.7rem, 2.2%, 3.5rem) !important;
+  padding-right: clamp(.7rem, 2.2%, 3.5rem) !important;
+  padding-bottom: 2.2rem !important;
 }}
 
 /* The banner scales with the window instead of sitting at one height: 180px
    fixed pushed the actual content below the fold on a laptop, and 96px fixed
    left a wide screen with a letterbox. */
 .main-header {{
-  min-height: clamp(88px, 7.2vw, 132px) !important;
+  min-height: clamp(88px, 7.2vw, 172px) !important;
   border-radius: 14px !important;
   padding: 12px clamp(14px, 1.6vw, 26px) !important;
   margin-bottom: 1.3rem !important;
   box-shadow: 0 8px 20px -10px rgba(0, 121, 107, .5) !important;
 }}
 .main-header h1 {{
-  font-size: clamp(.8rem, 1.45vw, 1.5rem) !important;
+  font-size: clamp(.8rem, 1.45vw, 1.75rem) !important;
   letter-spacing: .5px !important;
 }}
 .IEL-logo {{
-  font-size: clamp(1.05rem, 1.9vw, 2rem) !important;
+  font-size: clamp(1.05rem, 1.9vw, 2.45rem) !important;
   letter-spacing: 4px !important;
   margin-bottom: 2px !important;
 }}
 .institute-logo {{
-  width: clamp(46px, 4.8vw, 84px) !important;
-  height: clamp(46px, 4.8vw, 84px) !important;
+  width: clamp(46px, 4.8vw, 108px) !important;
+  height: clamp(46px, 4.8vw, 108px) !important;
   box-shadow: 0 2px 8px rgba(0,0,0,.35) !important;
 }}
 .right-logo {{
-  width: clamp(40px, 4.2vw, 74px) !important;
-  height: clamp(40px, 4.2vw, 74px) !important;
+  width: clamp(40px, 4.2vw, 96px) !important;
+  height: clamp(40px, 4.2vw, 96px) !important;
 }}
 .right-logo-container {{ gap: clamp(6px, .8vw, 12px) !important; }}
 
@@ -786,24 +804,6 @@ def theme_css():
   background: #fff;
   box-shadow: var(--veda-shadow);
 }}
-</style>
-"""
-
-
-def home_width_css():
-    """The home page, narrowed.
-
-    The step pages want the window -- they hold tables with twenty columns.
-    The home page holds three cards and a list, and at 1500px those cards
-    become letterboxes. Only this page is narrowed, and by a proportion, so
-    it still closes up on a laptop.
-    """
-    return """
-<style>
-/* A share of the window, not a fixed column: it fills a laptop screen and
-   stops growing once the three cards are comfortable. Because the cap is in
-   rem and the floor is 100%, zooming in simply fills the window. */
-.block-container { max-width: clamp(20rem, 86vw, 80rem) !important; }
 </style>
 """
 

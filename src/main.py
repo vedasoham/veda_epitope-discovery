@@ -1684,11 +1684,6 @@ with st.sidebar:
 # run, so the fourteen step blocks below are never evaluated here -- they all
 # assume a project directory to read.
 if VIEW == "home":
-    # This page is three cards and a list. The step pages want the window --
-    # they hold tables twenty columns wide -- but here that width only turns
-    # the cards into letterboxes, so the home page narrows itself.
-    st.markdown(ui.home_width_css(), unsafe_allow_html=True)
-
     # Re-read the registry from disk and bring every cached stage back in line
     # with what is actually in each folder. Done on every draw of this page,
     # as asked: a progress bar that disagrees with the directory is worse than
@@ -1775,6 +1770,35 @@ if VIEW == "home":
                     safe_rerun()
 
     st.markdown("")
+
+    # --- recent runs -------------------------------------------------------
+    # With no panel open, this page was three cards and then half a screen of
+    # white. The list behind "Open a Run" is what the next click almost always
+    # is, so the most recent few are shown here rather than kept behind a
+    # button. Projects whose folder has gone are left out: they already have
+    # their own block at the top of the page, and it asks for an answer.
+    if _panel is None:
+        _recent = sorted(
+            [r for r in _visible if r not in _missing],
+            key=lambda r: str(r.get("last_opened") or r.get("created") or ""),
+            reverse=True)[:5]
+        if _recent:
+            st.markdown("#### Recent runs")
+            for _r in _recent:
+                with st.container(border=True):
+                    _rc1, _rc2 = st.columns([6, 1.1])
+                    with _rc1:
+                        st.markdown(ui.project_row(_r), unsafe_allow_html=True)
+                    with _rc2:
+                        if st.button("Open", key=f"veda_recent_{_r['id']}",
+                                     type="primary",
+                                     use_container_width=True):
+                            projects_mod.open_project(_r, None)
+                            st.session_state["veda_home_panel"] = None
+                            safe_rerun()
+            if len(_visible) > len(_recent):
+                st.caption(f"{len(_visible) - len(_recent)} more under "
+                           "**Open a Run**.")
 
     def _export_panel(rec, prefix):
         """Write the project out as a zip, to hand to someone else."""
