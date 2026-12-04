@@ -171,6 +171,36 @@ DEEPLOC_BIN = _resolve_bin("deeploc2", "deeploc2")
 # Scratch space for the DTU tools, which write large temporary files.
 TOOL_TMPDIR = Path(VEDA_PATHS.get("tmpdir") or (VEDA_HOME / "tmp"))
 
+
+def _resolve_tools_root():
+    """Where the licensed tool payloads actually live.
+
+    They are not in the repository -- resources/tools/.gitignore keeps them
+    out, because NetMHCpan, NetMHCIIpan and GibbsCluster are licensed per
+    user and must not be redistributed. The installer records the directory
+    it unpacked them into as `tools_dir`.
+
+    Until now these paths were built from PROJECT_ROOT instead, which meant
+    the tools were only ever found when the app ran out of the very checkout
+    the installer had been pointed at. Running a second checkout -- a branch,
+    a clone, a copy you are testing a change in -- silently had no tools at
+    all, while `veda paths` and `veda doctor` still reported them installed,
+    because those read the installer's record and this did not.
+
+    Honouring `tools_dir` is what the rest of this file already does for
+    interpreters and helper binaries; the fallback keeps a hand-made layout,
+    where the tools really do sit beside the code, working as before.
+    """
+    configured = VEDA_PATHS.get("tools_dir")
+    if configured and Path(configured).is_dir():
+        return Path(configured)
+    return PROJECT_ROOT / "resources/tools"
+
+
+#: Root of the tool payloads. See _resolve_tools_root for why this is not
+#: simply PROJECT_ROOT / "resources/tools".
+TOOLS_ROOT = _resolve_tools_root()
+
 # [Vaxign-ML]
 # The Docker image, as recorded by the installer (it pulls this same tag).
 # NOTE: backend/workers/vaxign_worker.py and backend/proteins.py each still
@@ -178,23 +208,23 @@ TOOL_TMPDIR = Path(VEDA_PATHS.get("tmpdir") or (VEDA_HOME / "tmp"))
 VAXIGN_IMAGE = (VEDA_PATHS.get("docker") or {}).get("vaxign_image") or "e4ong1031/vaxign-ml:latest"
 DOCKER_AVAILABLE = bool((VEDA_PATHS.get("docker") or {}).get("available", False))
 # Local installation paths
-VAXIGN_DIR = PROJECT_ROOT / "resources/tools/Vaxign-ML-docker"
+VAXIGN_DIR = TOOLS_ROOT / "Vaxign-ML-docker"
 VAXIGN_SCRIPT = VAXIGN_DIR / "VaxignML.sh"
 VAXIGN_PY = VAXIGN_DIR / "VaxignML.py"
 
 # [NetMHCpan]
 # Local installation paths
-NETMHCPAN_DIR = PROJECT_ROOT / "resources/tools/netMHCpan-4.2"
+NETMHCPAN_DIR = TOOLS_ROOT / "netMHCpan-4.2"
 NETMHCPAN_BIN = NETMHCPAN_DIR / "netMHCpan"
 
 # [NetMHCIIpan]
 # Local installation paths
-NETMHCIIPAN_DIR = PROJECT_ROOT / "resources/tools/netMHCIIpan-4.3"
+NETMHCIIPAN_DIR = TOOLS_ROOT / "netMHCIIpan-4.3"
 NETMHCIIPAN_BIN = NETMHCIIPAN_DIR / "Linux_x86_64/bin/NetMHCIIpan-4.3"
 
 # [GibbsCluster]
 # Local installation paths
-GIBBSCLUSTER_DIR = PROJECT_ROOT / "resources/tools/gibbscluster-2.0"
+GIBBSCLUSTER_DIR = TOOLS_ROOT / "gibbscluster-2.0"
 GIBBSCLUSTER_SCRIPT = GIBBSCLUSTER_DIR / "GibbsCluster-2.0e_SA.pl"
 
 # [Seq2Logo 2.2] Draws the motif logos for GibbsCluster's cores.
@@ -207,21 +237,21 @@ GIBBSCLUSTER_SCRIPT = GIBBSCLUSTER_DIR / "GibbsCluster-2.0e_SA.pl"
 # DeepTMHMM path, sys.executable would be veda-tmhmm, which has no numpy, and
 # Seq2Logo would fail on `import numpy` with nothing to suggest the
 # interpreter rather than the tool was wrong.
-SEQ2LOGO_DIR = PROJECT_ROOT / "resources/tools/seq2logo-2.2"
+SEQ2LOGO_DIR = TOOLS_ROOT / "seq2logo-2.2"
 SEQ2LOGO_SCRIPT = SEQ2LOGO_DIR / "Seq2Logo.py"
 SEQ2LOGO_PYTHON = TOOL_PYTHON
 
 # [AlgPred 2.0]
-ALGPRED_DIR = PROJECT_ROOT / "resources/tools/algpred2"
+ALGPRED_DIR = TOOLS_ROOT / "algpred2"
 ALGPRED_SCRIPT = ALGPRED_DIR / "algpred2.py"
 ALGPRED_PYTHON = TOOL_PYTHON
 
 # [ToxinPred 2.0]
-TOXINPRED_DIR = PROJECT_ROOT / "resources/tools/toxinpred2"
+TOXINPRED_DIR = TOOLS_ROOT / "toxinpred2"
 TOXINPRED_SCRIPT = TOXINPRED_DIR / "toxinpred2.py"
 
 # [IL2Pred]
-IL2PRED_DIR = PROJECT_ROOT / "resources/tools/il2pred-main"
+IL2PRED_DIR = TOOLS_ROOT / "il2pred-main"
 IL2PRED_SCRIPT = IL2PRED_DIR / "il2pred.py"
 
 # [IL4Pred 2.0]
@@ -239,7 +269,7 @@ IL2PRED_SCRIPT = IL2PRED_DIR / "il2pred.py"
 # and il4pred2.py reports it only as "ERROR: Feature generation failed", naming
 # neither the interpreter nor the real error. The worker therefore prepends
 # Path(IL4PRED_PYTHON).parent to PATH; see backend/workers/il4pred_worker.py.
-IL4PRED_DIR = PROJECT_ROOT / "resources/tools/il4pred2-main"
+IL4PRED_DIR = TOOLS_ROOT / "il4pred2-main"
 IL4PRED_SCRIPT = IL4PRED_DIR / "il4pred2.py"
 IL4PRED_PYTHON = TOOL_PYTHON
 
@@ -253,7 +283,7 @@ IL4PRED_MIN_LEN = 9
 IL4PRED_MAX_LEN = 22
 
 # [IFNEpitope]
-IFNEPITOPE_DIR = PROJECT_ROOT / "resources/tools/ifnepitope2-main"
+IFNEPITOPE_DIR = TOOLS_ROOT / "ifnepitope2-main"
 IFNEPITOPE_SCRIPT = IFNEPITOPE_DIR / "ifnepitope2.py"
 
 # [NetMHCpan Alleles]

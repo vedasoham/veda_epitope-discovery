@@ -32,6 +32,22 @@ done
 VEDA_APP_DIR=$(cd "$(dirname "$VEDA_SELF")" && pwd -P)
 VEDA_INSTALLER_DIR="$VEDA_APP_DIR/installer"
 VEDA_TOOLS_DIR="$VEDA_APP_DIR/resources/tools"
+VEDA_HOME=${VEDA_HOME:-$HOME/.veda}
+
+# The tool payloads are gitignored -- NetMHCpan and friends are licensed per
+# user -- so they are not necessarily inside this checkout. src/config.py
+# resolves them from the installer's `tools_dir`, falling back to the
+# checkout; do the same here, or doctor reports "not installed" for tools
+# the app is about to run quite happily.
+for _veda_pj in "${VEDA_PATHS:-}" "$VEDA_APP_DIR/veda_paths.json" \
+                "$VEDA_HOME/veda_paths.json"; do
+    [[ -n "$_veda_pj" && -f "$_veda_pj" ]] || continue
+    _veda_td=$(sed -n 's/.*"tools_dir"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \
+               "$_veda_pj" | head -1)
+    [[ -n "$_veda_td" && -d "$_veda_td" ]] && VEDA_TOOLS_DIR="$_veda_td"
+    break
+done
+unset _veda_pj _veda_td
 
 if [[ ! -d "$VEDA_INSTALLER_DIR/lib" ]]; then
     printf '\nFATAL: %s needs the installer/ directory next to it.\n' "$(basename "$VEDA_SELF")" >&2
@@ -40,7 +56,6 @@ if [[ ! -d "$VEDA_INSTALLER_DIR/lib" ]]; then
     exit 1
 fi
 
-VEDA_HOME=${VEDA_HOME:-$HOME/.veda}
 VEDA_MAMBA_ROOT="$VEDA_HOME/mamba"
 VEDA_MAMBA_BIN="$VEDA_HOME/bin/micromamba"
 VEDA_STATE="$VEDA_HOME/state"

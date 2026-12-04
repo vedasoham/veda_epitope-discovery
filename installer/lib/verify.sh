@@ -279,8 +279,17 @@ veda::_t_streamlit() {
 }
 
 veda::_t_paths_json() {
-    local f="$VEDA_APP_DIR/veda_paths.json"
-    [[ -f "$f" ]] || { echo "missing; run ./install.sh --only configure"; return 1; }
+    # Same search order as src/config.py: an explicit VEDA_PATHS, then the
+    # checkout, then $VEDA_HOME. Checking only the checkout reported the file
+    # missing whenever the app was run from a second clone, even though the
+    # app itself had just loaded it from $VEDA_HOME.
+    local f=""
+    local c
+    for c in "${VEDA_PATHS:-}" "$VEDA_APP_DIR/veda_paths.json" \
+             "${VEDA_HOME:-$HOME/.veda}/veda_paths.json"; do
+        [[ -n "$c" && -f "$c" ]] && { f="$c"; break; }
+    done
+    [[ -n "$f" ]] || { echo "missing; run ./install.sh --only configure"; return 1; }
     local py; py=$(env_python veda-ui)
     "$py" -I -c "
 import json,sys

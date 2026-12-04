@@ -150,3 +150,31 @@ def test_existing_records_keep_working(tmp_path):
     # the code that gets to decide they changed.
     assert entry["inputs"] == {"input_file": "/old/peptide.fasta"}
     assert entry["state"] == "completed"
+
+
+# --- where the licensed tools are found --------------------------------------
+
+def test_tools_root_prefers_the_installer_record(tmp_path, monkeypatch):
+    """The payloads are gitignored, so they are not in whichever checkout runs.
+
+    Building the paths from PROJECT_ROOT meant only the one checkout the
+    installer had been pointed at could run anything; a second clone found
+    no tools while `veda doctor` still called them installed.
+    """
+    recorded = tmp_path / "elsewhere" / "tools"
+    recorded.mkdir(parents=True)
+    monkeypatch.setattr(config, "VEDA_PATHS", {"tools_dir": str(recorded)})
+    assert config._resolve_tools_root() == recorded
+
+
+def test_tools_root_falls_back_to_the_checkout(monkeypatch):
+    """A hand-made layout really does keep the tools beside the code."""
+    monkeypatch.setattr(config, "VEDA_PATHS", {})
+    assert config._resolve_tools_root() == config.PROJECT_ROOT / "resources/tools"
+
+
+def test_a_stale_tools_dir_is_ignored(monkeypatch):
+    """Pointing at a directory that no longer exists must not win."""
+    monkeypatch.setattr(config, "VEDA_PATHS",
+                        {"tools_dir": "/nonexistent/veda/tools"})
+    assert config._resolve_tools_root() == config.PROJECT_ROOT / "resources/tools"
