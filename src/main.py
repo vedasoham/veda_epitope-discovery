@@ -893,6 +893,56 @@ def safe_upload_path(upload_dir, filename):
 
 
 
+def save_upload(uploaded_file, save_path):
+    """Put the chosen file in the project folder. True if it was written.
+
+    A file picked out of the project folder is already at its destination.
+    Writing it back would be a copy of a file onto itself -- harmless but
+    pointless, and across a network mount, slow.
+    """
+    same = getattr(uploaded_file, "is_same_file", None)
+    if same is not None and same(save_path):
+        return False
+    with open(save_path, "wb") as f:
+        f.write(uploaded_file.getbuffer())
+    return True
+
+
+def choose_input_file(kind, label, extensions, uploader_key):
+    """Let Step 1 take its input from the browser or from the project folder.
+
+    Uploading is still the default and is unchanged. The second route exists
+    because the file is often already where the project lives -- it was put
+    there deliberately, or the project folder is a mount on another machine
+    and the file was copied there once. st.file_uploader cannot open in that
+    folder: the browser's dialog does not let a page choose where it starts,
+    which is a rule of the browser's and not something this app can set. So
+    the alternative is a browser of our own, which does start there.
+
+    Returns something shaped like Streamlit's UploadedFile, or None.
+    """
+    where = st.radio(
+        "Where is the file?",
+        ["Upload from this computer", "Already in the project folder"],
+        horizontal=True, key=f"{kind}_source_where",
+        help="The project folder is "
+             f"`{PROJECT_PATH}`." if ACTIVE is not None else None)
+
+    if where == "Upload from this computer":
+        return st.file_uploader(label, type=extensions, key=uploader_key)
+
+    picked = widgets.file_picker(
+        f"veda_{kind}_file", start=PROJECT_PATH,
+        suffixes=tuple(f".{e}" for e in extensions),
+        prompt="The project folder, and anywhere else on this machine",
+        empty_note=f"No {'/'.join('.' + e for e in extensions)} files in "
+                   "this folder. Browse to another one, or upload instead.")
+    if picked is None:
+        return None
+    st.success(f"Using `{picked}`", icon=":material/check_circle:")
+    return uploads.LocalFile(picked)
+
+
 def render_log_viewer(log_file, *, running=False, failed=False,
                       title="Live Logs", tail_lines=50):
     """Render the tail of a tool's log file.
@@ -1894,7 +1944,9 @@ if step == "1. Upload & Filter":
     input_source = st.radio("Source Type:", ["FragPipe Output", "Protein FASTA"], horizontal=True)
 
     if input_source == "Protein FASTA":
-        uploaded_file = st.file_uploader("Upload Protein FASTA", type=["fasta", "fa"], key="fasta_uploader")
+        uploaded_file = choose_input_file(
+            "fasta", "Upload Protein FASTA", ["fasta", "fa"],
+            "fasta_uploader")
         if uploaded_file:
             if st.button("Process FASTA", use_container_width=True):
                 with st.spinner("Processing FASTA..."):
@@ -1908,7 +1960,7 @@ if step == "1. Upload & Filter":
                     veda_log.data_event("upload", dest=str(save_path),
                                         original_name=uploaded_file.name,
                                         bytes=getattr(uploaded_file, "size", None))
-                    with open(save_path, "wb") as f: f.write(uploaded_file.getbuffer())
+                    save_upload(uploaded_file, save_path)
                     
                     # Parse
                     df = parse_fasta_content(uploaded_file.getvalue())
@@ -1951,7 +2003,9 @@ if step == "1. Upload & Filter":
 
     else:
         # FragPipe Logic
-        uploaded_file = st.file_uploader("Upload FragPipe Output (TSV/Excel)", type=["tsv", "xlsx", "csv"], key="fragpipe_uploader")
+        uploaded_file = choose_input_file(
+            "fragpipe", "Upload FragPipe Output (TSV/Excel)",
+            ["tsv", "xlsx", "csv"], "fragpipe_uploader")
         
         # Species Selector
         species_labels = list(config.PipelineSettings.SPECIES_MAP.keys())
@@ -2013,8 +2067,7 @@ if step == "1. Upload & Filter":
                             veda_log.data_event("upload", dest=str(save_path),
                                                 original_name=uploaded_file.name,
                                                 bytes=getattr(uploaded_file, "size", None))
-                            with open(save_path, "wb") as f:
-                                f.write(uploaded_file.getbuffer())
+                            save_upload(uploaded_file, save_path)
                             
                             # Update Config
                             try:
@@ -2055,8 +2108,7 @@ if step == "1. Upload & Filter":
                         veda_log.data_event("upload", dest=str(save_path),
                                             original_name=uploaded_file.name,
                                             bytes=getattr(uploaded_file, "size", None))
-                        with open(save_path, "wb") as f:
-                            f.write(uploaded_file.getbuffer())
+                        save_upload(uploaded_file, save_path)
                         
                         output_fasta = PROJECT_PATH / "peptide.fasta"
                         # Use selected_keywords for filtering to match the pipeline context

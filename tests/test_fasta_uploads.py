@@ -225,3 +225,48 @@ def test_write_stream_creates_the_directory(tmp_path):
     from io import BytesIO
     uploads.write_stream(BytesIO(b"hello"), tmp_path / "new" / "f.txt")
     assert (tmp_path / "new" / "f.txt").read_bytes() == b"hello"
+
+
+# --- a file chosen from the project folder ----------------------------------
+
+def test_local_file_looks_like_an_uploaded_file(tmp_path):
+    """Step 1 reads .name, .size, .getvalue() and .getbuffer() off it."""
+    src = tmp_path / "TA_tau.xlsx"
+    src.write_bytes(b"spreadsheet bytes")
+
+    chosen = uploads.LocalFile(src)
+    assert chosen.name == "TA_tau.xlsx"
+    assert chosen.size == len(b"spreadsheet bytes")
+    assert chosen.getvalue() == b"spreadsheet bytes"
+    assert bytes(chosen.getbuffer()) == b"spreadsheet bytes"
+
+
+def test_the_contents_are_read_once(tmp_path):
+    """Each read of a file on a network mount is a trip across the link."""
+    src = tmp_path / "big.fasta"
+    src.write_bytes(b">A\nMKT\n")
+
+    chosen = uploads.LocalFile(src)
+    first = chosen.getvalue()
+    src.write_bytes(b"CHANGED ON DISK")
+    assert chosen.getvalue() is first
+
+
+def test_a_file_already_in_place_is_recognised(tmp_path):
+    src = tmp_path / "input.fasta"
+    src.write_bytes(b">A\nMKT\n")
+    chosen = uploads.LocalFile(src)
+
+    assert chosen.is_same_file(src)
+    assert chosen.is_same_file(tmp_path / "." / "input.fasta")
+    assert not chosen.is_same_file(tmp_path / "elsewhere.fasta")
+
+
+def test_is_same_file_survives_a_path_that_cannot_be_resolved(tmp_path):
+    chosen = uploads.LocalFile(tmp_path / "gone.fasta")
+    assert chosen.is_same_file("\0not-a-path") is False
+
+
+def test_size_of_a_missing_file_is_none_not_an_exception(tmp_path):
+    """A network mount can drop between choosing a file and reading it."""
+    assert uploads.LocalFile(tmp_path / "vanished").size is None

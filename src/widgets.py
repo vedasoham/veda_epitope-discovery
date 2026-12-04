@@ -61,6 +61,18 @@ def _browse(key, start):
     Returns the folder currently being looked at.
     """
     dir_key = _state(key, "dir", str(start))
+
+    # Follow `start` when it changes. The folder being looked at is kept in
+    # session state, which outlives a project: without this, opening a second
+    # project left the browser sitting in the first one's folder, because the
+    # state had been seeded once and never reconsidered. Only a change in
+    # `start` itself resets it -- browsing away from it does not, or every
+    # rerun would snap back.
+    origin_key = _state(key, "origin", str(start))
+    if st.session_state[origin_key] != str(start):
+        st.session_state[origin_key] = str(start)
+        st.session_state[dir_key] = str(start)
+
     current = Path(st.session_state[dir_key])
     if not current.is_dir():
         # The folder was deleted or a drive was unplugged between two clicks.
@@ -251,3 +263,60 @@ def _nearest_existing(path):
     while not path.exists() and path.parent != path:
         path = path.parent
     return path
+
+
+def file_picker(key, *, start, suffixes=(), prompt="Choose a file",
+                empty_note="No files of that kind in this folder."):
+    """Pick a file that is already on this machine. Returns a Path or None.
+
+    The companion to directory_picker, and the answer to a file that is
+    already where the project lives. st.file_uploader cannot help there: it
+    opens the browser's own dialog, which a page is not allowed to point at
+    a folder, and it works by reading the file into the browser and sending
+    it back -- which for a project on a network mount means pulling the file
+    across the link twice to put it where it already was.
+
+    `start` is the folder to open in, normally the project's own.
+    """
+    start = Path(start)
+    st.markdown(f'<div class="veda-pick-head">{ui._esc(prompt)}</div>',
+                unsafe_allow_html=True)
+
+    current = _browse(key, start)
+
+    wanted = tuple(s.lower() for s in suffixes)
+    try:
+        files = sorted(
+            (f for f in current.iterdir()
+             if f.is_file() and not f.name.startswith(".")
+             and (not wanted or f.suffix.lower() in wanted)),
+            key=lambda f: f.name.lower())
+    except OSError as exc:
+        st.warning(f"Cannot look inside {current}: {exc}",
+                   icon=":material/lock:")
+        return None
+
+    if not files:
+        st.caption(empty_note)
+        return None
+
+    def _label(i):
+        if i < 0:
+            return "Choose a file…"
+        f = files[i]
+        try:
+            size = f.stat().st_size
+        except OSError:
+            return f.name
+        unit = (f"{size / 1024:.0f} KB" if size < 1024 * 1024
+                else f"{size / (1024 * 1024):.1f} MB")
+        return f"{f.name}  ·  {unit}"
+
+    chosen_key = _state(key, "file", -1)
+    picked = st.selectbox(
+        "File", [-1] + list(range(len(files))), key=chosen_key,
+        format_func=_label, label_visibility="collapsed")
+
+    if picked is None or picked < 0:
+        return None
+    return files[picked]

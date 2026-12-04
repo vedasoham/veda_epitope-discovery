@@ -71,3 +71,49 @@ def write_stream(source, target, chunk_bytes=CHUNK_BYTES, progress=None):
             if progress:
                 progress(written)
     return written
+
+
+class LocalFile:
+    """A file already on disk, shaped like Streamlit's UploadedFile.
+
+    Step 1 reads `.name`, `.size`, `.getvalue()` and `.getbuffer()` off
+    whatever the uploader handed it. A file chosen out of the project's own
+    folder is the same thing without the round trip through the browser, so
+    it is presented the same way rather than making the step branch on where
+    the bytes came from.
+
+    The contents are read once, on first use, and kept -- the caller reads
+    them more than once (parse, then write), and for a file on a network
+    mount each read is a trip across the link.
+    """
+
+    __slots__ = ("path", "name", "_data")
+
+    def __init__(self, path):
+        self.path = Path(path)
+        self.name = self.path.name
+        self._data = None
+
+    @property
+    def size(self):
+        try:
+            return self.path.stat().st_size
+        except OSError:
+            return None
+
+    def getvalue(self):
+        if self._data is None:
+            self._data = self.path.read_bytes()
+        return self._data
+
+    def getbuffer(self):
+        return self.getvalue()
+
+    def is_same_file(self, other):
+        """True when writing to `other` would write onto this file itself."""
+        try:
+            return self.path.resolve() == Path(other).resolve()
+        except (OSError, RuntimeError, ValueError):
+            # ValueError: a name with a null byte in it, which never names
+            # this file and must not take the write path down with it.
+            return False
