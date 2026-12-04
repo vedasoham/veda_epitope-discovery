@@ -149,6 +149,16 @@ def directory_picker(key, *, mode="new", start=None, suggest_name="",
     manual_key = _state(key, "manual", False)
     typed_key = _state(key, "typed", "")
 
+    # Same rule, and the same answer, as the filter box in _browse(): once a
+    # widget has been drawn this run its key cannot be assigned to, and the
+    # "Use the browser instead" button sits below the box it clears. So that
+    # button leaves a note and the next run acts on it here, before the box
+    # exists. Clearing matters because the typed path takes precedence over
+    # the browser while it has anything in it -- a leftover value would
+    # quietly override the folder the user went back to pick.
+    if st.session_state.pop(f"{key}__clear_typed", False):
+        st.session_state[typed_key] = ""
+
     st.markdown(f'<div class="veda-pick-head">{ui._esc(prompt)}</div>',
                 unsafe_allow_html=True)
 
@@ -190,7 +200,7 @@ def directory_picker(key, *, mode="new", start=None, suggest_name="",
             if st.button("Use the browser instead", key=f"{key}_manual_off",
                          type="tertiary"):
                 st.session_state[manual_key] = False
-                st.session_state[typed_key] = ""
+                st.session_state[f"{key}__clear_typed"] = True
                 _rerun()
     else:
         if st.button(manual_label, key=f"{key}_manual_on", type="tertiary"):
