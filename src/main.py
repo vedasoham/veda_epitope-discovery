@@ -697,16 +697,15 @@ def _restore_session():
 
     Streamlit keeps session state per websocket connection, and a browser
     refresh opens a new one -- so a reload dropped the open project and
-    bounced the user back to the chooser, mid-run. Two things prevent that:
+    bounced the user back to the chooser, mid-run. The URL is what prevents
+    that: every navigation writes the project and step into it, so a refresh
+    carries them and the page comes back exactly as it was. It also makes a
+    step linkable, which Streamlit otherwise has no way to do: no bookmark,
+    no message to a colleague, no screenshot script.
 
-      * every navigation writes the project and step into the URL, so a
-        refresh carries them and the page comes back exactly as it was. It
-        also makes a step linkable, which Streamlit otherwise has no way to
-        do: no bookmark, no message to a colleague, no screenshot script.
-
-      * failing that -- a bare http://localhost:8501 typed fresh -- the
-        registry's `last_active` reopens the project that was in progress.
-        `?view=home` suppresses it, so Home is still reachable.
+    A bare http://localhost:8501 -- a fresh launch -- is left on Home. It
+    used to reopen the last active project here too, which meant starting
+    the app landed you inside a pipeline step you had not asked for.
 
     The URL is applied once per distinct parameter set. After that the
     sidebar owns the current step, or every rerun would snap back.
@@ -733,15 +732,20 @@ def _restore_session():
                     rec, step if step in projects_mod.STEP_LABELS else None)
                 return
 
-    # Nothing in the URL and nothing open yet: resume where the user was.
-    if (not view and projects_mod.active_record() is None
-            and not st.session_state.get("_veda_restored")):
-        st.session_state["_veda_restored"] = True
-        registry = projects_mod.app_state()
-        last = registry.get("last_active")
-        rec = projects_mod.get(registry, last) if last else None
-        if rec is not None and rec.get("status") != "archived":
-            projects_mod.open_project(rec)
+    # Nothing in the URL: stay on Home.
+    #
+    # This used to reopen the registry's `last_active` instead, which meant
+    # launching the app dropped you straight into a pipeline step -- for a
+    # run that was 5 of 12 done, step 6, with the project chooser never
+    # shown. Starting the app and opening a particular step are different
+    # intentions, and only the second one should pick a step.
+    #
+    # The restore that mid-run reloads actually depend on is the URL branch
+    # above: every navigation stamps ?p= and &step=, so a browser refresh
+    # still comes back exactly where it was. This fallback only ever fired
+    # for a bare URL -- a fresh launch -- which is the one case where Home
+    # is what was wanted. Home lists the recent runs, so resuming is a
+    # click, and `last_active` still drives that list's ordering.
 
 
 def _sync_url():
