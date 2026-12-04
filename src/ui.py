@@ -675,6 +675,46 @@ def theme_css():
 .veda-space.low .veda-space-gauge > span {{ background: #e0922a; }}
 .veda-space.critical .veda-space-gauge > span {{ background: #c23b3b; }}
 
+/* ---------- resource monitor ---------- */
+.veda-res {{
+  display: grid; gap: 8px; margin: 2px 0 2px 0;
+  grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
+}}
+.veda-res-tile {{
+  background: var(--veda-surface, #fff);
+  border: 1px solid var(--veda-line);
+  border-radius: 10px; padding: 8px 10px 9px 10px;
+}}
+.veda-res-label {{
+  font-size: .61rem; font-weight: 800; letter-spacing: .06em;
+  text-transform: uppercase; color: var(--veda-muted);
+}}
+.veda-res-value {{
+  font-size: 1.16rem; font-weight: 800; color: var(--veda-ink);
+  line-height: 1.25; margin-top: 1px; font-variant-numeric: tabular-nums;
+}}
+.veda-res-unit {{
+  font-size: .72rem; font-weight: 700; color: var(--veda-muted);
+  margin-left: 2px;
+}}
+.veda-res-bar {{
+  height: 5px; border-radius: 3px; background: #e4edec;
+  overflow: hidden; margin: 6px 0 4px 0;
+}}
+.veda-res-bar > span {{
+  display: block; height: 100%;
+  background: linear-gradient(90deg, var(--veda-cyan), var(--veda-mid));
+  transition: width .45s ease;
+}}
+.veda-res-tile.warn .veda-res-bar > span {{ background: #e0922a; }}
+.veda-res-tile.hot  .veda-res-bar > span {{ background: #c23b3b; }}
+.veda-res-tile.warn .veda-res-value {{ color: #b4690e; }}
+.veda-res-tile.hot  .veda-res-value {{ color: #b02a2a; }}
+.veda-res-sub {{
+  font-size: .64rem; color: var(--veda-muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}}
+
 /* ---------- folder browser ---------- */
 .veda-pick-head {{
   font-size: .78rem; font-weight: 700; color: var(--veda-ink);
@@ -1126,3 +1166,112 @@ def _esc(text):
     """
     return (str(text).replace("&", "&amp;").replace("<", "&lt;")
             .replace(">", "&gt;").replace('"', "&quot;"))
+
+
+# ---------- resource monitor ----------
+
+def _res_level(value, warn, hot):
+    """Severity of a reading, as a CSS class."""
+    if value is None:
+        return ""
+    if value >= hot:
+        return " hot"
+    if value >= warn:
+        return " warn"
+    return ""
+
+
+def _res_tile(label, value, unit="", fill=None, sub="", level=""):
+    """One tile: what it is, the number, how full, and the detail."""
+    width = 0.0 if fill is None else max(0.0, min(100.0, float(fill)))
+    unit_html = f'<span class="veda-res-unit">{_esc(unit)}</span>' if unit else ""
+    return (
+        f'<div class="veda-res-tile{level}">'
+        f'<div class="veda-res-label">{_esc(label)}</div>'
+        f'<div class="veda-res-value">{_esc(str(value))}{unit_html}</div>'
+        f'<div class="veda-res-bar"><span style="width:{width:.1f}%"></span></div>'
+        f'<div class="veda-res-sub">{_esc(sub)}</div>'
+        f'</div>')
+
+
+def resource_tiles(reading):
+    """The machine's state as a row of gauges.
+
+    This was four columns of bare st.metric numbers. A number on its own
+    does not answer the question the panel is open for -- is this machine
+    coping with what I just started -- because 62 means nothing without
+    knowing what is high. Each tile now carries its own scale as a bar, and
+    turns amber then red as it fills.
+
+    A sensor that is not there is left out rather than printed as "N/A": a
+    laptop with no GPU gained nothing from a tile saying so.
+    """
+    tiles = []
+
+    cpu = reading.get("cpu_pct")
+    cores = reading.get("cpu_count")
+    physical = reading.get("cpu_count_physical")
+    core_note = f"{cores} threads"
+    if physical and cores and physical != cores:
+        core_note = f"{cores} threads · {physical} cores"
+    tiles.append(_res_tile(
+        "CPU", f"{cpu:.0f}" if cpu is not None else "—", "%",
+        fill=cpu, sub=core_note, level=_res_level(cpu, 70, 90)))
+
+    mem = reading.get("memory") or {}
+    if mem.get("total_gb"):
+        tiles.append(_res_tile(
+            "Memory", f"{mem['used_gb']:.1f}", f"/ {mem['total_gb']:.0f} GB",
+            fill=mem.get("pct"), sub=f"{mem.get('pct', 0):.0f}% in use",
+            level=_res_level(mem.get("pct"), 80, 93)))
+
+    proc = reading.get("process") or {}
+    total_mb = proc.get("total_mb")
+    if total_mb is not None:
+        value = (f"{total_mb / 1024:.2f}", "GB") if total_mb >= 1024 \
+            else (f"{total_mb:.0f}", "MB")
+        share = None
+        if mem.get("total_gb"):
+            share = 100.0 * total_mb / (mem["total_gb"] * 1024)
+        children = proc.get("children_mb") or 0
+        tiles.append(_res_tile(
+            "VEDA", value[0], value[1], fill=share,
+            sub=f"{children:.0f} MB in tools" if children else "server only",
+            level=_res_level(share, 50, 75)))
+
+    temp = reading.get("temperature_c")
+    if temp is not None:
+        # 30 C is idle, 95 C is where a CPU throttles: that is the span the
+        # bar should show, not 0-100.
+        tiles.append(_res_tile(
+            "CPU temp", f"{temp:.0f}", "°C",
+            fill=(temp - 30.0) / 65.0 * 100.0,
+            sub="throttles near 95 °C",
+            level=_res_level(temp, 75, 88)))
+
+    disk = reading.get("disk")
+    if disk and disk.get("total_gb"):
+        tiles.append(_res_tile(
+            "Disk free", f"{disk['free_gb']:.0f}", "GB",
+            fill=disk.get("used_pct"),
+            sub=f"{disk.get('used_pct', 0):.0f}% of "
+                f"{disk['total_gb']:.0f} GB used",
+            level=_res_level(disk.get("used_pct"), 85, 95)))
+
+    gpu = reading.get("gpu")
+    if gpu:
+        util = gpu.get("util_pct")
+        tiles.append(_res_tile(
+            "GPU", f"{util:.0f}" if util is not None else "present",
+            "%" if util is not None else "",
+            fill=util, sub=gpu.get("name") or "",
+            level=_res_level(util, 75, 92)))
+        used, total = gpu.get("memory_used_mb"), gpu.get("memory_total_mb")
+        if used is not None and total:
+            tiles.append(_res_tile(
+                "VRAM", f"{used / 1024:.1f}", f"/ {total / 1024:.0f} GB",
+                fill=100.0 * used / total,
+                sub=f"{100.0 * used / total:.0f}% in use",
+                level=_res_level(100.0 * used / total, 85, 95)))
+
+    return f'<div class="veda-res">{"".join(tiles)}</div>'

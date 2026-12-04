@@ -136,46 +136,8 @@ MONITOR_INTERVAL = 2
 
 def _draw_resource_metrics(path=None):
     """One reading, drawn. Called by both the static and the live paths."""
-    reading = telemetry.sample(path=path)
-
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("CPU Cores", f"{reading['cpu_count']}")
-    c1.metric("CPU Usage", f"{reading['cpu_pct']:.0f}%")
-
-    mem = reading["memory"]
-    c2.metric("System RAM",
-              f"{mem['used_gb']:.1f} / {mem['total_gb']:.1f} GB")
-
-    proc = reading["process"]
-    total_mb = proc.get("total_mb")
-    if total_mb is None:
-        c2.metric("App RAM", "N/A")
-    elif total_mb > 1024:
-        c2.metric("App RAM", f"{total_mb / 1024:.2f} GB",
-                  help="This server and every tool process it started.")
-    else:
-        c2.metric("App RAM", f"{total_mb:.1f} MB",
-                  help="This server and every tool process it started.")
-
-    temp = reading["temperature_c"]
-    c3.metric("CPU Temp", f"{temp:.0f} °C" if temp is not None else "N/A")
-
-    disk = reading.get("disk")
-    if disk:
-        c3.metric("Disk free", f"{disk['free_gb']:.0f} GB",
-                  help=f"On {disk['path']}")
-
-    gpu = reading["gpu"]
-    if not gpu:
-        c4.metric("GPU", "Not found")
-    elif gpu.get("util_pct") is None:
-        c4.metric("GPU", gpu.get("name") or "Present")
-    else:
-        c4.metric("GPU", f"{gpu['util_pct']:.0f}%",
-                  help=gpu.get("name") or "")
-        used, total = gpu.get("memory_used_mb"), gpu.get("memory_total_mb")
-        if used is not None and total:
-            c4.metric("VRAM", f"{used / 1024:.1f} / {total / 1024:.1f} GB")
+    st.markdown(ui.resource_tiles(telemetry.sample(path=path)),
+                unsafe_allow_html=True)
 
 
 @st.fragment(run_every=MONITOR_INTERVAL)

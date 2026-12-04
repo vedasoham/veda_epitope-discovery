@@ -207,3 +207,84 @@ def test_each_image_is_cached_separately(monkeypatch):
     b = docker_probe.deeptmhmm_readiness("image/two")
     assert a is not b
     assert docker_probe.deeptmhmm_readiness("image/one") is a
+
+
+# --- how a reading is drawn -------------------------------------------------
+
+import ui
+
+
+def _reading(**over):
+    base = {
+        "cpu_pct": 20.0, "cpu_count": 16, "cpu_count_physical": 8,
+        "memory": {"used_gb": 8.0, "total_gb": 32.0, "pct": 25.0},
+        "process": {"app_mb": 200.0, "children_mb": 0.0, "total_mb": 200.0},
+        "temperature_c": 45.0, "gpu": None,
+    }
+    base.update(over)
+    return base
+
+
+def test_a_missing_sensor_is_left_out_rather_than_drawn_as_na():
+    """A laptop with no GPU gained nothing from a tile saying "Not found"."""
+    html = ui.resource_tiles(_reading(gpu=None, temperature_c=None))
+    assert "GPU" not in html
+    assert "CPU temp" not in html
+    assert "N/A" not in html
+    assert "CPU" in html and "Memory" in html
+
+
+def test_disk_only_appears_when_a_path_was_sampled():
+    assert "Disk free" not in ui.resource_tiles(_reading())
+    with_disk = ui.resource_tiles(_reading(
+        disk={"path": "/data", "free_gb": 100.0, "total_gb": 500.0,
+              "used_pct": 80.0}))
+    assert "Disk free" in with_disk
+
+
+def test_the_bar_width_is_the_reading():
+    html = ui.resource_tiles(_reading(cpu_pct=63.0))
+    assert 'width:63.0%' in html
+
+
+def test_severity_climbs_with_load():
+    assert "warn" not in ui.resource_tiles(_reading(cpu_pct=10.0))
+    assert "warn" in ui.resource_tiles(_reading(cpu_pct=75.0))
+    assert "hot" in ui.resource_tiles(_reading(cpu_pct=95.0))
+
+
+def test_temperature_is_scaled_to_the_range_a_cpu_lives_in():
+    """0-100 would put every idle reading at the far left and say nothing."""
+    html = ui.resource_tiles(_reading(temperature_c=62.5))
+    assert 'width:50.0%' in html            # 30 C .. 95 C, so 62.5 is halfway
+
+
+def test_a_bar_cannot_overflow_its_track():
+    hot = ui.resource_tiles(_reading(temperature_c=140.0))
+    assert 'width:100.0%' in hot
+    cold = ui.resource_tiles(_reading(temperature_c=5.0))
+    assert 'width:0.0%' in cold
+
+
+def test_app_memory_is_shown_against_the_machines_total():
+    html = ui.resource_tiles(_reading(
+        process={"app_mb": 2048.0, "children_mb": 1024.0, "total_mb": 3072.0}))
+    assert "VEDA" in html
+    assert "3.00" in html                   # GB, not 3072 MB
+    assert "1024 MB in tools" in html
+
+
+def test_a_reading_with_nothing_readable_still_renders():
+    bare = {"cpu_pct": None, "cpu_count": 1, "memory": {}, "process": {},
+            "temperature_c": None, "gpu": None}
+    html = ui.resource_tiles(bare)
+    assert html.startswith('<div class="veda-res">')
+    assert "—" in html
+
+
+def test_a_gpu_name_cannot_inject_markup():
+    html = ui.resource_tiles(_reading(
+        gpu={"present": True, "name": "<script>x</script>", "util_pct": 10.0,
+             "memory_used_mb": 1024.0, "memory_total_mb": 8192.0}))
+    assert "<script>" not in html
+    assert "&lt;script&gt;" in html
