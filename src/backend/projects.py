@@ -353,7 +353,28 @@ def validate_directory(directory, expect_existing=False):
     raw = str(directory or "").strip()
     if not raw:
         raise ProjectError("Give a folder for the project's data.")
-    path = Path(raw).expanduser()
+
+    # What a file manager shows in its address bar is a URI, and that is what
+    # gets copied. It cannot be opened -- every tool this app runs is a
+    # separate process that takes a filename -- but when the server is
+    # already mounted, the same folder does have a real path.
+    _m = _URI.match(raw)
+    _scheme = _m.group("scheme").lower() if _m else ""
+    if _scheme in MOUNTABLE_SCHEMES:
+        mounted = resolve_uri(raw)
+        if mounted is None:
+            raise ProjectError(
+                f"“{raw}” is a {_scheme.upper()} address, not a folder this "
+                f"machine can open, and {_scheme.upper()} is not mounted from "
+                "that server right now. Mount it first -- Connect to Server "
+                "in your file manager, or `sshfs user@host:/remote/path "
+                "/some/local/folder` in a terminal -- then choose the folder "
+                "it appears at. Mounted, it is an ordinary path and "
+                "everything here works on it.")
+        path = mounted
+    else:
+        path = Path(raw).expanduser()
+
     if not path.is_absolute():
         raise ProjectError(
             f"Use a full path starting with /, not “{raw}”. "
@@ -899,6 +920,157 @@ def space_info(path):
 #: Places worth offering as a starting point in the folder browser. Removable
 #: disks and mounted shares are listed by what they are called, because that
 #: is how the user thinks of them -- "the ONETOUCH drive", not /media/jrf-1.
+#: Filesystem types that mean "this folder is really on another machine".
+#: gvfsd-fuse is what a desktop "Connect to Server" produces; fuse.sshfs is
+#: what `sshfs` produces; the rest are the classic network mounts.
+REMOTE_FSTYPES = ("fuse.sshfs", "fuse.gvfsd-fuse", "fuse.rclone",
+                  "nfs", "nfs4", "cifs", "smbfs", "smb3")
+
+#: A desktop SFTP mount names itself like `sftp:host=10.0.0.5,user=bob`.
+_GVFS_NAME = re.compile(r"^(?P<scheme>[a-z0-9+.-]+):(?P<args>.*)$", re.I)
+
+#: `sftp://host/path`, and also the `sftp:/host/path` a file manager shows
+#: in its location bar, which is the form people copy.
+_URI = re.compile(r"^(?P<scheme>[a-z][a-z0-9+.-]*)://?(?P<rest>.*)$", re.I)
+
+#: Schemes that can be mounted and therefore might be resolvable to a path.
+MOUNTABLE_SCHEMES = ("sftp", "ssh", "scp", "smb", "cifs", "ftp", "nfs", "dav",
+                     "davs", "google-drive")
+
+
+def _gvfs_root():
+    return Path(f"/run/user/{os.getuid()}/gvfs")
+
+
+def _gvfs_label(name):
+    """Turn `sftp:host=10.0.0.5,user=bob` into `SFTP 10.0.0.5`."""
+    m = _GVFS_NAME.match(name)
+    if not m:
+        return name
+    args = dict(
+        part.split("=", 1) for part in m.group("args").split(",")
+        if "=" in part)
+    host = args.get("host") or args.get("server") or ""
+    scheme = m.group("scheme").upper()
+    return f"{scheme} {host}".strip() if host else scheme
+
+
+def remote_mounts():
+    """[(label, Path)] of folders that live on another machine.
+
+    Everything after this point in the pipeline opens files by path, so a
+    remote folder is only usable once something has mounted it and given it
+    a real one. This finds the mounts that already exist rather than trying
+    to make one.
+    """
+    out, seen = [], set()
+
+    def add(label, path):
+        path = Path(path)
+        if str(path) in seen:
+            return
+        seen.add(str(path))
+        out.append((label, path))
+
+    try:
+        with open("/proc/mounts", "r") as fh:
+            entries = [line.split() for line in fh]
+    except OSError:
+        entries = []
+
+    for parts in entries:
+        if len(parts) < 3 or parts[2] not in REMOTE_FSTYPES:
+            continue
+        # Mount points are escaped in /proc/mounts: a space is \040.
+        point = Path(parts[1].replace("\\040", " "))
+        if parts[2] == "fuse.gvfsd-fuse":
+            # One mount, many servers underneath it -- list those, not it.
+            try:
+                for child in sorted(point.iterdir()):
+                    if child.is_dir():
+                        add(_gvfs_label(child.name), child)
+            except OSError:
+                continue
+        else:
+            # parts[0] is the remote spec: cxbl@10.0.0.5:/home/cxbl/data
+            source = parts[0]
+            host = ""
+            if ":" in source:
+                host = source.split(":", 1)[0].rpartition("@")[2]
+            label = point.name or str(point)
+            add(f"{label} ({host})" if host else label, point)
+
+    # A desktop mount can appear under the gvfs directory without a separate
+    # /proc/mounts line of its own.
+    try:
+        for child in sorted(_gvfs_root().iterdir()):
+            if child.is_dir():
+                add(_gvfs_label(child.name), child)
+    except OSError:
+        pass
+
+    return out
+
+
+def remote_mount_for(path):
+    """The (label, mountpoint) this path sits on, if it is on another machine.
+
+    Used to warn before a run is pointed at one: the pipeline is not a few
+    big reads, it is thousands of small writes -- NetMHCpan alone writes a
+    file per batch per allele -- and over a network mount that is slow and,
+    if the link drops mid-run, fatal to it.
+    """
+    try:
+        target = Path(path).expanduser().resolve()
+    except (OSError, RuntimeError):
+        return None
+    best = None
+    for label, mount in remote_mounts():
+        try:
+            mount_resolved = mount.resolve()
+        except (OSError, RuntimeError):
+            mount_resolved = mount
+        if target == mount_resolved or mount_resolved in target.parents:
+            # Longest match wins, for a mount inside another mount.
+            if best is None or len(str(mount_resolved)) > len(str(best[1])):
+                best = (label, mount_resolved)
+    return best
+
+
+def resolve_uri(raw):
+    """Turn `sftp://host/path` into the mounted path, or return None.
+
+    People copy a location out of their file manager's address bar, which
+    shows a URI. It is not something that can be opened: the tools this app
+    runs are separate processes that take filenames. But when the desktop
+    has already mounted that server, the same folder does have a real path,
+    and this finds it.
+    """
+    text = str(raw or "").strip()
+    m = _URI.match(text)
+    if not m or m.group("scheme").lower() not in MOUNTABLE_SCHEMES:
+        return None
+
+    rest = m.group("rest")
+    hostpart, _, subpath = rest.partition("/")
+    host = hostpart.rpartition("@")[2].partition(":")[0]   # drop user@ and :port
+    if not host:
+        return None
+
+    scheme = m.group("scheme").lower()
+    for _, mount in remote_mounts():
+        name = mount.name
+        if f"host={host}" not in name:
+            continue
+        if scheme not in ("ssh", "scp") and not name.lower().startswith(scheme):
+            continue
+        candidate = mount / subpath if subpath else mount
+        if candidate.exists():
+            return candidate
+        return candidate          # may not exist yet; the caller says so
+    return None
+
+
 def quick_locations(extra=()):
     """[(label, Path)] of likely homes for a project's data."""
     out = []
@@ -935,6 +1107,13 @@ def quick_locations(extra=()):
                 add(child.name, child)
         except OSError:
             continue
+
+    # Folders on another machine. They come last because they are the slow
+    # ones, and because a mount that has dropped should not sit at the top
+    # of the list.
+    for label, mount in remote_mounts():
+        add(label, mount)
+
     return out
 
 

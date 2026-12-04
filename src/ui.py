@@ -726,25 +726,6 @@ def theme_css():
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   text-align: left !important;
 }}
-[class*="st-key-vedaquick"] button {{
-  text-transform: none !important;
-  letter-spacing: 0 !important;
-  font-size: .74rem !important;
-  font-weight: 600 !important;
-  color: var(--veda-teal) !important;
-  background: #f4fbfb !important;
-  border: 1px solid var(--veda-line) !important;
-  box-shadow: none !important;
-  padding: .22rem .5rem !important;
-}}
-[class*="st-key-vedaquick"] button:hover {{
-  background: var(--veda-tint) !important;
-  border-color: var(--veda-cyan) !important;
-  transform: none !important;
-}}
-[class*="st-key-vedaquick"] button p {{
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}}
 .veda-dest {{
   font-size: .76rem; color: var(--veda-muted); margin: 6px 0 2px 0;
 }}

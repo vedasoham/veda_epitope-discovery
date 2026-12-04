@@ -67,23 +67,38 @@ def _browse(key, start):
         current = Path.home()
         st.session_state[dir_key] = str(current)
 
+    # "Go to" is a dropdown, not a grid of buttons. The buttons were three to
+    # a row and capped at nine, which was fine for Home/Desktop/Documents and
+    # wrong as soon as a machine had several disks: every removable drive and
+    # every mounted network folder added another large block, and anything
+    # past the ninth was simply not offered. A list costs one line whatever
+    # is plugged in.
+    quick_key = _state(key, "quick", -1)
+    if st.session_state.pop(f"{key}__reset_quick", False):
+        # Put it back to the prompt, so the same place can be picked twice.
+        # Before the widget is drawn, for the reason given in _goto().
+        st.session_state[quick_key] = -1
+
     places = projects_mod.quick_locations()
     if places:
-        st.markdown('<div class="veda-pick-head">Go to</div>',
-                    unsafe_allow_html=True)
-        # Three per row: a removable disk's label can be long and these are
-        # buttons, not chips, so they cannot be allowed to wrap mid-word.
-        with st.container(key=f"vedaquick_{key}"):
-            for row_start in range(0, min(len(places), 9), 3):
-                cols = st.columns(3)
-                for col, (label, path) in zip(cols,
-                                              places[row_start:row_start + 3]):
-                    with col:
-                        if st.button(label, key=f"{key}_quick_{path}",
-                                     use_container_width=True,
-                                     help=str(path)):
-                            _goto(key, path)
-                            _rerun()
+        def _place_label(i):
+            if i < 0:
+                return "Go to a place…"
+            label, path = places[i]
+            return f"{label}  ·  {path}"
+
+        st.selectbox(
+            "Go to", [-1] + list(range(len(places))), key=quick_key,
+            format_func=_place_label, label_visibility="collapsed",
+            help="Home and Desktop, any disk or drive that is plugged in, "
+                 "and any network folder that is mounted.")
+        picked = st.session_state[quick_key]
+        if picked is not None and picked >= 0:
+            target = places[picked][1]
+            st.session_state[f"{key}__reset_quick"] = True
+            if str(target) != st.session_state[dir_key]:
+                _goto(key, target)
+            _rerun()
 
     st.markdown(ui.crumb(str(current)), unsafe_allow_html=True)
 
@@ -213,6 +228,15 @@ def directory_picker(key, *, mode="new", start=None, suggest_name="",
                     unsafe_allow_html=True)
         st.markdown(ui.space_line(projects_mod.space_info(chosen_str)),
                     unsafe_allow_html=True)
+        remote = projects_mod.remote_mount_for(chosen_str)
+        if remote:
+            st.info(
+                f"This folder is on **{remote[0]}**, not on this machine. "
+                "Good for keeping results somewhere with room; slower for "
+                "running in, because the pipeline writes thousands of small "
+                "files rather than a few big ones. If the connection drops "
+                "part-way, the step running at the time fails.",
+                icon=":material/cloud:")
         if mode == "new" and not os.access(
                 _nearest_existing(Path(chosen_str)), os.W_OK):
             st.warning(
