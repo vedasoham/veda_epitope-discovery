@@ -1480,17 +1480,117 @@ if VIEW == "home":
         # thing that can be done rather than showing two dead buttons.
         _panel = "new"
 
+    # --- editing and removing a run ---------------------------------------
+    # Both are offered on every row this page draws, so they are defined here,
+    # before the first one is drawn. They are dialogs rather than widgets in
+    # the row because removal needs an answer before it happens: an inline
+    # confirmation can be clicked past without being read, and until now the
+    # only way to either was an expander on a different page.
+
+    def _fresh_dialog(dialog, rec, *fields):
+        """Open a dialog with its fields back at the record's own values.
+
+        A widget's state outlives the dialog that drew it, so opening one a
+        second time would otherwise show whatever was typed the first time --
+        including a ticked "delete the folder" with the name already typed
+        under it, which would leave deletion one click away.
+        """
+        for _f in fields:
+            st.session_state.pop(f"veda_dlg_{_f}_{rec['id']}", None)
+        dialog(rec)
+
+    @st.dialog("Edit this run")
+    def _edit_dialog(rec):
+        st.caption(f"`{rec.get('directory', '')}`")
+        _dname = st.text_input("Name", value=rec.get("name", ""),
+                               key=f"veda_dlg_name_{rec['id']}")
+        _dnote = st.text_area(
+            "Notes", value=rec.get("note", ""), height=110,
+            key=f"veda_dlg_note_{rec['id']}",
+            placeholder="What this run is: the organism, the antigen, the "
+                        "question it was meant to answer.")
+        _e1, _e2 = st.columns(2)
+        with _e1:
+            if st.button("Save changes", type="primary",
+                         use_container_width=True,
+                         key=f"veda_dlg_save_{rec['id']}"):
+                try:
+                    if _dname.strip() != rec.get("name", ""):
+                        projects_mod.rename(REGISTRY, rec["id"], _dname)
+                    if _dnote != (rec.get("note") or ""):
+                        projects_mod.set_note(REGISTRY, rec["id"], _dnote)
+                    safe_rerun()
+                except projects_mod.ProjectError as _e:
+                    st.error(str(_e))
+        with _e2:
+            if st.button("Cancel", use_container_width=True,
+                         key=f"veda_dlg_cancel_{rec['id']}"):
+                safe_rerun()
+
+    @st.dialog("Remove this run?")
+    def _delete_dialog(rec):
+        _stage = rec.get("stage") or {}
+        st.markdown(f"#### {rec.get('name', '')}")
+        st.caption(f"`{rec.get('directory', '')}`")
+        if _stage.get("has_results"):
+            st.markdown("This run has finished results.")
+        _wipe = st.checkbox("Also delete the folder and everything in it",
+                            key=f"veda_dlg_wipe_{rec['id']}")
+        _typed = ""
+        if _wipe:
+            st.warning(
+                f"Every input, result and figure under "
+                f"`{rec.get('directory', '')}` is deleted. There is no undo "
+                f"and no copy kept anywhere else.", icon=":material/warning:")
+            _typed = st.text_input(
+                "Type the run's name to confirm", placeholder=rec.get("name", ""),
+                key=f"veda_dlg_confirm_{rec['id']}")
+        else:
+            st.caption(
+                "The folder stays where it is -- only this app's entry for it "
+                "goes away. You can list it again later by pointing a new run "
+                "at the same folder.")
+        _r1, _r2 = st.columns(2)
+        with _r1:
+            if st.button("Keep it", use_container_width=True,
+                         key=f"veda_dlg_keep_{rec['id']}"):
+                safe_rerun()
+        with _r2:
+            _dz = st.container(key=f"vedadanger_dlg_{rec['id']}")
+            if _dz.button("Remove", use_container_width=True,
+                          icon=":material/delete:",
+                          key=f"veda_dlg_del_{rec['id']}"):
+                if _wipe and _typed.strip() != rec.get("name", "").strip():
+                    st.error("The name typed does not match. Nothing removed.")
+                else:
+                    try:
+                        _gone = projects_mod.remove(REGISTRY, rec["id"],
+                                                    delete_files=_wipe)
+                        veda_log.event("project", "removed", project=rec["id"],
+                                       deleted_files=_gone)
+                        safe_rerun()
+                    except projects_mod.ProjectError as _e:
+                        st.error(str(_e))
+
     st.markdown(ui.home_lead(), unsafe_allow_html=True)
     st.markdown(ui.counters_line(REGISTRY), unsafe_allow_html=True)
 
     # --- projects whose data is no longer where they say -------------------
     # Shown before anything else: it is the only state the user must act on.
+    # Deliberately not a bordered white box like the three cards below -- it
+    # is a question, and it was being read as a fourth way in.
+    if _missing:
+        st.markdown('<div class="veda-attention">Needs attention</div>',
+                    unsafe_allow_html=True)
     for _m in _missing:
-        with st.container(border=True):
-            st.warning(
-                f"**{_m.get('name')}** had results, but nothing is at "
-                f"`{_m.get('directory')}` any more. If you moved the folder, "
-                f"point it at the new place.", icon=":material/folder_off:")
+        with st.container(border=True, key=f"vedaalert_{_m['id']}"):
+            st.markdown(
+                f'<div class="veda-alert-title">Folder missing: '
+                f'{_m.get("name")}</div><div class="veda-alert-body">'
+                f'This run had results, but nothing is at '
+                f'<code>{_m.get("directory")}</code> any more. If you moved '
+                f'the folder, point it at the new place.</div>',
+                unsafe_allow_html=True)
             _newdir = widgets.directory_picker(
                 f"veda_reloc_{_m['id']}", mode="existing",
                 start=Path(_m.get("directory", "")).parent
@@ -1515,6 +1615,9 @@ if VIEW == "home":
                              key=f"veda_relocdrop_{_m['id']}"):
                     projects_mod.remove(REGISTRY, _m["id"])
                     safe_rerun()
+
+    if _missing:
+        st.divider()
 
     # --- the three ways in -------------------------------------------------
     # Order and wording come from ui.HOME_CARDS: New Run first, because that
@@ -1559,7 +1662,8 @@ if VIEW == "home":
             st.markdown("#### Recent runs")
             for _r in _recent:
                 with st.container(border=True):
-                    _rc1, _rc2 = st.columns([6, 1.1])
+                    _rc1, _rc2, _rc3, _rc4 = st.columns(
+                        [5.4, 1.2, 1.1, 1.3], vertical_alignment="center")
                     with _rc1:
                         st.markdown(ui.project_row(_r), unsafe_allow_html=True)
                     with _rc2:
@@ -1569,6 +1673,20 @@ if VIEW == "home":
                             projects_mod.open_project(_r, None)
                             st.session_state["veda_home_panel"] = None
                             safe_rerun()
+                    with _rc3:
+                        if st.button("Edit", key=f"veda_recedit_{_r['id']}",
+                                     icon=":material/edit:",
+                                     use_container_width=True,
+                                     help="Change its name or notes"):
+                            _fresh_dialog(_edit_dialog, _r, "name", "note")
+                    with _rc4:
+                        _rd = st.container(key=f"vedadanger_rec_{_r['id']}")
+                        if _rd.button("Remove", key=f"veda_recdel_{_r['id']}",
+                                      icon=":material/delete:",
+                                      use_container_width=True,
+                                      help="Take this run off the list, and "
+                                           "optionally delete its folder"):
+                            _fresh_dialog(_delete_dialog, _r, "wipe", "confirm")
             if len(_visible) > len(_recent):
                 st.caption(f"{len(_visible) - len(_recent)} more under "
                            "**Open a Run**.")
@@ -1708,28 +1826,13 @@ if VIEW == "home":
                     safe_rerun()
 
             st.divider()
-            _wipe = st.checkbox(
-                f"Also delete the folder `{rec.get('directory','')}` and "
-                "everything in it",
-                key=f"{prefix}_wipe_{rec['id']}")
-            _typed = st.text_input(
-                f"Type the project name to confirm removal",
-                key=f"{prefix}_confirm_{rec['id']}",
-                placeholder=rec.get("name", ""))
+            # One removal path for the whole app: the dialog at the top of
+            # this page. It asks before it does anything, which an inline
+            # checkbox and a button in a row of other buttons did not.
             _danger = st.container(key=f"vedadanger_{prefix}_{rec['id']}")
             if _danger.button("Remove project", key=f"{prefix}_del_{rec['id']}",
                               icon=":material/delete:"):
-                if _typed.strip() != rec.get("name", "").strip():
-                    st.error("The name typed does not match. Nothing removed.")
-                else:
-                    try:
-                        _gone = projects_mod.remove(
-                            REGISTRY, rec["id"], delete_files=_wipe)
-                        veda_log.event("project", "removed", project=rec["id"],
-                                       deleted_files=_gone)
-                        safe_rerun()
-                    except projects_mod.ProjectError as _e:
-                        st.error(str(_e))
+                _fresh_dialog(_delete_dialog, rec, "wipe", "confirm")
 
     #: Above this many, a list stops being something you read and starts
     #: being something you search.

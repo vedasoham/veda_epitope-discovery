@@ -715,6 +715,37 @@ def theme_css():
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }}
 
+/* ---------- a run whose folder has gone ---------- */
+/* This block asks the user a question, and it used to sit directly above the
+   three cards wearing the same plain border -- so it read as a fourth card.
+   Amber, a rule down the left and an upper-case chip above the group put it
+   in the same visual language as the low-disk warning: something to deal
+   with, not somewhere to go. */
+.veda-attention {{
+  display: flex; align-items: center; gap: .45rem;
+  margin: .1rem 0 .5rem;
+  font-size: .72rem; font-weight: 800; letter-spacing: .09em;
+  text-transform: uppercase; color: #8a5a00;
+}}
+.veda-attention::before {{
+  content: ""; width: 7px; height: 7px; border-radius: 50%;
+  background: #d08c15; box-shadow: 0 0 0 3px rgba(208, 140, 21, .22);
+}}
+[class*="st-key-vedaalert"] {{
+  border: 1px solid #ecd3a2 !important;
+  border-left: 4px solid #d08c15 !important;
+  background: #fdf7ec !important;
+  border-radius: 10px !important;
+}}
+.veda-alert-title {{
+  font-size: .95rem; font-weight: 700; color: #7a4e00; margin-bottom: .15rem;
+}}
+.veda-alert-body {{ font-size: .86rem; color: var(--veda-text); line-height: 1.45; }}
+.veda-alert-body code {{
+  background: #f6e7cd !important; color: #6d4500 !important;
+  padding: 1px 5px; border-radius: 4px; font-size: .82rem;
+}}
+
 /* ---------- folder browser ---------- */
 .veda-pick-head {{
   font-size: .78rem; font-weight: 700; color: var(--veda-ink);
