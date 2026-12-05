@@ -16,6 +16,10 @@ from concurrent.futures import ThreadPoolExecutor
 import psutil
 import datetime
 import traceback
+import csv
+from dataclasses import dataclass
+from types import SimpleNamespace
+from typing import Callable, Optional
 
 # --- Imports ---
 import config
@@ -27,7 +31,7 @@ from backend import parsers
 from backend import results as tool_results
 from backend import veda_log
 from backend.services import (docker_probe, fasta, filtering,
-                              telemetry, uploads)
+                              tabular, telemetry, uploads)
 from backend.workers import vaxign_worker, deeploc_worker, gibbscluster_worker
 import dashboard
 import ui
@@ -991,6 +995,782 @@ def deeptmhmm_local_readiness():
     service with it, so this is no longer tied to a Streamlit session.
     """
     return tuple(docker_probe.deeptmhmm_readiness())
+
+# =============================================================================
+# Steps 6-12: seven tools, one layout
+# =============================================================================
+# These seven pages ask the same questions in the same order -- which file,
+# with what settings, is it running, what did it produce, what did it log --
+# and each used to answer them in its own copied hundred-odd lines. The copies
+# had drifted: three different wordings for a missing input, two column splits
+# under "Proceed", "Run Predictions" against "Run Vaxign-ML" against "2. Run
+# Predictions" as the heading, five private copies of the same csv-counting
+# loop each wrapped in a bare `except: pass`, and a result row that appeared
+# only after a run had already finished.
+#
+# A tool is now a ToolStep: data for what it shares with the others, and a
+# function for each thing that is really its own -- the parameter widgets, a
+# panel above the picker, what one of its result rows means. The layout lives
+# in render_tool_step() and therefore exists once.
+
+
+@dataclass(frozen=True)
+class ToolStep:
+    """One tool page: where its files are, and what sets it apart."""
+
+    key: str                  #: its name in project_data.json, and its folder
+    label: str                #: "8. AlgPred", as the sidebar writes it
+    blurb: str                #: the line under the title
+    tool: str                 #: what the buttons call it, e.g. "AlgPred 2.0"
+    choices: tuple            #: inputs to offer, best first
+    fallback: str             #: named as missing when none of those exist
+    runner: Callable          #: the function the background worker calls
+    result_rel: str           #: result file, under the tool's folder
+    log_rel: str              #: log file, under the tool's folder
+    next_step: str            #: where "Proceed" goes
+
+    subdir: str = ""                         #: folder name, when not `key`
+    input_label: str = "Select input peptides"
+    result_label: str = "Result CSV"
+    fasta_arg: str = "fasta_file"            #: the runner's name for the input
+    min_len: Optional[int] = None
+    max_len: Optional[int] = None
+    length_note: str = ""                    #: said when nothing is in range
+    filter_input: bool = True
+    extra_files: tuple = ()                  #: more File Status rows
+
+    #: (column, value, sentence, provenance key). The summary five of the
+    #: seven report is one count over the result CSV, so it is data here.
+    tally: Optional[tuple] = None
+
+    # Hooks. Each belongs to one or two tools; the plain ones pass none.
+    params: Optional[Callable] = None        #: (ctx) -> runner keyword arguments
+    prelude: Optional[Callable] = None       #: (ctx) -> None, above the picker
+    notice: Optional[Callable] = None        #: (ctx) -> None, under the picker
+    gate: Optional[Callable] = None          #: (ctx) -> why the run is held back
+    launch: Optional[Callable] = None        #: (ctx, fasta, kept, total) -> record
+    on_stop: Optional[Callable] = None       #: (ctx) -> None, after Stop
+    running_note: Optional[Callable] = None  #: (ctx) -> str
+    summarise: Optional[Callable] = None     #: (ctx) -> provenance parameters
+    on_results: Optional[Callable] = None    #: (ctx) -> None, below the summary
+
+
+def _step_input(spec):
+    """The input picker, which is the same control on all seven pages."""
+    present = [f for f in spec.choices
+               if (PROJECT_PATH / f).exists() or (INTERMEDIATE_DIR / f).exists()]
+    if present:
+        chosen = st.selectbox(spec.input_label, present, key=f"{spec.key}_input")
+        return INTERMEDIATE_DIR / chosen
+    return INTERMEDIATE_DIR / spec.fallback
+
+
+def _step_running(ctx):
+    """The in-progress view. Ends in a rerun, so nothing after it is reached."""
+    spec = ctx.spec
+    note = (spec.running_note(ctx) if spec.running_note
+            else f"{spec.tool} is running…")
+    st.info(note, icon=":material/hourglass_top:")
+    if st.button(f"Stop {spec.tool}", icon=":material/stop_circle:",
+                 key=f"{spec.key}_stop"):
+        ctx.stop.write_text("stop")
+        st.warning("Stop signal sent.")
+        if spec.on_stop:
+            spec.on_stop(ctx)
+    render_log_viewer(ctx.log, running=True)
+    time.sleep(2)
+    safe_rerun()
+
+
+def _step_run_button(ctx, kwargs, blocked):
+    """The Run button, and everything between pressing it and the worker."""
+    spec = ctx.spec
+    label = f"{'Re-run' if ctx.is_completed else 'Run'} {spec.tool}"
+    if st.button(label, icon=":material/play_arrow:", type="primary",
+                 key=f"{spec.key}_run", disabled=blocked is not None):
+        if spec.filter_input:
+            fasta_in, kept, total = filter_fasta_by_length(
+                ctx.input, ctx.work, min_len=ctx.min_len, max_len=ctx.max_len)
+            if not kept:
+                why = f" \u2014 {spec.length_note}" if spec.length_note else ""
+                st.error(f"None of the {total} sequences in "
+                         f"`{ctx.input.name}` can be used{why}. Pick a "
+                         "different input above.")
+                return
+            # Said once here rather than by two tools in two different ways:
+            # the number actually run is the number the result file will have.
+            if kept < total:
+                st.warning(f"Skipped {total - kept} of {total} sequences that "
+                           f"are outside the accepted length; running on the "
+                           f"remaining {kept}.")
+            st.caption(f"Running on {kept} of {total} sequences. "
+                       "Runtime scales with this count.")
+        else:
+            fasta_in, kept, total = ctx.input, None, None
+
+        record = {"input_file": str(fasta_in)}
+        if spec.launch:
+            record.update(spec.launch(ctx, fasta_in, kept, total) or {})
+        launch_background_worker(
+            ctx.status_file, ctx.stop, spec.runner,
+            record_as=spec.key, record_inputs=record,
+            **{spec.fasta_arg: fasta_in}, **kwargs)
+        safe_rerun()
+    if blocked:
+        st.caption(blocked)
+
+
+def _step_outcome(ctx):
+    """What the last run left behind: the summary, and the provenance entry."""
+    spec = ctx.spec
+    if ctx.is_completed:
+        st.markdown(ui.section_header("Results", "ui:chart"),
+                    unsafe_allow_html=True)
+        st.success(f"{spec.tool} finished.")
+        st.caption(f"Elapsed time: {ctx.elapsed} seconds{ctx.result_note}")
+        if not ctx.results.exists():
+            st.warning(f"The run reported success, but `{ctx.results.name}` is "
+                       "not where it should be.")
+            return
+        extra = {}
+        if spec.tally:
+            column, value, sentence, pkey = spec.tally
+            hits, total = tabular.count_rows_where(
+                ctx.results, column, value)
+            if hits is None:
+                st.warning(f"`{ctx.results.name}` is there but could not be "
+                           "read, so there is no summary of it.")
+            else:
+                st.info(f"**Result summary:** {sentence.format(n=hits, total=total)}",
+                        icon=":material/insights:")
+                extra = {pkey: hits}
+        elif spec.summarise:
+            extra = spec.summarise(ctx) or {}
+        config.record_run_finish(
+            PROJECT_PATH, spec.key,
+            outputs={"result_file": str(ctx.results)},
+            parameters={"elapsed_seconds": ctx.elapsed, **extra})
+        if spec.on_results:
+            spec.on_results(ctx)
+    elif ctx.status == "failed":
+        st.error(f"{spec.tool} failed. The log below says why.")
+    elif ctx.status == "stopped":
+        st.warning(f"The last {spec.tool} run was stopped.")
+
+
+def render_tool_step(spec):
+    """Draw one of steps 6-12."""
+    st.markdown(ui.step_header(spec.label, spec.blurb), unsafe_allow_html=True)
+
+    ctx = SimpleNamespace(spec=spec, result_note="",
+                          min_len=spec.min_len, max_len=spec.max_len)
+    ctx.work = INTERMEDIATE_DIR / (spec.subdir or spec.key)
+    ctx.log = ctx.work / spec.log_rel
+    ctx.status_file = ctx.work / "status.txt"
+    ctx.stop = ctx.work / "STOP"
+    ctx.status, ctx.is_running = worker_status(ctx.status_file)
+    ctx.is_completed = ctx.status.startswith("completed")
+    ctx.elapsed = ctx.status.split(":")[1] if ":" in ctx.status else "N/A"
+
+    # Anything that has to be settled before an input can be chosen: where
+    # DeepTMHMM runs, or building the safe-peptide file the cytokine tools eat.
+    if spec.prelude:
+        spec.prelude(ctx)
+
+    st.markdown(ui.section_header("Input", "ui:dna"), unsafe_allow_html=True)
+    ctx.input = _step_input(spec)
+    # Only Vaxign-ML names its result after its input, but the whole layout
+    # has to wait for the picker because of it.
+    ctx.results = ctx.work / spec.result_rel.format(stem=ctx.input.stem)
+    if spec.notice:
+        spec.notice(ctx)
+
+    st.markdown(ui.section_header("File Status", "ui:folder"),
+                unsafe_allow_html=True)
+    show_file_info("Input FASTA", ctx.input)
+    for label, rel in spec.extra_files:
+        path = INTERMEDIATE_DIR / rel
+        if path.exists():
+            show_file_info(label, path)
+    show_file_info("Output Dir", ctx.work)
+    # Shown whether or not it is there. A result row that appears only on
+    # success cannot tell you a run produced nothing.
+    show_file_info(spec.result_label, ctx.results)
+    show_file_info("Log File", ctx.log)
+
+    if not ctx.input.exists():
+        st.info(f"`{ctx.input.name}` is not in this project yet. Run an earlier "
+                "step to produce it, or choose another file above.",
+                icon=":material/info:")
+    else:
+        st.markdown(ui.section_header("Settings", "ui:sliders"),
+                    unsafe_allow_html=True)
+        kwargs = spec.params(ctx) if spec.params else {}
+        blocked = spec.gate(ctx) if spec.gate else None
+        ctx.work.mkdir(parents=True, exist_ok=True)
+        if ctx.is_running:
+            _step_running(ctx)
+        else:
+            _step_run_button(ctx, kwargs, blocked)
+        _step_outcome(ctx)
+
+    if not ctx.is_running:
+        render_log_viewer(ctx.log, running=False,
+                          failed=(ctx.status == "failed"))
+
+    st.divider()
+    _, _onward = st.columns([3, 2])
+    with _onward:
+        st.button(f"Proceed to {spec.next_step.split('. ', 1)[1]}",
+                  on_click=set_step, args=(spec.next_step,),
+                  use_container_width=True, icon=":material/arrow_forward:")
+
+
+# --- what each of the seven has that the others do not -----------------------
+
+#: Peptide inputs the cytokine and safety tools offer, best first. One list,
+#: because a tool that silently looks at a different set of files than its
+#: neighbour is how a run ends up scoring the wrong peptides.
+PEPTIDE_CHOICES = (
+    "inputs/safe_peptides.fasta", "inputs/vaxign_sb_peptides.fasta",
+    "inputs/vaxign_peptides.fasta", "inputs/SB_peptides.fasta",
+    "inputs/WB_peptides.fasta", "inputs/NB_peptides.fasta", "peptide.fasta",
+)
+#: The same, for the two tools that score whole proteins.
+PROTEIN_CHOICES = (
+    "inputs/deeploc_filtered_proteins.fasta", "inputs/safe_proteins.fasta",
+    "inputs/SB_proteins.fasta", "inputs/WB_proteins.fasta",
+    "inputs/NB_proteins.fasta", "master_proteins.fasta",
+)
+
+
+# --- step 6: DeepTMHMM -------------------------------------------------------
+
+def _tmhmm_prelude(ctx):
+    """Cloud or local -- the one decision DeepTMHMM has that the others lack.
+
+    Both modes run the same DTU/DeepTMHMM app and give the same predictions,
+    but they have opposite costs, and in cloud mode the sequences leave the
+    machine. That has to be said plainly rather than happen as a side effect
+    of pressing Run.
+    """
+    st.markdown(ui.section_header("Where to run", "ui:globe"),
+                unsafe_allow_html=True)
+
+    # While a job is in flight the radio must not imply the running job's
+    # mode, so read it back from the log the backend writes rather than from
+    # session state, which a browser refresh would silently reset.
+    ctx.logged_mode = None
+    if ctx.log.exists():
+        try:
+            head = ctx.log.read_text(errors="replace")[:4000]
+            if "DeepTMHMM (local Docker)" in head:
+                ctx.logged_mode = "local"
+            elif "DeepTMHMM (BioLib cloud)" in head:
+                ctx.logged_mode = "cloud"
+        except OSError:
+            pass
+    ctx.result_note = {"local": " · ran locally",
+                       "cloud": " · ran in the BioLib cloud"}.get(
+                           ctx.logged_mode, "")
+
+    mode_label = st.radio(
+        "Execution mode",
+        ["Cloud (BioLib servers)", "Local (Docker on this machine)"],
+        horizontal=True, key="tmhmm_mode", disabled=ctx.is_running,
+        help="Both modes run the same DTU/DeepTMHMM app and give the same "
+             "predictions. Cloud is far faster but uploads your sequences; "
+             "local keeps them here but is CPU-only and much slower, and the "
+             "first local run downloads a ~7.7 GB image.")
+    ctx.machine = "local" if "Local" in mode_label else "cloud"
+
+    with st.expander("How the two modes compare (measured on this project)"):
+        st.markdown(
+            "| | Cloud | Local |\n"
+            "|---|---|---|\n"
+            "| Sequences leave this machine | **Yes** | No |\n"
+            "| Data moved per run | ~1.4 KB down, <1 KB up | none |\n"
+            "| One-time download | none | **~7.7 GB** |\n"
+            "| Needs network every run | **Yes** | No (app metadata only) |\n"
+            "| Queue wait | 3-8 min typical | none |\n"
+            "| Prediction speed | fast (GPU-backed) | ~150x slower, CPU-only |\n"
+            "| Needs Docker | No | **Yes** |\n")
+        st.caption(
+            "Figures measured on this project, not estimated. Cloud transfers "
+            "kilobytes per run, so a slow connection barely affects it — the "
+            "queue wait is latency, not bandwidth. Local front-loads the whole "
+            "network cost into one image pull (~10 min at ~106 Mbps here, "
+            "~1.7 h on a 10 Mbps link) and then needs no per-run transfer. "
+            "Predictions were byte-identical between the two modes.")
+
+    ctx.docker_ok, reason, image_present, image_size = True, "", False, None
+    if ctx.machine == "cloud":
+        st.warning(
+            "**This mode sends your sequences to a third party.** The "
+            "selected FASTA is uploaded to BioLib's servers (`DTU/DeepTMHMM`) "
+            "and processed there. Do not use it for sequences you may not "
+            "share externally — switch to local mode instead.")
+        return
+    ctx.docker_ok, reason, image_present, image_size = deeptmhmm_local_readiness()
+    if not ctx.docker_ok:
+        st.error("Local mode needs a reachable Docker daemon, and this "
+                 f"machine has none: {reason}")
+        st.caption("Start Docker (or add your user to the `docker` group), "
+                   "or use cloud mode.")
+    elif image_present:
+        st.success("Local mode ready, and the DeepTMHMM app image is already "
+                   f"here{f' ({image_size})' if image_size else ''} — this "
+                   "run downloads nothing.")
+    else:
+        st.info(f"Local mode ready ({reason}). The app image is not on this "
+                "machine yet, so **this run will first download ~7.7 GB** and "
+                "needs roughly twice that free in Docker's storage directory "
+                "while it unpacks. Later runs reuse it.")
+    st.caption("Nothing but app metadata leaves this machine in local mode. "
+               "Prediction is CPU-only; allow a couple of hours for a large FASTA.")
+
+
+def _tmhmm_params(ctx):
+    return {"stop_file": ctx.stop, "machine": ctx.machine}
+
+
+def _tmhmm_gate(ctx):
+    """Consent is asked for only where there is something to consent to."""
+    if ctx.machine == "cloud":
+        agreed = st.checkbox(
+            "I understand these sequences will be uploaded to BioLib and "
+            "want to continue", key="tmhmm_cloud_consent")
+        return None if agreed else "Tick the box above to enable the run."
+    return None if ctx.docker_ok else \
+        "Docker is not available, so local mode cannot run."
+
+
+def _tmhmm_launch(ctx, fasta_in, kept, total):
+    # Cloud mode is the only path that sends sequence data off this machine,
+    # so it is recorded as a data event and not merely as a step start.
+    if ctx.machine == "cloud":
+        veda_log.data_event("cloud_submit", destination="BioLib DTU/DeepTMHMM",
+                            sequences=kept, source_file=str(ctx.input.name))
+    else:
+        veda_log.data_event("local_run", tool="DeepTMHMM", sequences=kept)
+    return {"sequences": kept}
+
+
+def _tmhmm_running_note(ctx):
+    if ctx.logged_mode == "local":
+        return ("DeepTMHMM is running locally. CPU-only prediction is slow; "
+                "a first run is also pulling a ~7.7 GB image.")
+    if ctx.logged_mode == "cloud":
+        return ("DeepTMHMM is running in the BioLib cloud. Queue waits of "
+                "several minutes are normal.")
+    return "DeepTMHMM is running."
+
+
+def _tmhmm_on_stop(ctx):
+    if ctx.logged_mode == "cloud":
+        st.caption("Note: this stops waiting locally. BioLib goes on running "
+                   "the remote job to completion.")
+
+
+def _tmhmm_summarise(ctx):
+    try:
+        frame = parsers.parse_deeptmhmm_results(ctx.results)
+    except Exception:                      # noqa: BLE001 - reported, not raised
+        st.warning("The result file is there but could not be parsed.")
+        return {}
+    spanning = (int(frame["Class"].isin(["TM", "SP+TM"]).sum())
+                if not frame.empty else 0)
+    st.info(f"**Result summary:** {spanning} of {len(frame)} proteins are "
+            "membrane-spanning.", icon=":material/insights:")
+    return {"proteins": len(frame), "membrane_spanning": spanning,
+            # from the log, not the radio: the radio may have been moved
+            # since this result was made.
+            "mode": ctx.logged_mode or "unknown"}
+
+
+def _tmhmm_on_results(ctx):
+    ui_logic.render_deeptmhmm_results(ctx.results)
+
+
+# --- step 7: Vaxign-ML -------------------------------------------------------
+
+def _vaxign_notice(ctx):
+    """Say which non-standard residues the run will rewrite, before it does."""
+    try:
+        found = set()
+        with open(ctx.input, encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                if not line.startswith(">"):
+                    found.update(set(line.upper()) & set("UBZJXO"))
+    except OSError:
+        return
+    if found:
+        st.warning(
+            f"**Sanitization notice:** `{ctx.input.name}` contains "
+            f"non-standard amino acids (**{', '.join(sorted(found))}**). They "
+            "are replaced with standard equivalents (U → C, X → A and "
+            "so on) during the run, which is what Vaxign-ML needs to accept "
+            "the file.")
+
+
+def _vaxign_params(ctx):
+    organism = st.radio("Organism type",
+                        ["Gram-positive Bacteria (gram+)",
+                         "Gram-negative Bacteria (gram-)", "Virus (virus)"],
+                        key="vaxign_organism")
+    password = st.text_input("Sudo password (for Docker permissions)",
+                             type="password", key="vaxign_sudo")
+    flag = {"Gram-positive": "g+",
+            "Gram-negative": "g-"}.get(organism.split(" ")[0], "virus")
+    return {"output_dir": ctx.work, "organism_type": flag,
+            "sudo_password": password or None, "progress_callback": None,
+            "log_file": ctx.log, "threads": 15}
+
+
+def _vaxign_extract_sb(protective):
+    """The SB peptides belonging to proteins Vaxign-ML called protective."""
+    sb_fasta = INTERMEDIATE_DIR / "inputs" / "SB_peptides.fasta"
+    out_fasta = INTERMEDIATE_DIR / "inputs" / "vaxign_sb_peptides.fasta"
+    st.markdown(ui.section_header(
+        "Extract SB peptides from protective antigens", "ui:dna"),
+        unsafe_allow_html=True)
+    st.caption("Proteins Vaxign-ML scored as protective, narrowed to the "
+               "peptides NetMHCpan called strong binders.")
+    if not protective:
+        st.warning("No proteins were predicted protective, so there is "
+                   "nothing to extract.")
+        return 0
+    st.write(f"Found {len(protective)} protective proteins.")
+
+    # header -> sequence, keeping the protein id out of `sp|P0DQD2|INLB_...`.
+    by_protein, headers = {}, {}
+    if sb_fasta.exists():
+        with open(sb_fasta, encoding="utf-8", errors="replace") as handle:
+            header = protein = None
+            for line in handle:
+                line = line.strip()
+                if line.startswith(">"):
+                    header = line[1:]
+                    parts = header.split("|")
+                    protein = parts[1] if len(parts) >= 2 else None
+                elif line and protein:
+                    by_protein[line] = protein
+                    headers[line] = header
+                    protein = None
+
+    kept = sorted(pep for pep, prot in by_protein.items() if prot in protective)
+    if not kept:
+        st.warning("None of the strong-binding peptides come from those "
+                   "proteins, so no file was written.")
+        return 0
+    with open(out_fasta, "w", encoding="utf-8") as handle:
+        for pep in kept:
+            handle.write(f">{headers.get(pep, f'peptide_{pep}')}\n{pep}\n")
+    st.success(f"Extracted {len(kept)} SB peptides from {len(protective)} "
+               f"protective proteins → `inputs/vaxign_sb_peptides.fasta`")
+    config.update_project_metadata(
+        PROJECT_PATH, "vaxign_sb_extraction",
+        inputs={"sb_peptides": str(sb_fasta)},
+        outputs={"extracted_peptides": str(out_fasta)},
+        parameters={"protective_proteins_count": len(protective),
+                    "extracted_peptides_count": len(kept)})
+    return len(kept)
+
+
+def _vaxign_summarise(ctx):
+    try:
+        frame = pd.read_csv(ctx.results, sep="\t")
+    except Exception as err:               # noqa: BLE001 - reported, not raised
+        st.error(f"The result file could not be read: {err}")
+        return {}
+    frame.columns = frame.columns.str.strip().str.lower()
+    if "prediction" not in frame.columns:
+        st.warning("The result file has no `prediction` column, so there is "
+                   "no summary of it.")
+        return {}
+    frame["prediction"] = pd.to_numeric(frame["prediction"],
+                                        errors="coerce").fillna(0)
+    protective = int((frame["prediction"] == 1).sum())
+    st.info(f"**Result summary:** {protective} of {len(frame)} candidates are "
+            "protective antigens.", icon=":material/insights:")
+    names = (frame[frame["prediction"] == 1]["sample"].tolist()
+             if "sample" in frame.columns else [])
+    st.divider()
+    _vaxign_extract_sb(names)
+    return {"protective_count": protective}
+
+
+# --- step 10: IL2Pred, and the safe-peptide file the cytokine tools share ----
+
+def _read_safe_ids(path, prediction, columns):
+    """Ids in a safety result whose prediction is the safe one."""
+    with open(path, encoding="utf-8", errors="replace") as handle:
+        reader = csv.DictReader(handle)
+        column = next((c for c in columns if c in (reader.fieldnames or [])),
+                      columns[-1])
+        return {row.get(column) for row in reader
+                if row.get("Prediction") == prediction}
+
+
+def _il2_prelude(ctx):
+    """Build the peptide file the three cytokine tools run on.
+
+    Only Step 10 offers it, because it is the first of the three -- but all
+    three list `inputs/safe_peptides.fasta` first in their picker.
+    """
+    with st.expander("Generate input peptides", expanded=True):
+        st.markdown("Cytokine prediction runs on the peptides that passed the "
+                    "**safety checks**: non-allergenic *and* non-toxic.")
+        alg = INTERMEDIATE_DIR / "algpred" / "algpred" / "algpred_results.csv"
+        tox = INTERMEDIATE_DIR / "toxinpred" / "toxinpred" / "toxinpred_results.csv"
+        out_peptides = INTERMEDIATE_DIR / "inputs" / "safe_peptides.fasta"
+        out_proteins = INTERMEDIATE_DIR / "inputs" / "safe_proteins.fasta"
+
+        ready = alg.exists() and tox.exists()
+        if not ready:
+            st.warning("AlgPred or ToxinPred results are missing. Run steps 8 "
+                       "and 9 first.")
+        if not st.button("Generate input FASTA from safety results",
+                         disabled=not ready, key="il2_generate"):
+            return
+        try:
+            safe = (_read_safe_ids(alg, "Non-Allergen", ("Subject", "ID"))
+                    & _read_safe_ids(tox, "Non-Toxin", ("ID", "Subject")))
+        except (OSError, csv.Error) as err:
+            st.error(f"The safety results could not be read: {err}")
+            return
+        if not safe:
+            st.error("No peptide was predicted both non-allergenic and "
+                     "non-toxic, so there is nothing to carry forward.")
+            return
+
+        sequences, source = {}, None
+        for candidate in ("inputs/vaxign_peptides.fasta",
+                          "inputs/vaxign_sb_peptides.fasta",
+                          "inputs/SB_peptides.fasta", "peptide.fasta"):
+            path = INTERMEDIATE_DIR / candidate
+            if not path.exists():
+                continue
+            with open(path, encoding="utf-8", errors="replace") as handle:
+                header = None
+                for line in handle:
+                    line = line.strip()
+                    if line.startswith(">"):
+                        header = line[1:]
+                    elif header:
+                        sequences[header] = line
+                        header = None
+            source = path
+            break
+        if source is None:
+            st.error("No peptide FASTA to take the sequences from.")
+            return
+
+        out_peptides.parent.mkdir(parents=True, exist_ok=True)
+        written = set()
+        with open(out_peptides, "w", encoding="utf-8") as handle:
+            for name in sorted(safe):
+                if name in sequences:
+                    handle.write(f">{name}\n{sequences[name]}\n")
+                    written.add(sequences[name])
+        st.success(f"Wrote `{out_peptides.name}` with {len(written)} safe peptides.")
+
+        # The proteins those peptides came from, for the tools that want whole
+        # sequences rather than epitopes.
+        protein_source = INTERMEDIATE_DIR / "inputs" / "SB_proteins.fasta"
+        if not protein_source.exists():
+            protein_source = INTERMEDIATE_DIR / "master_proteins.fasta"
+        if not (protein_source.exists() and written):
+            return
+        count = 0
+        with open(out_proteins, "w", encoding="utf-8") as out, \
+                open(protein_source, encoding="utf-8", errors="replace") as src:
+            header, chunks = None, []
+            def flush():
+                nonlocal count
+                body = "".join(chunks)
+                if header and any(pep in body for pep in written):
+                    out.write(f">{header}\n{body}\n")
+                    count += 1
+            for line in src:
+                line = line.strip()
+                if line.startswith(">"):
+                    flush()
+                    header, chunks = line[1:], []
+                else:
+                    chunks.append(line)
+            flush()
+        if count:
+            st.success(f"Wrote `{out_proteins.name}` with {count} proteins "
+                       "containing those peptides.")
+
+
+def _slider_params(*specs):
+    """Parameter widgets as data: one column each, in the order given."""
+    def draw(ctx):
+        values, columns = {}, st.columns(len(specs))
+        for column, spec in zip(columns, specs):
+            kind, name, label, rest = spec[0], spec[1], spec[2], spec[3:]
+            with column:
+                if kind == "slider":
+                    low, high, default = rest[0]
+                    values[name] = st.slider(
+                        label, low, high, default,
+                        key=f"{ctx.spec.key}_{name}",
+                        help=rest[1] if len(rest) > 1 else None)
+                else:
+                    options, labels = rest[0], rest[1]
+                    values[name] = st.selectbox(
+                        label, options, format_func=lambda v, m=labels: m[v],
+                        key=f"{ctx.spec.key}_{name}")
+        return values
+    return draw
+
+
+def _ifn_params(ctx):
+    values = _slider_params(
+        ("select", "job", "Job type", (1, 3), {1: "1: Predict", 3: "3: Scan"}),
+        ("select", "host", "Host", (1, 2), {1: "Human", 2: "Mouse"}),
+        ("slider", "threshold", "Threshold", (0.0, 1.0, 0.50)),
+    )(ctx)
+    window = 8
+    if values["job"] == 3:
+        window = st.slider("Window length (scan mode)", 8, 20, 8,
+                           key="ifnepitope_window")
+    values["window"] = window
+    # IFNEpitope cannot score anything shorter than its window, so the
+    # length filter follows the slider rather than a fixed number.
+    ctx.min_len = window
+    return values
+
+
+def _il4_notice(ctx):
+    st.caption(
+        f"IL4Pred only accepts peptides of {config.IL4PRED_MIN_LEN}-"
+        f"{config.IL4PRED_MAX_LEN} amino acids, and rejects the whole file if "
+        "one falls outside that. Anything out of range is dropped before the "
+        "run, and the counts below report what was kept.")
+
+
+def _il4_on_results(ctx):
+    ui_logic.render_il4pred_results(ctx.results)
+
+
+#: The seven tool pages, keyed by the label the sidebar uses.
+TOOL_STEPS = {spec.label: spec for spec in (
+    ToolStep(
+        key="deeptmhmm", label="6. DeepTMHMM", tool="DeepTMHMM",
+        blurb="Predicts transmembrane regions and signal peptides.",
+        choices=PROTEIN_CHOICES, fallback="master_proteins.fasta",
+        input_label="Select input proteins",
+        runner=pipeline.run_deeptmhmm,
+        result_rel="deeptmhmm/result.json", log_rel="deeptmhmm/deeptmhmm.log",
+        result_label="Result JSON", next_step="7. Vaxign-ML",
+        prelude=_tmhmm_prelude, params=_tmhmm_params, gate=_tmhmm_gate,
+        launch=_tmhmm_launch, running_note=_tmhmm_running_note,
+        on_stop=_tmhmm_on_stop, summarise=_tmhmm_summarise,
+        on_results=_tmhmm_on_results,
+    ),
+    ToolStep(
+        key="vaxign_ml", label="7. Vaxign-ML", tool="Vaxign-ML",
+        blurb="Scores candidate proteins for protective antigenicity.",
+        choices=PROTEIN_CHOICES, fallback="master_proteins.fasta",
+        input_label="Select input proteins",
+        runner=vaxign_worker.run, subdir="vaxign", fasta_arg="fasta_path",
+        # Vaxign-ML names its output after its input, and takes whole
+        # proteins, so the length filter the other six use does not apply.
+        result_rel="{stem}.result.tsv", log_rel="vaxign.log",
+        result_label="Result TSV", filter_input=False,
+        next_step="8. AlgPred",
+        notice=_vaxign_notice, params=_vaxign_params,
+        summarise=_vaxign_summarise,
+    ),
+    ToolStep(
+        key="algpred", label="8. AlgPred", tool="AlgPred 2.0",
+        blurb="Flags candidates that are likely allergens.",
+        choices=PEPTIDE_CHOICES, fallback="inputs/vaxign_sb_peptides.fasta",
+        runner=pipeline.run_algpred,
+        result_rel="algpred/algpred_results.csv",
+        log_rel="algpred/algpred.log", next_step="9. ToxinPred",
+        min_len=5, length_note="AlgPred needs at least 5 amino acids",
+        params=_slider_params(
+            ("slider", "threshold", "Threshold", (0.1, 1.0, 0.3),
+             "Higher is more specific."),
+            ("select", "model", "Model", (2, 1),
+             {2: "Hybrid (BLAST+ARPs)", 1: "AAC (fast)"})),
+        tally=("Prediction", "Non-Allergen",
+               "{n} of {total} peptides are non-allergenic.", "safe_count"),
+    ),
+    ToolStep(
+        key="toxinpred", label="9. ToxinPred", tool="ToxinPred 2.0",
+        blurb="Flags candidates that are likely toxic.",
+        choices=PEPTIDE_CHOICES, fallback="inputs/vaxign_peptides.fasta",
+        runner=pipeline.run_toxinpred,
+        result_rel="toxinpred/toxinpred_results.csv",
+        log_rel="toxinpred/toxinpred.log", next_step="10. IL2Pred",
+        min_len=4, length_note="ToxinPred needs at least 4 amino acids",
+        params=_slider_params(
+            ("slider", "threshold", "Threshold", (0.0, 1.0, 0.6),
+             "The score is proportional to toxic potential."),
+            ("select", "model", "Model", (1, 2),
+             {1: "AAC-based random forest", 2: "Hybrid"})),
+        tally=("Prediction", "Non-Toxin",
+               "{n} of {total} peptides are non-toxic.", "safe_count"),
+    ),
+    ToolStep(
+        key="il2pred", label="10. IL2Pred", tool="IL2Pred",
+        blurb="Predicts which peptides induce IL-2.",
+        choices=PEPTIDE_CHOICES, fallback="inputs/safe_peptides.fasta",
+        runner=pipeline.run_il2pred,
+        result_rel="il2pred/il2pred_results.csv",
+        log_rel="il2pred/il2pred.log", next_step="11. IL4Pred",
+        extra_files=(("Safe proteins", "inputs/safe_proteins.fasta"),),
+        prelude=_il2_prelude,
+        params=_slider_params(
+            ("slider", "threshold", "Threshold", (0.0, 1.0, 0.6)),
+            ("select", "job", "Job type", (1, 2, 3),
+             {1: "IL-2 vs non-IL-2", 2: "IL-2 vs other cytokine",
+              3: "IL-2 vs random"}),
+            ("select", "model", "Model", (1, 2), {1: "ET", 2: "Hybrid"})),
+        tally=("Prediction", "il2 inducing",
+               "{n} of {total} peptides induce IL-2.", "inducer_count"),
+    ),
+    ToolStep(
+        key="il4pred", label="11. IL4Pred", tool="IL4Pred",
+        blurb="Predicts which peptides induce IL-4, in a human or mouse host.",
+        choices=PEPTIDE_CHOICES, fallback="inputs/safe_peptides.fasta",
+        runner=pipeline.run_il4pred,
+        result_rel="il4pred/il4pred_results.csv",
+        log_rel="il4pred/il4pred.log", next_step="12. IFNEpitope",
+        min_len=config.IL4PRED_MIN_LEN, max_len=config.IL4PRED_MAX_LEN,
+        length_note=(f"IL4Pred only accepts {config.IL4PRED_MIN_LEN}-"
+                     f"{config.IL4PRED_MAX_LEN} amino acids, so this looks "
+                     "like whole proteins rather than peptides"),
+        notice=_il4_notice,
+        params=_slider_params(
+            ("slider", "threshold", "Threshold", (0.0, 1.0, 0.5)),
+            ("select", "host", "Host", (1, 2), {1: "Human", 2: "Mouse"}),
+            ("select", "job", "Model", (1, 2, 3),
+             {1: "Main", 2: "Alternate 1", 3: "Alternate 2"})),
+        # il4pred2.py writes "IL4-inducing" / "IL4 non-inducing".
+        tally=("Prediction", "IL4-inducing",
+               "{n} of {total} peptides induce IL-4.", "inducer_count"),
+        on_results=_il4_on_results,
+    ),
+    ToolStep(
+        key="ifnepitope", label="12. IFNEpitope", tool="IFNEpitope",
+        blurb="Predicts which epitopes induce interferon gamma.",
+        choices=PEPTIDE_CHOICES, fallback="inputs/safe_peptides.fasta",
+        runner=pipeline.run_ifnepitope,
+        result_rel="ifnepitope/ifnepitope_results.csv",
+        log_rel="ifnepitope/ifnepitope.log", next_step="13. Results",
+        length_note="they are shorter than the scan window",
+        params=_ifn_params,
+        tally=("Prediction", "IFN-γ inducer",
+               "{n} of {total} epitopes induce IFN-γ.", "inducer_count"),
+    ),
+)}
+
 
 
 def run_batched_mhc(tool_name, input_fasta, output_dir, alleles, species="human", batch_size=90, threads=4, length=9):
@@ -3425,981 +4205,11 @@ elif step == "5. DeepLoc2":
 # ---------------------------------------------------------
 # STEP 6: DeepTMHMM
 # ---------------------------------------------------------
-elif step == "6. DeepTMHMM":
-    st.markdown(ui.step_header("6. DeepTMHMM", "Predicts transmembrane regions and signal peptides."),
-                unsafe_allow_html=True)
+elif step in TOOL_STEPS:
+    # Steps 6-12. One layout, seven descriptions of a tool -- see
+    # ToolStep and render_tool_step above.
+    render_tool_step(TOOL_STEPS[step])
 
-    st.subheader("Run Prediction")
-    prot_options = [f for f in ["inputs/deeploc_filtered_proteins.fasta", "inputs/safe_proteins.fasta", "inputs/SB_proteins.fasta", "inputs/WB_proteins.fasta", "inputs/NB_proteins.fasta", "master_proteins.fasta"] if (PROJECT_PATH / f).exists() or (INTERMEDIATE_DIR / f).exists()]
-    if prot_options:
-        selected_input = st.selectbox("Select Input Proteins:", prot_options, key="tmhmm_input")
-        input_fasta = INTERMEDIATE_DIR / selected_input
-    else:
-        input_fasta = INTERMEDIATE_DIR / "master_proteins.fasta"
-
-    tmhmm_dir = INTERMEDIATE_DIR / "deeptmhmm"
-    log_file = tmhmm_dir / "deeptmhmm" / "deeptmhmm.log"
-    results_file = tmhmm_dir / "deeptmhmm" / "result.json"
-    status_file = tmhmm_dir / "status.txt"
-
-    status_content, is_running = worker_status(status_file)
-    is_completed = status_content.startswith("completed")
-
-    st.markdown(ui.section_header("File Status", "ui:folder"), unsafe_allow_html=True)
-    show_file_info("Input FASTA", input_fasta)
-    show_file_info("Log File", log_file)
-
-    # DeepTMHMM can run either on BioLib's servers or, through the same
-    # pybiolib app, under the local Docker daemon. The two give identical
-    # predictions but have opposite costs, so this is the user's call rather
-    # than ours -- and in cloud mode the sequences leave the machine, which has
-    # to be said plainly instead of happening as a side effect of pressing Run.
-    st.markdown(ui.section_header("Where to run", "ui:globe"), unsafe_allow_html=True)
-
-    # While a job is in flight the radio must not imply the running job's mode,
-    # so read it back from the log the backend writes rather than from session
-    # state, which a browser refresh would silently reset.
-    logged_mode = None
-    if log_file.exists():
-        try:
-            head = log_file.read_text(errors="replace")[:4000]
-            if "DeepTMHMM (local Docker)" in head:
-                logged_mode = "local"
-            elif "DeepTMHMM (BioLib cloud)" in head:
-                logged_mode = "cloud"
-        except Exception:
-            pass
-    running_mode = logged_mode if is_running else None
-
-    mode_label = st.radio(
-        "Execution mode",
-        ["Cloud (BioLib servers)", "Local (Docker on this machine)"],
-        horizontal=True,
-        key="tmhmm_mode",
-        disabled=is_running,
-        help="Both modes run the same DTU/DeepTMHMM app and give the same "
-             "predictions. Cloud is far faster but uploads your sequences; "
-             "local keeps them here but is CPU-only and much slower, and the "
-             "first local run downloads a ~7.7 GB image."
-    )
-    machine = "local" if "Local" in mode_label else "cloud"
-
-    with st.expander("How the two modes compare (measured on this project)"):
-        st.markdown(
-            "| | Cloud | Local |\n"
-            "|---|---|---|\n"
-            "| Sequences leave this machine | **Yes** | No |\n"
-            "| Data moved per run | ~1.4 KB down, <1 KB up | none |\n"
-            "| One-time download | none | **~7.7 GB** |\n"
-            "| Needs network every run | **Yes** | No (app metadata only) |\n"
-            "| Queue wait | 3-8 min typical | none |\n"
-            "| Prediction speed | fast (GPU-backed) | ~150x slower, CPU-only |\n"
-            "| Needs Docker | No | **Yes** |\n"
-        )
-        st.caption(
-            "Figures measured on this project, not estimated. Cloud transfers "
-            "kilobytes per run, so a slow connection barely affects it — the "
-            "queue wait is latency, not bandwidth. Local front-loads the whole "
-            "network cost into one image pull (~10 min at ~106 Mbps here, "
-            "~1.7 h on a 10 Mbps link) and then needs no per-run transfer. "
-            "Predictions were byte-identical between the two modes."
-        )
-
-    docker_ok, docker_reason, image_present, image_size = (True, "", False, None)
-
-    if machine == "cloud":
-        st.warning(
-            "**This mode sends your sequences to a third party.** The "
-            "selected FASTA is uploaded to BioLib's servers (`DTU/DeepTMHMM`) "
-            "and processed there. Do not use it for sequences you may not share "
-            "externally — switch to local mode instead."
-        )
-    else:
-        docker_ok, docker_reason, image_present, image_size = deeptmhmm_local_readiness()
-        if not docker_ok:
-            st.error(
-                f"Local mode needs a reachable Docker daemon, and this machine "
-                f"has none: {docker_reason}"
-            )
-            st.caption(
-                "Start Docker (or add your user to the `docker` group), or use cloud mode."
-            )
-        elif image_present:
-            st.success(
-                f"Local mode ready, and the DeepTMHMM app image is already here"
-                f"{f' ({image_size})' if image_size else ''} — this run downloads nothing."
-            )
-        else:
-            st.info(
-                f"Local mode ready ({docker_reason}). The app image is not on this "
-                "machine yet, so **this run will first download ~7.7 GB** and needs "
-                "roughly twice that free in Docker's storage directory while it unpacks. "
-                "Later runs reuse it."
-            )
-        st.caption(
-            "Nothing but app metadata leaves this machine in local mode. Prediction "
-            "is CPU-only; allow tens of minutes for a large FASTA."
-        )
-
-    if not input_fasta.exists():
-        st.info("Please generate a protein FASTA in an earlier step to run DeepTMHMM.")
-    else:
-        # Consent is asked for only where there is something to consent to.
-        if machine == "cloud":
-            consent = st.checkbox(
-                "I understand these sequences will be uploaded to BioLib and want to continue",
-                key="tmhmm_cloud_consent"
-            )
-            blocked_reason = None if consent else "Tick the box above to enable the run."
-        else:
-            consent = True
-            blocked_reason = None if docker_ok else "Docker is not available, so local mode cannot run."
-
-        tmhmm_dir.mkdir(parents=True, exist_ok=True)
-        stop_file = tmhmm_dir / "STOP"
-
-        if is_running:
-            if running_mode == "local":
-                st.info("DeepTMHMM is running locally. CPU-only prediction is slow;"
-                        " a first run is also pulling a ~7.7 GB image.", icon=":material/hourglass_top:")
-            elif running_mode == "cloud":
-                st.info("DeepTMHMM is running in the BioLib cloud."
-                        " Queue waits of several minutes are normal.", icon=":material/hourglass_top:")
-            else:
-                st.info("DeepTMHMM is running.", icon=":material/hourglass_top:")
-            if st.button("Stop DeepTMHMM", icon=":material/stop_circle:"):
-                with open(stop_file, "w") as f: f.write("stop")
-                st.warning("Stop signal sent.")
-                if running_mode == "cloud":
-                    st.caption("Note: this stops waiting locally. BioLib goes on running the"
-                               " remote job to completion.")
-            render_log_viewer(log_file, running=True)
-            time.sleep(2); safe_rerun()
-        else:
-            run_label = "Re-run DeepTMHMM" if is_completed else "Run DeepTMHMM"
-            if machine == "local":
-                run_label += " (local)"
-            if st.button(run_label, disabled=blocked_reason is not None, icon=":material/play_arrow:"):
-                filtered_fasta, valid_count, total_count = filter_fasta_by_length(input_fasta, tmhmm_dir)
-                if valid_count == 0:
-                    st.error(f"No usable sequences in `{input_fasta.name}`.")
-                else:
-                    verb = "Processing" if machine == "local" else "Submitting"
-                    st.caption(f"{verb} {valid_count} of {total_count} sequences."
-                               f" Runtime scales with this count.")
-                    # Cloud mode is the only path that sends sequence data off
-                    # this machine, so it is recorded as a data event and not
-                    # merely as a step start.
-                    if machine == "cloud":
-                        veda_log.data_event(
-                            "cloud_submit", destination="BioLib DTU/DeepTMHMM",
-                            sequences=valid_count, source_file=str(input_fasta.name)
-                        )
-                    else:
-                        veda_log.data_event(
-                            "local_run", tool="DeepTMHMM", sequences=valid_count
-                        )
-                    launch_background_worker(
-                        status_file, stop_file, pipeline.run_deeptmhmm,
-                        fasta_file=filtered_fasta, stop_file=stop_file, machine=machine,
-                        record_as="deeptmhmm",
-                        record_inputs={"input_file": str(filtered_fasta),
-                                       "sequences": valid_count}
-                    )
-                    safe_rerun()
-            if blocked_reason:
-                st.caption(blocked_reason)
-
-        if is_completed:
-            elapsed = status_content.split(":")[1] if ":" in status_content else "N/A"
-            st.success("DeepTMHMM Results Available.")
-            mode_note = {"local": " · ran locally", "cloud": " · ran in the BioLib cloud"}.get(logged_mode, "")
-            st.caption(f"Elapsed time: {elapsed} seconds{mode_note}")
-            show_file_info("Result JSON", results_file)
-            if results_file.exists():
-                try:
-                    tm_df = parsers.parse_deeptmhmm_results(results_file)
-                    n_tm = int(tm_df["Class"].isin(["TM", "SP+TM"]).sum()) if not tm_df.empty else 0
-                    config.record_run_finish(PROJECT_PATH, "deeptmhmm",
-                        outputs={"result_file": str(results_file)},
-                        parameters={"elapsed_seconds": elapsed, "proteins": len(tm_df), "membrane_spanning": n_tm,
-                                    # from the log, not the radio: the radio may
-                                    # have been moved since this result was made.
-                                    "mode": logged_mode or "unknown"}
-                    )
-                except Exception:
-                    pass
-            ui_logic.render_deeptmhmm_results(results_file)
-        elif status_content == "failed":
-            st.error("DeepTMHMM failed. Check logs.")
-            if log_file.exists():
-                with st.expander("Logs", expanded=True):
-                    with open(log_file, "r") as f: st.code("".join(f.readlines()[-60:]))
-        elif status_content == "stopped":
-            st.warning("The last DeepTMHMM run was stopped.")
-
-    if not is_running:
-        render_log_viewer(log_file, running=False,
-                          failed=(status_content == "failed"))
-
-    st.divider()
-    _, col_proceed = st.columns([3, 2])
-    with col_proceed:
-        st.button("Proceed to Vaxign-ML", on_click=set_step, args=("7. Vaxign-ML",), use_container_width=True, icon=":material/arrow_forward:")
-
-# ---------------------------------------------------------
-# STEP 7: Vaxign-ML
-# ---------------------------------------------------------
-elif step == "7. Vaxign-ML":
-    st.markdown(ui.step_header("7. Vaxign-ML", "Scores candidate proteins for protective antigenicity."),
-                unsafe_allow_html=True)
-
-    st.subheader("Run Vaxign-ML")
-    
-    prot_options = [f for f in ["inputs/deeploc_filtered_proteins.fasta", "inputs/SB_proteins.fasta", "inputs/WB_proteins.fasta", "inputs/NB_proteins.fasta", "master_proteins.fasta"] if (PROJECT_PATH / f).exists() or (INTERMEDIATE_DIR / f).exists()]
-    if prot_options:
-        selected_input = st.selectbox("Select Input Proteins:", prot_options, key="vaxign_input")
-        input_fasta = INTERMEDIATE_DIR / selected_input
-    else:
-        input_fasta = INTERMEDIATE_DIR / "inputs" / "deeploc_filtered_proteins.fasta" if (INTERMEDIATE_DIR / "inputs" / "deeploc_filtered_proteins.fasta").exists() else INTERMEDIATE_DIR / "master_proteins.fasta"
-    
-    if not input_fasta.exists():
-        st.warning("Input FASTA not found. Please run an earlier step to generate filtered protein files.")
-    else:
-        st.info(f"Using input: `{input_fasta.name}`")
-        
-        try:
-            found_ambiguous = set()
-            with open(input_fasta, 'r') as f:
-                for line in f:
-                    if not line.startswith(">"):
-                        line = line.upper()
-                        for aa in ['U', 'B', 'Z', 'J', 'X', 'O']:
-                            if aa in line:
-                                found_ambiguous.add(aa)
-            if found_ambiguous:
-                st.warning(f"**Sanitization Notice:** Found non-standard amino acids (**{', '.join(sorted(found_ambiguous))}**) in `{input_fasta.name}`. They will be automatically replaced with standard equivalents (e.g. U → C, X → A) during the run to prevent Vaxign-ML errors.")
-        except Exception:
-            pass
-
-        organism_selection = st.radio("Select Organism Type:", ["Gram-positive Bacteria (gram+)", "Gram-negative Bacteria (gram-)", "Virus (virus)"])
-        sudo_password = st.text_input("Sudo Password (for Docker permissions):", type="password")
-
-        vaxign_dir = INTERMEDIATE_DIR / "vaxign"
-        log_file = vaxign_dir / "vaxign.log"
-        stop_file = vaxign_dir / "STOP"
-        status_file = vaxign_dir / "status.txt"
-        
-        expected_result = vaxign_dir / f"{input_fasta.stem}.result.tsv" if input_fasta else None
-        
-        status_content, is_running = worker_status(status_file)
-        is_completed = status_content.startswith("completed")
-        
-        st.markdown(ui.section_header("File Status", "ui:folder"), unsafe_allow_html=True)
-        show_file_info("Input", input_fasta)
-        show_file_info("Output Dir", vaxign_dir)
-        show_file_info("Log File", log_file)
-
-        if is_running:
-            st.info("Vaxign-ML is running...", icon=":material/hourglass_top:")
-            if st.button("Stop Vaxign-ML", icon=":material/stop_circle:"):
-                with open(stop_file, "w") as f: f.write("stop")
-                st.warning("Stop signal sent.")
-            render_log_viewer(log_file, running=True)
-            time.sleep(2); safe_rerun()
-        else:
-            run_label = "Re-run Vaxign-ML" if is_completed else "Run Vaxign-ML"
-            if st.button(run_label, icon=":material/play_arrow:"):
-                org_flag = {"Gram-positive": "g+", "Gram-negative": "g-"}.get(organism_selection.split(" ")[0], "virus")
-                launch_background_worker(status_file, stop_file, vaxign_worker.run, fasta_path=input_fasta, output_dir=vaxign_dir, organism_type=org_flag, sudo_password=sudo_password if sudo_password else None, progress_callback=None, log_file=log_file, threads=15,
-                                    record_as="vaxign_ml", record_inputs={"input_file": str(input_fasta)})
-                safe_rerun()
-
-        if is_completed:
-            elapsed = status_content.split(":")[1] if ":" in status_content else "N/A"
-            st.success("Vaxign-ML Results Available.")
-            st.caption(f"Elapsed time: {elapsed} seconds")
-            show_file_info("Result File", expected_result)
-            if expected_result and expected_result.exists():
-                try:
-                    df = pd.read_csv(expected_result, sep='\t')
-                    df.columns = df.columns.str.strip().str.lower()
-                    if 'prediction' in df.columns:
-                        df['prediction'] = pd.to_numeric(df['prediction'], errors='coerce').fillna(0)
-                        n_protective = (df['prediction'] == 1).sum()
-                        st.info(f"**Result Summary:** Found {n_protective} Protective Antigens out of {len(df)} candidates.", icon=":material/insights:")
-                        
-                        # --- Filter Protective Antigens and Extract Peptides ---
-                        st.markdown("---")
-                        st.markdown(ui.section_header("Extract SB Peptides from Protective Antigens", "ui:dna"), unsafe_allow_html=True)
-                        st.markdown("Filter proteins with prediction=1 and extract their peptides that are Strong Binders (SB) from NetMHC.")
-                        
-                        protective_proteins = df[df['prediction'] == 1]['sample'].tolist() if 'sample' in df.columns else []
-                        
-                        if protective_proteins:
-                            st.write(f"Found {len(protective_proteins)} protective proteins (prediction=1)")
-                            
-                            # Extract peptides from these proteins
-                            master_pep_fasta = INTERMEDIATE_DIR / "master_peptides.fasta"
-                            sb_pep_fasta = INTERMEDIATE_DIR / "inputs" / "SB_peptides.fasta"
-                            output_pep_fasta = INTERMEDIATE_DIR / "inputs" / "vaxign_sb_peptides.fasta"
-                            
-                            # Get SB peptides set - also track which protein they belong to and preserve original headers
-                            sb_peptides = set()  # peptide sequence -> protein_id mapping
-                            sb_pep_to_protein = {}  # peptide sequence -> protein ID
-                            sb_pep_headers = {}  # peptide sequence -> original header
-                            if sb_pep_fasta.exists():
-                                with open(sb_pep_fasta, 'r') as f:
-                                    curr_pep = None
-                                    curr_protein = None
-                                    curr_header = None
-                                    for line in f:
-                                        line = line.strip()
-                                        if line.startswith(">"):
-                                            # Parse header like: >sp|P0DQD2|INLB_LISMOpep1
-                                            curr_header = line[1:]  # Keep full header without >
-                                            parts = line[1:].split('|')
-                                            if len(parts) >= 2:
-                                                curr_protein = parts[1]  # Get protein ID (second field)
-                                            curr_pep = None
-                                        else:
-                                            if curr_pep is None and curr_protein:
-                                                curr_pep = line
-                                                sb_peptides.add(curr_pep)
-                                                sb_pep_to_protein[curr_pep] = curr_protein
-                                                sb_pep_headers[curr_pep] = curr_header
-                                    if curr_pep and curr_protein:
-                                        sb_peptides.add(curr_pep)
-                                        sb_pep_to_protein[curr_pep] = curr_protein
-                                        sb_pep_headers[curr_pep] = curr_header
-                            
-                            # Extract peptides from SB_peptides.fasta that belong to protective proteins
-                            # Use the mapping we already built from SB_peptides.fasta
-                            extracted_peptides = set()
-                            for pep, prot in sb_pep_to_protein.items():
-                                if prot in protective_proteins:
-                                    extracted_peptides.add(pep)
-                            
-                            # Write output file with original headers
-                            if extracted_peptides:
-                                with open(output_pep_fasta, 'w') as f:
-                                    for pep in sorted(extracted_peptides):
-                                        header = sb_pep_headers.get(pep, f"peptide_{pep}")
-                                        f.write(f">{header}\n{pep}\n")
-                                st.success(f"Extracted {len(extracted_peptides)} SB peptides from {len(protective_proteins)} protective proteins -> `inputs/vaxign_sb_peptides.fasta`")
-                                
-                                # Save to metadata
-                                config.update_project_metadata(PROJECT_PATH, "vaxign_sb_extraction",
-                                    inputs={"vaxign_result": str(expected_result), "sb_peptides": str(sb_pep_fasta)},
-                                    outputs={"extracted_peptides": str(output_pep_fasta)},
-                                    parameters={"protective_proteins_count": len(protective_proteins), "extracted_peptides_count": len(extracted_peptides)}
-                                )
-                            else:
-                                st.warning("No SB peptides found in protective proteins. This may indicate that the SB peptides do not belong to the protective proteins.")
-                        else:
-                            st.warning("No proteins with prediction=1 found.")
-                        
-                        org_flag = {"Gram-positive": "g+", "Gram-negative": "g-"}.get(organism_selection.split(" ")[0], "virus")
-                        config.record_run_finish(PROJECT_PATH, "vaxign_ml",
-                            outputs={"output_file": str(expected_result)},
-                            parameters={"elapsed_seconds": elapsed, "protective_count": int(n_protective)}
-                        )
-                except Exception as e:
-                    import traceback
-                    st.error(f"Error processing results: {e}")
-                    st.code(traceback.format_exc())
-        elif status_content == "failed":
-            st.error("Vaxign-ML failed. Check logs.")
-
-        if not is_running:
-            render_log_viewer(log_file, running=False,
-                              failed=(status_content == "failed"))
-
-    st.divider()
-    _, col_proceed = st.columns([3, 1])
-    with col_proceed:
-        st.button("Proceed to AlgPred", on_click=set_step, args=("8. AlgPred",), use_container_width=True, icon=":material/arrow_forward:")
-
-# ---------------------------------------------------------
-# STEP 8: AlgPred
-# ---------------------------------------------------------
-elif step == "8. AlgPred":
-    st.markdown(ui.step_header("8. AlgPred", "Flags candidates that are likely allergens."),
-                unsafe_allow_html=True)
-
-    # --- File Status ---
-    # Use vaxign_sb_peptides.fasta as default (generated after Vaxign-ML with SB peptides from protective antigens)
-    pep_options = [f for f in ["inputs/vaxign_sb_peptides.fasta", "inputs/vaxign_peptides.fasta", "inputs/SB_peptides.fasta", "inputs/WB_peptides.fasta", "inputs/NB_peptides.fasta", "peptide.fasta"] if (PROJECT_PATH / f).exists() or (INTERMEDIATE_DIR / f).exists()]
-    if pep_options:
-        selected_input = st.selectbox("Select Input Peptides:", pep_options, key="algpred_input")
-        input_fasta = INTERMEDIATE_DIR / selected_input
-    else:
-        input_fasta = INTERMEDIATE_DIR / "inputs" / "vaxign_sb_peptides.fasta"
-
-    st.markdown(ui.section_header("File Status", "ui:folder"), unsafe_allow_html=True)
-    alg_dir = INTERMEDIATE_DIR / "algpred"
-    results_file = alg_dir / "algpred" / "algpred_results.csv"
-    log_file = alg_dir / "algpred" / "algpred.log"
-    status_file = alg_dir / "status.txt"
-    
-    status_content, is_running = worker_status(status_file)
-    is_completed = status_content.startswith("completed")
-
-    show_file_info("Input FASTA", input_fasta)
-    show_file_info("Log File", log_file)
-
-    # --- Safety Tool Execution ---
-    st.subheader("Run Predictions")
-    
-    if not input_fasta.exists():
-        st.info("Please generate the input FASTA file above to run safety checks.")
-    else:
-        col1, col2 = st.columns(2)
-        with col1: threshold = st.slider("Threshold (Higher = More Specific)", 0.1, 1.0, 0.3, key="alg_thresh")
-        with col2: model_type = st.selectbox("Model Type", [2, 1], format_func=lambda x: "Hybrid (BLAST+ARPs)" if x == 2 else "AAC (Fast)", key="alg_model")
-        
-        alg_dir.mkdir(parents=True, exist_ok=True)
-        stop_file = alg_dir / "STOP"
-
-        if is_running:
-            st.info("AlgPred 2.0 is running...", icon=":material/hourglass_top:")
-            if st.button("Stop AlgPred", icon=":material/stop_circle:"):
-                with open(stop_file, "w") as f: f.write("stop")
-                st.warning("Stop signal sent.")
-            render_log_viewer(log_file, running=True)
-            time.sleep(2); safe_rerun()
-        else:
-            run_label = "Re-run AlgPred 2.0" if is_completed else "Run AlgPred 2.0"
-            if st.button(run_label, icon=":material/play_arrow:"):
-                # Filter peptides (AlgPred generally handles >4 AA)
-                filtered_fasta, valid_count, _ = filter_fasta_by_length(input_fasta, alg_dir, min_len=5)
-                if valid_count == 0: st.error("No valid peptides (>4 AA) found.")
-                else:
-                    launch_background_worker(status_file, stop_file, pipeline.run_algpred, fasta_file=filtered_fasta, threshold=threshold, model=model_type,
-                                    record_as="algpred", record_inputs={"input_file": str(filtered_fasta)})
-                    safe_rerun()
-
-        if is_completed:
-            elapsed = status_content.split(":")[1] if ":" in status_content else "N/A"
-            st.success("AlgPred Results Available.")
-            st.caption(f"Elapsed time: {elapsed} seconds")
-            show_file_info("Result CSV", results_file)
-            if results_file.exists():
-                try:
-                    import csv
-                    total, n_safe = 0, 0
-                    with open(results_file, 'r') as f:
-                        reader = csv.DictReader(f)
-                        for row in reader:
-                            total += 1
-                            if row.get('Prediction') == 'Non-Allergen': n_safe += 1
-                    st.info(f"**Result Summary:** Found {n_safe} Non-Allergenic peptides (Safe) out of {total}.", icon=":material/insights:")
-                    config.record_run_finish(PROJECT_PATH, "algpred",
-                        outputs={"result_file": str(results_file)},
-                        parameters={"elapsed_seconds": elapsed, "safe_count": n_safe}
-                    )
-                except: pass
-        elif status_content == "failed":
-            st.error("AlgPred failed. Check logs.")
-
-    if not is_running:
-        render_log_viewer(log_file, running=False,
-                          failed=(status_content == "failed"))
-
-    st.divider()
-    _, col_proceed = st.columns([3, 2])
-    with col_proceed:
-        st.button("Proceed to ToxinPred", on_click=set_step, args=("9. ToxinPred",), use_container_width=True, icon=":material/arrow_forward:")
-
-# ---------------------------------------------------------
-# STEP 9: ToxinPred
-# ---------------------------------------------------------
-elif step == "9. ToxinPred":
-    st.markdown(ui.step_header("9. ToxinPred", "Flags candidates that are likely toxic."),
-                unsafe_allow_html=True)
-    
-    pep_options = [f for f in ["inputs/vaxign_sb_peptides.fasta", "inputs/vaxign_peptides.fasta", "inputs/SB_peptides.fasta", "inputs/WB_peptides.fasta", "inputs/NB_peptides.fasta", "peptide.fasta"] if (PROJECT_PATH / f).exists() or (INTERMEDIATE_DIR / f).exists()]
-    if pep_options:
-        selected_input = st.selectbox("Select Input Peptides:", pep_options, key="toxinpred_input")
-        input_fasta = INTERMEDIATE_DIR / selected_input
-    else:
-        input_fasta = INTERMEDIATE_DIR / "vaxign_peptides.fasta"
-
-    tox_dir = INTERMEDIATE_DIR / "toxinpred"
-    log_file = tox_dir / "toxinpred" / "toxinpred.log"
-    results_file = tox_dir / "toxinpred" / "toxinpred_results.csv"
-    status_file = tox_dir / "status.txt"
-
-    status_content, is_running = worker_status(status_file)
-    is_completed = status_content.startswith("completed")
-
-    st.markdown(ui.section_header("File Status", "ui:folder"), unsafe_allow_html=True)
-    show_file_info("Input FASTA", input_fasta)
-    show_file_info("Log File", log_file)
-
-    if not input_fasta.exists():
-        st.warning("Input FASTA not found. Please run an earlier step to generate it.")
-    else:
-        col1, col2 = st.columns(2)
-        with col1: threshold = st.slider("Threshold", 0.0, 1.0, 0.6, help="Score is proportional to toxic potential.", key="tox_thresh")
-        with col2: model_type = st.selectbox("Model Type", [1, 2], format_func=lambda x: "Model 1: AAC based RF" if x == 1 else "Model 2: Hybrid", key="tox_model")
-        
-        tox_dir.mkdir(parents=True, exist_ok=True)
-        stop_file = tox_dir / "STOP"
-
-        if is_running:
-            st.info("ToxinPred 2.0 is running...", icon=":material/hourglass_top:")
-            if st.button("Stop ToxinPred", icon=":material/stop_circle:"):
-                with open(stop_file, "w") as f: f.write("stop")
-                st.warning("Stop signal sent.")
-            render_log_viewer(log_file, running=True)
-            time.sleep(2); safe_rerun()
-        else:
-            run_label = "Re-run ToxinPred 2.0" if is_completed else "Run ToxinPred 2.0"
-            if st.button(run_label, icon=":material/play_arrow:"):
-                # Filter peptides
-                filtered_fasta, valid_count, _ = filter_fasta_by_length(input_fasta, tox_dir, min_len=4)
-                if valid_count == 0: st.error("No valid peptides found.")
-                else:
-                    launch_background_worker(status_file, stop_file, pipeline.run_toxinpred, fasta_file=filtered_fasta, threshold=threshold, model=model_type,
-                                    record_as="toxinpred", record_inputs={"input_file": str(filtered_fasta)})
-                    safe_rerun()
-
-        if is_completed:
-            elapsed = status_content.split(":")[1] if ":" in status_content else "N/A"
-            st.success("ToxinPred Results Available.")
-            st.caption(f"Elapsed time: {elapsed} seconds")
-            show_file_info("Result CSV", results_file)
-            if results_file.exists():
-                try:
-                    import csv
-                    total, n_safe = 0, 0
-                    with open(results_file, 'r') as f:
-                        reader = csv.DictReader(f)
-                        for row in reader:
-                            total += 1
-                            if row.get('Prediction') == 'Non-Toxin': n_safe += 1
-                    st.info(f"**Result Summary:** Found {n_safe} Non-Toxic peptides (Safe) out of {total}.", icon=":material/insights:")
-                    config.record_run_finish(PROJECT_PATH, "toxinpred",
-                        outputs={"result_file": str(results_file)},
-                        parameters={"elapsed_seconds": elapsed, "safe_count": n_safe}
-                    )
-                except: pass
-        elif status_content == "failed":
-            st.error("ToxinPred failed. Check logs.")
-
-    if not is_running:
-        render_log_viewer(log_file, running=False,
-                          failed=(status_content == "failed"))
-
-    st.divider()
-    _, col_proceed = st.columns([3, 2])
-    with col_proceed:
-        st.button("Proceed to IL2Pred", on_click=set_step, args=("10. IL2Pred",), use_container_width=True, icon=":material/arrow_forward:")
-
-# ---------------------------------------------------------
-# STEP 10: IL2Pred
-# ---------------------------------------------------------
-elif step == "10. IL2Pred":
-    st.markdown(ui.step_header("10. IL2Pred", "Predicts which peptides induce IL-2."),
-                unsafe_allow_html=True)
-
-    # --- Input Generation ---
-    with st.expander("Generate Input Peptides", expanded=True):
-        st.markdown("Cytokine prediction will run on peptides that passed the **safety checks** in the previous step (non-allergenic and non-toxic).")
-        algpred_res = INTERMEDIATE_DIR / "algpred" / "algpred" / "algpred_results.csv"
-        toxinpred_res = INTERMEDIATE_DIR / "toxinpred" / "toxinpred" / "toxinpred_results.csv"
-        cytokine_input_fasta = INTERMEDIATE_DIR / "inputs" / "safe_peptides.fasta"
-        safe_proteins_fasta = INTERMEDIATE_DIR / "inputs" / "safe_proteins.fasta"
-        can_generate = algpred_res.exists() and toxinpred_res.exists()
-
-        if not can_generate:
-            st.warning("AlgPred or ToxinPred results not found. Please run them in Step 7 & 8.")
-
-        if st.button("Generate Input FASTA from Safety Results", disabled=not can_generate):
-            try:
-                try:
-                    import csv
-                    non_allergens = set()
-                    with open(algpred_res, 'r') as f:
-                        reader = csv.DictReader(f)
-                        alg_id_col = 'Subject' if 'Subject' in reader.fieldnames else 'ID'
-                        for row in reader:
-                            if row.get('Prediction') == 'Non-Allergen':
-                                non_allergens.add(row.get(alg_id_col))
-                except Exception as e:
-                    st.error(f"Error reading AlgPred results: {e}"); st.stop()
-                
-                try:
-                    non_toxins = set()
-                    with open(toxinpred_res, 'r') as f:
-                        reader = csv.DictReader(f)
-                        tox_id_col = 'ID' if 'ID' in reader.fieldnames else 'Subject'
-                        for row in reader:
-                            if row.get('Prediction') == 'Non-Toxin':
-                                non_toxins.add(row.get(tox_id_col))
-                except Exception as e:
-                    st.error(f"Error reading ToxinPred results: {e}"); st.stop()
-
-                safe_subjects = non_allergens.intersection(non_toxins)
-
-                if not safe_subjects:
-                    st.error("No peptides were predicted as both non-allergenic and non-toxic.")
-                else:
-                    # Try multiple possible source files in order of priority
-                    peptide_sources = [
-                        INTERMEDIATE_DIR / "inputs" / "vaxign_peptides.fasta",
-                        INTERMEDIATE_DIR / "inputs" / "vaxign_sb_peptides.fasta",
-                        INTERMEDIATE_DIR / "inputs" / "SB_peptides.fasta",
-                        INTERMEDIATE_DIR / "peptide.fasta",
-                    ]
-                    seq_map = {}
-                    source_file = None
-                    for src in peptide_sources:
-                        if src.exists():
-                            with open(src, 'r') as f:
-                                header = None
-                                for line in f:
-                                    line = line.strip()
-                                    if line.startswith('>'): header = line[1:]
-                                    elif header: seq_map[header] = line; header = None
-                            source_file = src
-                            break
-                    
-                    if not source_file:
-                        st.error("No peptide FASTA file found to extract sequences from."); st.stop()
-                    
-                    safe_pep_seqs = set()
-                    with open(cytokine_input_fasta, 'w') as f:
-                        count = 0
-                        for subject in safe_subjects:
-                            if subject in seq_map:
-                                f.write(f">{subject}\n{seq_map[subject]}\n")
-                                safe_pep_seqs.add(seq_map[subject])
-                                count += 1
-                        st.success(f"Generated `{cytokine_input_fasta.name}` with {count} safe peptides.")
-
-                    # Generate Safe Proteins (Proteins containing safe peptides)
-                    prot_source = INTERMEDIATE_DIR / "inputs" / "SB_proteins.fasta"
-                    if not prot_source.exists(): prot_source = INTERMEDIATE_DIR / "master_proteins.fasta"
-                    
-                    if prot_source.exists() and safe_pep_seqs:
-                        prot_count = 0
-                        with open(safe_proteins_fasta, 'w') as f_out, open(prot_source, 'r') as f_in:
-                            p_header = None
-                            p_seq = []
-                            
-                            def process_protein(h, s):
-                                full_s = "".join(s)
-                                # Check if protein contains any safe peptide
-                                for pep in safe_pep_seqs:
-                                    if pep in full_s:
-                                        f_out.write(f">{h}\n{full_s}\n")
-                                        return 1
-                                return 0
-
-                            for line in f_in:
-                                line = line.strip()
-                                if line.startswith(">"):
-                                    if p_header: prot_count += process_protein(p_header, p_seq)
-                                    p_header = line[1:]
-                                    p_seq = []
-                                else: p_seq.append(line)
-                            if p_header: prot_count += process_protein(p_header, p_seq)
-                        
-                        if prot_count > 0:
-                            st.success(f"Generated `{safe_proteins_fasta.name}` with {prot_count} proteins containing safe peptides.")
-                            show_file_info("Safe Proteins", safe_proteins_fasta)
-
-            except Exception as e:
-                st.error(f"Failed to process safety results: {e}")
-                traceback.print_exc()
-
-    # --- Cytokine Tool Execution ---
-    st.subheader("2. Run Predictions")
-    pep_options = [f for f in ["inputs/safe_peptides.fasta", "inputs/vaxign_sb_peptides.fasta", "inputs/vaxign_peptides.fasta", "inputs/SB_peptides.fasta", "inputs/WB_peptides.fasta", "inputs/NB_peptides.fasta", "peptide.fasta"] if (PROJECT_PATH / f).exists() or (INTERMEDIATE_DIR / f).exists()]
-    if pep_options:
-        selected_input = st.selectbox("Select Input Peptides:", pep_options, key="il2pred_input")
-        input_fasta = INTERMEDIATE_DIR / selected_input
-    else:
-        input_fasta = INTERMEDIATE_DIR / "safe_peptides.fasta"
-
-    il2_dir = INTERMEDIATE_DIR / "il2pred"
-    log_file = il2_dir / "il2pred" / "il2pred.log"
-    results_file = il2_dir / "il2pred" / "il2pred_results.csv"
-    status_file = il2_dir / "status.txt"
-
-    status_content, is_running = worker_status(status_file)
-    is_completed = status_content.startswith("completed")
-
-    st.markdown(ui.section_header("File Status", "ui:folder"), unsafe_allow_html=True)
-    show_file_info("Input FASTA", input_fasta)
-    if (INTERMEDIATE_DIR / "inputs" / "safe_proteins.fasta").exists():
-        show_file_info("Safe Proteins", INTERMEDIATE_DIR / "inputs" / "safe_proteins.fasta")
-    show_file_info("Log File", log_file)
-
-    if not input_fasta.exists():
-        st.info("Please generate the input FASTA file above to run cytokine predictions.")
-    else:
-        col1, col2, col3 = st.columns(3)
-        with col1: threshold = st.slider("Threshold", 0.0, 1.0, 0.6, key="il2_thresh")
-        with col2: job_type = st.selectbox("Job Type", [1, 2, 3], format_func=lambda x: {1: "IL-2 vs non-IL-2", 2: "IL-2 vs other cytokine", 3: "IL-2 vs random"}[x], key="il2_job")
-        with col3: model_type = st.selectbox("Model", [1, 2], format_func=lambda x: "ET" if x == 1 else "Hybrid", key="il2_model")
-        
-        il2_dir.mkdir(parents=True, exist_ok=True)
-        stop_file = il2_dir / "STOP"
-
-        if is_running:
-            st.info("IL2Pred is running...", icon=":material/hourglass_top:")
-            if st.button("Stop IL2Pred", icon=":material/stop_circle:"):
-                with open(stop_file, "w") as f: f.write("stop")
-                st.warning("Stop signal sent.")
-            render_log_viewer(log_file, running=True)
-            time.sleep(2); safe_rerun()
-        else:
-            run_label = "Re-run IL2Pred" if is_completed else "Run IL2Pred"
-            if st.button(run_label, icon=":material/play_arrow:"):
-                filtered_fasta, valid_count, _ = filter_fasta_by_length(input_fasta, il2_dir)
-                if valid_count == 0: st.error(f"No valid sequences found.")
-                else:
-                    launch_background_worker(status_file, stop_file, pipeline.run_il2pred, fasta_file=filtered_fasta, threshold=threshold, model=model_type, job=job_type,
-                                    record_as="il2pred", record_inputs={"input_file": str(filtered_fasta)})
-                    safe_rerun()
-
-        if is_completed:
-            elapsed = status_content.split(":")[1] if ":" in status_content else "N/A"
-            st.success("IL2Pred Results Available.")
-            st.caption(f"Elapsed time: {elapsed} seconds")
-            show_file_info("Result CSV", results_file)
-            if results_file.exists():
-                try:
-                    import csv
-                    total, n_ind = 0, 0
-                    with open(results_file, 'r') as f:
-                        reader = csv.DictReader(f)
-                        for row in reader:
-                            total += 1
-                            if row.get('Prediction') == 'il2 inducing': n_ind += 1
-                    st.info(f"**Result Summary:** Found {n_ind} IL-2 Inducers out of {total}.", icon=":material/insights:")
-                    config.record_run_finish(PROJECT_PATH, "il2pred",
-                        outputs={"result_file": str(results_file)},
-                        parameters={"elapsed_seconds": elapsed, "inducer_count": n_ind}
-                    )
-                except: pass
-        elif status_content == "failed":
-            st.error("IL2Pred failed. Check logs.")
-
-    if not is_running:
-        render_log_viewer(log_file, running=False,
-                          failed=(status_content == "failed"))
-
-    st.divider()
-    _, col_proceed = st.columns([3, 2])
-    with col_proceed:
-        st.button("Proceed to IL4Pred", on_click=set_step, args=("11. IL4Pred",), use_container_width=True, icon=":material/arrow_forward:")
-
-# ---------------------------------------------------------
-# STEP 11: IL4Pred
-# ---------------------------------------------------------
-elif step == "11. IL4Pred":
-    st.markdown(ui.step_header("11. IL4Pred", "Predicts which peptides induce IL-4, in a human or mouse host."),
-                unsafe_allow_html=True)
-
-    st.subheader("Run Predictions")
-    pep_options = [f for f in ["inputs/safe_peptides.fasta", "inputs/vaxign_sb_peptides.fasta", "inputs/vaxign_peptides.fasta", "inputs/SB_peptides.fasta", "inputs/WB_peptides.fasta", "inputs/NB_peptides.fasta", "peptide.fasta"] if (PROJECT_PATH / f).exists() or (INTERMEDIATE_DIR / f).exists()]
-    if pep_options:
-        selected_input = st.selectbox("Select Input Peptides:", pep_options, key="il4pred_input")
-        input_fasta = INTERMEDIATE_DIR / selected_input
-    else:
-        input_fasta = INTERMEDIATE_DIR / "safe_peptides.fasta"
-
-    il4_dir = INTERMEDIATE_DIR / "il4pred"
-    log_file = il4_dir / "il4pred" / "il4pred.log"
-    results_file = il4_dir / "il4pred" / "il4pred_results.csv"
-    status_file = il4_dir / "status.txt"
-
-    status_content, is_running = worker_status(status_file)
-    is_completed = status_content.startswith("completed")
-
-    st.markdown(ui.section_header("File Status", "ui:folder"), unsafe_allow_html=True)
-    show_file_info("Input FASTA", input_fasta)
-    show_file_info("Log File", log_file)
-
-    # Unlike the other predictors, IL4Pred rejects the entire input file if a
-    # single peptide falls outside 9-22 aa, so the run below filters first.
-    # Say so before the run rather than letting the count change silently.
-    st.caption(
-        f"IL4Pred only accepts peptides of {config.IL4PRED_MIN_LEN}-{config.IL4PRED_MAX_LEN} "
-        "amino acids. Anything outside that range is dropped from the input before the run, "
-        "and the counts below report how many were kept."
-    )
-
-    if not input_fasta.exists():
-        st.info("Please generate the input FASTA file above to run cytokine predictions.")
-    else:
-        col1, col2, col3 = st.columns(3)
-        with col1: il4_thresh = st.slider("Threshold", 0.0, 1.0, 0.5, key="il4_thresh")
-        with col2: il4_host = st.selectbox("Host", [1, 2], format_func=lambda x: "Human" if x == 1 else "Mouse", key="il4_host")
-        with col3: il4_job = st.selectbox("Model", [1, 2, 3], format_func=lambda x: {1: "Main", 2: "Alternate 1", 3: "Alternate 2"}[x], key="il4_job")
-
-        il4_dir.mkdir(parents=True, exist_ok=True)
-        stop_file = il4_dir / "STOP"
-
-        if is_running:
-            st.info("IL4Pred is running...", icon=":material/hourglass_top:")
-            if st.button("Stop IL4Pred", icon=":material/stop_circle:"):
-                with open(stop_file, "w") as f: f.write("stop")
-                st.warning("Stop signal sent.")
-            render_log_viewer(log_file, running=True)
-            time.sleep(2); safe_rerun()
-        else:
-            run_label = "Re-run IL4Pred" if is_completed else "Run IL4Pred"
-            if st.button(run_label, icon=":material/play_arrow:"):
-                filtered_fasta, valid_count, total_count = filter_fasta_by_length(
-                    input_fasta, il4_dir,
-                    min_len=config.IL4PRED_MIN_LEN, max_len=config.IL4PRED_MAX_LEN
-                )
-                if valid_count == 0:
-                    st.error(
-                        f"None of the {total_count} sequences in `{input_fasta.name}` are "
-                        f"{config.IL4PRED_MIN_LEN}-{config.IL4PRED_MAX_LEN} aa, so there is nothing "
-                        "for IL4Pred to score. Pick a peptide FASTA rather than whole proteins."
-                    )
-                else:
-                    dropped = total_count - valid_count
-                    if dropped:
-                        st.warning(f"Skipped {dropped} of {total_count} sequences outside {config.IL4PRED_MIN_LEN}-{config.IL4PRED_MAX_LEN} aa; running on the remaining {valid_count}.")
-                    launch_background_worker(status_file, stop_file, pipeline.run_il4pred, fasta_file=filtered_fasta, threshold=il4_thresh, host=il4_host, job=il4_job,
-                                    record_as="il4pred", record_inputs={"input_file": str(filtered_fasta)})
-                    safe_rerun()
-
-        if is_completed:
-            elapsed = status_content.split(":")[1] if ":" in status_content else "N/A"
-            st.success("IL4Pred Results Available.")
-            st.caption(f"Elapsed time: {elapsed} seconds")
-            show_file_info("Result CSV", results_file)
-            if results_file.exists():
-                try:
-                    import csv
-                    total, n_ind = 0, 0
-                    with open(results_file, 'r') as f:
-                        reader = csv.DictReader(f)
-                        for row in reader:
-                            total += 1
-                            # il4pred2.py writes "IL4-inducing" / "IL4 non-inducing".
-                            if row.get('Prediction') == 'IL4-inducing': n_ind += 1
-                    st.info(f"**Result Summary:** Found {n_ind} IL-4 Inducers out of {total}.", icon=":material/insights:")
-                    config.record_run_finish(PROJECT_PATH, "il4pred",
-                        outputs={"result_file": str(results_file)},
-                        parameters={"elapsed_seconds": elapsed, "inducer_count": n_ind}
-                    )
-                except Exception:
-                    pass
-            ui_logic.render_il4pred_results(results_file)
-        elif status_content == "failed":
-            st.error("IL4Pred failed. Check logs.")
-            if log_file.exists():
-                with st.expander("Logs", expanded=True):
-                    with open(log_file, "r") as f: st.code("".join(f.readlines()[-50:]))
-
-    if not is_running:
-        render_log_viewer(log_file, running=False,
-                          failed=(status_content == "failed"))
-
-    st.divider()
-    _, col_proceed = st.columns([3, 2])
-    with col_proceed:
-        st.button("Proceed to IFNEpitope", on_click=set_step, args=("12. IFNEpitope",), use_container_width=True, icon=":material/arrow_forward:")
-
-# ---------------------------------------------------------
-# STEP 12: IFNEpitope
-# ---------------------------------------------------------
-elif step == "12. IFNEpitope":
-    st.markdown(ui.step_header("12. IFNEpitope", "Predicts which epitopes induce interferon gamma."),
-                unsafe_allow_html=True)
-    
-    pep_options = [f for f in ["inputs/safe_peptides.fasta", "inputs/vaxign_sb_peptides.fasta", "inputs/vaxign_peptides.fasta", "inputs/SB_peptides.fasta", "inputs/WB_peptides.fasta", "inputs/NB_peptides.fasta", "peptide.fasta"] if (PROJECT_PATH / f).exists() or (INTERMEDIATE_DIR / f).exists()]
-    if pep_options:
-        selected_input = st.selectbox("Select Input Peptides:", pep_options, key="ifn_input")
-        input_fasta = INTERMEDIATE_DIR / selected_input
-    else:
-        input_fasta = INTERMEDIATE_DIR / "safe_peptides.fasta"
-
-    ifn_dir = INTERMEDIATE_DIR / "ifnepitope"
-    log_file = ifn_dir / "ifnepitope" / "ifnepitope.log"
-    results_file = ifn_dir / "ifnepitope" / "ifnepitope_results.csv"
-    status_file = ifn_dir / "status.txt"
-    
-    status_content, is_running = worker_status(status_file)
-    is_completed = status_content.startswith("completed")
-
-    st.markdown(ui.section_header("File Status", "ui:folder"), unsafe_allow_html=True)
-    show_file_info("Input FASTA", input_fasta)
-    show_file_info("Log File", log_file)
-
-    if not input_fasta.exists():
-        st.warning("Input FASTA not found. Please run an earlier step to generate it.")
-    else:
-        col1, col2, col3 = st.columns(3)
-        with col1: ifn_job = st.selectbox("Job Type", [1, 3], format_func=lambda x: "1: Predict" if x == 1 else "3: Scan", key="ifn_job")
-        with col2: ifn_host = st.selectbox("Host", [1, 2], format_func=lambda x: "Human" if x == 1 else "Mouse", key="ifn_host")
-        with col3: ifn_thresh = st.slider("Threshold", 0.0, 1.0, 0.50, key="ifn_thresh")
-        ifn_window = 8
-        if ifn_job == 3: ifn_window = st.slider("Window Length (Scan Mode)", 8, 20, 8, key="ifn_win")
-        
-        ifn_dir.mkdir(parents=True, exist_ok=True)
-        stop_file = ifn_dir / "STOP"
-
-        if is_running:
-            st.info("IFNEpitope is running...", icon=":material/hourglass_top:")
-            if st.button("Stop IFNEpitope", icon=":material/stop_circle:"):
-                with open(stop_file, "w") as f: f.write("stop")
-                st.warning("Stop signal sent.")
-            render_log_viewer(log_file, running=True)
-            time.sleep(2); safe_rerun()
-        else:
-            run_label = "Re-run IFNEpitope" if is_completed else "Run IFNEpitope"
-            if st.button(run_label, icon=":material/play_arrow:"):
-                filtered_fasta, valid_count, _ = filter_fasta_by_length(input_fasta, ifn_dir, min_len=ifn_window)
-                if valid_count == 0:
-                    st.error(f"No valid peptides found (Must be >= {ifn_window} AA).")
-                else:
-                    launch_background_worker(status_file, stop_file, pipeline.run_ifnepitope, fasta_file=filtered_fasta, threshold=ifn_thresh, host=ifn_host, job=ifn_job, window=ifn_window,
-                                    record_as="ifnepitope", record_inputs={"input_file": str(filtered_fasta)})
-                    safe_rerun()
-
-        if is_completed:
-            elapsed = status_content.split(":")[1] if ":" in status_content else "N/A"
-            st.success("IFNEpitope Results Available.")
-            st.caption(f"Elapsed time: {elapsed} seconds")
-            show_file_info("Result CSV", results_file)
-            
-            if results_file.exists():
-                try:
-                    import csv
-                    total, ind = 0, 0
-                    with open(results_file, 'r') as f:
-                        reader = csv.DictReader(f)
-                        for r in reader:
-                            total += 1
-                            if r.get('Prediction') == 'IFN-γ inducer': ind += 1
-                    st.info(f"**Result Summary:** Found {ind} IFN-γ Inducers out of {total}.", icon=":material/insights:")
-                    config.record_run_finish(PROJECT_PATH, "ifnepitope",
-                        outputs={"result_file": str(results_file)},
-                        parameters={"elapsed_seconds": elapsed, "inducer_count": ind}
-                    )
-                except: pass
-        elif status_content == "failed":
-            st.error("IFNEpitope failed. Check logs.")
-
-    if not is_running:
-        render_log_viewer(log_file, running=False,
-                          failed=(status_content == "failed"))
-
-    st.divider()
-    _, col_proceed = st.columns([3, 2])
-    with col_proceed:
-        st.button("Proceed to Results", on_click=set_step, args=("13. Results",), use_container_width=True, icon=":material/arrow_forward:")
 
 # ---------------------------------------------------------
 # STEP 13: Results Dashboard

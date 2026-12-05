@@ -159,6 +159,10 @@ ICONS = {
         '<rect x="13.4" y="3.6" width="7" height="7" rx="1.6"/>'
         '<rect x="3.6" y="13.4" width="7" height="7" rx="1.6"/>'
         '<path d="M14.4 17h5.8"/><path d="M17.3 14.1v5.8"/>',
+    "ui:sliders":
+        '<path d="M4 7.5h8.2"/><path d="M18.6 7.5H20"/>'
+        '<path d="M4 16.5h3.4"/><path d="M13.8 16.5H20"/>'
+        '<circle cx="15.4" cy="7.5" r="2.2"/><circle cx="10.6" cy="16.5" r="2.2"/>',
     "ui:clock":
         '<circle cx="12" cy="12" r="8.6"/><path d="M12 7.2V12l3.2 2"/>',
     "results":
