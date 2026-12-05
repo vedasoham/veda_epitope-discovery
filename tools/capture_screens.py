@@ -236,29 +236,58 @@ class Chrome:
             time.sleep(0.4)
         return False
 
-    def shot(self, path, max_height=9000):
-        """Capture the whole page, not just the viewport."""
-        # Page.getLayoutMetrics reports the viewport for this app, because
-        # Streamlit sizes its containers to it -- every capture came back
-        # exactly 1200px tall and cropped. Measure the furthest rendered
-        # element instead, which covers both the main column and the sidebar.
-        measured = self.js("""
+    #: The two blocks Streamlit sizes to their contents. Everything above
+    #: them -- stAppViewContainer, stMain, and the body itself -- is sized to
+    #: the viewport, so asking the document how tall it is answers with the
+    #: window: 1200, always. Measuring those instead is why captures used to
+    #: come out at whatever height the page happened to be when asked, and
+    #: why the same page gave 1719 one run and 935 the next.
+    CONTENT_BLOCKS = ("stMainBlockContainer", "stSidebarContent")
+
+    def content_height(self):
+        """How tall the rendered page actually is, in CSS pixels.
+
+        The blocks themselves are measured through their descendants, not
+        directly: the sidebar's container is stretched to the window like
+        everything above it, so asking it its height answers with the
+        viewport and the reading grows every time the viewport does.
+        """
+        return self.js("""
         (() => {
+          const names = %s;
           let bottom = 0;
-          document.querySelectorAll('body *').forEach(el => {
-            const r = el.getBoundingClientRect();
-            if (r.width > 0 && r.height > 0 && r.bottom > bottom) bottom = r.bottom;
+          names.forEach(name => {
+            const root = document.querySelector(`[data-testid="${name}"]`);
+            if (!root) return;
+            root.querySelectorAll('*').forEach(el => {
+              const r = el.getBoundingClientRect();
+              if (r.width > 0 && r.height > 0 && r.bottom > bottom) {
+                bottom = r.bottom;
+              }
+            });
           });
           return Math.ceil(bottom + window.scrollY);
         })()
-        """) or 0
-        metrics = self.call("Page.getLayoutMetrics")
-        size = metrics.get("cssContentSize") or metrics.get("contentSize") or {}
-        height = int(min(max(measured, size.get("height", 0), 700), max_height)) + 32
-        self.call("Emulation.setDeviceMetricsOverride", {
-            "width": self.width, "height": height,
-            "deviceScaleFactor": self.scale, "mobile": False})
-        time.sleep(0.5)
+        """ % json.dumps(list(self.CONTENT_BLOCKS))) or 0
+
+    def shot(self, path, max_height=9000):
+        """Capture the whole page, not just the viewport."""
+        # Growing the viewport can reflow the page taller -- a wrapped line
+        # unwraps, a chart re-draws -- so measure again after each resize and
+        # stop once it stops growing, rather than trusting one reading.
+        height = 0
+        for _ in range(4):
+            metrics = self.call("Page.getLayoutMetrics")
+            size = metrics.get("cssContentSize") or metrics.get("contentSize") or {}
+            want = int(min(max(self.content_height(), size.get("height", 0), 700),
+                           max_height)) + 48
+            if want <= height:
+                break
+            height = want
+            self.call("Emulation.setDeviceMetricsOverride", {
+                "width": self.width, "height": height,
+                "deviceScaleFactor": self.scale, "mobile": False})
+            time.sleep(0.5)
         data = self.call("Page.captureScreenshot",
                          {"format": "png", "captureBeyondViewport": True})
         Path(path).write_bytes(base64.b64decode(data["data"]))
@@ -269,7 +298,7 @@ class Chrome:
         return height
 
 
-def trim_bottom(path, margin=30, floor=420, tol=14, scale=2):
+def trim_bottom(path, margin=64, floor=420, tol=14, scale=2):
     """Crop the dead space under the content.
 
     The measured height overshoots, because Streamlit's app container is sized
@@ -333,6 +362,18 @@ def first_project_id(app_dir="."):
     return None
 
 
+def project_lock(project_id, app_dir="."):
+    """The lock file inside a project's own folder, or None if not found."""
+    try:
+        data = json.loads((Path(app_dir) / ".veda_projects.json").read_text())
+        for rec in data.get("projects", []):
+            if rec.get("id") == project_id:
+                return Path(rec.get("directory", "")) / ".veda_lock.json"
+    except (OSError, ValueError):
+        pass
+    return None
+
+
 def slugify(text):
     keep = [c.lower() if c.isalnum() else "-" for c in text]
     out = "".join(keep)
@@ -388,7 +429,15 @@ def main():
         if not project_id:
             print("  skip  step pages: no project in the registry")
             return 0
+        lock = project_lock(project_id)
         for i, label in enumerate(STEP_LABELS, start=5):
+            # Each navigation opens a fresh Streamlit session against the same
+            # server, so the page before this one still holds the project's
+            # lock and its PID is still alive -- which put an "also open in
+            # another window" warning down the sidebar of every step shot.
+            # The lock is this capture's own, so it goes.
+            if lock is not None and lock.exists():
+                lock.unlink()
             qs = urllib.parse.urlencode({"p": project_id, "step": label})
             name = f"{i:02d}-step-{slugify(label)}"
             chrome.goto(f"{args.url}/?{qs}", timeout=180)
@@ -399,6 +448,9 @@ def main():
             print(f"  ok    {name}.png  ({args.width}x{(trimmed or h*args.scale)//args.scale})")
     finally:
         chrome.stop()
+        lock = project_lock(args.project or first_project_id())
+        if lock is not None and lock.exists():
+            lock.unlink()
 
     print(f"\n{len(written)} screenshot(s) in {out.resolve()}")
     return 0 if written else 1
