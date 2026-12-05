@@ -65,10 +65,6 @@ def safe_rerun():
     else:
         st.experimental_rerun()
 
-def set_step(step_name):
-    """Callback to safely update the pipeline step."""
-    st.session_state.pipeline_step_radio = step_name
-
 def get_project_metadata(project_path):
     """Safely read project_data.json"""
     p_data = project_path / "project_data.json"
@@ -1127,8 +1123,9 @@ def _step_running(ctx):
         note = (spec.running_note(ctx) if spec.running_note
                 else f"{spec.tool} is running…")
         st.info(note, icon=":material/hourglass_top:")
-    if st.button(f"Stop {spec.tool}", icon=":material/stop_circle:",
-                 key=f"{spec.key}_stop", disabled=pending):
+    if action_slot().button(f"Stop {spec.tool}", icon=":material/stop_circle:",
+                            key=f"{spec.key}_stop", disabled=pending,
+                            use_container_width=True):
         ctx.stop.write_text("stop")
         if spec.on_stop:
             spec.on_stop(ctx)
@@ -1138,12 +1135,30 @@ def _step_running(ctx):
     safe_rerun()
 
 
+#: How the page is split to put a step's action button on the right. The
+#: button used to sit at the left margin under the settings, with the page's
+#: only right-aligned control being a "Proceed to <next tool>" that
+#: duplicated the sidebar. With that gone, Run is the page's one action and
+#: this is where the eye already ends up.
+ACTION_SPLIT = [3, 2]
+
+
+def action_slot():
+    """The right-hand column a step's Run or Stop button goes in."""
+    _, slot = st.columns(ACTION_SPLIT)
+    return slot
+
+
 def _step_run_button(ctx, kwargs, blocked):
     """The Run button, and everything between pressing it and the worker."""
     spec = ctx.spec
     label = f"{'Re-run' if ctx.is_completed else 'Run'} {spec.tool}"
-    if st.button(label, icon=":material/play_arrow:", type="primary",
-                 key=f"{spec.key}_run", disabled=blocked is not None):
+    # Only the button is in the narrow column. What a press has to say --
+    # how many sequences were skipped, why none could be used -- is written
+    # at full width below it, where it has room to be read.
+    if action_slot().button(label, icon=":material/play_arrow:", type="primary",
+                            key=f"{spec.key}_run", disabled=blocked is not None,
+                            use_container_width=True):
         if spec.filter_input:
             fasta_in, kept, total = filter_fasta_by_length(
                 ctx.input, ctx.work, min_len=ctx.min_len, max_len=ctx.max_len)
@@ -1280,12 +1295,6 @@ def render_tool_step(spec):
         render_log_viewer(ctx.log, running=False,
                           failed=(ctx.status == "failed"))
 
-    st.divider()
-    _, _onward = st.columns([3, 2])
-    with _onward:
-        st.button(f"Proceed to {spec.next_step.split('. ', 1)[1]}",
-                  on_click=set_step, args=(spec.next_step,),
-                  use_container_width=True, icon=":material/arrow_forward:")
 
 
 # --- what each of the seven has that the others do not -----------------------
@@ -3351,10 +3360,6 @@ if step == "1. Upload & Filter":
                 st.session_state['refetch_seq_cache'] = {}
                 safe_rerun()
         
-        st.divider()
-        _, col_proceed = st.columns([3, 2])
-        with col_proceed:
-            st.button("Proceed to NetMHCpan", on_click=set_step, args=("2. NetMHCpan",), use_container_width=True, icon=":material/arrow_forward:")
 
 # ---------------------------------------------------------
 # STEP 2: NetMHCpan
@@ -3381,11 +3386,14 @@ elif step == "2. NetMHCpan":
     if "selected_alleles_i" not in st.session_state: st.session_state.selected_alleles_i = []
     def select_all_alleles_i(): st.session_state.selected_alleles_i = available_alleles
     def clear_all_alleles_i(): st.session_state.selected_alleles_i = []
+    selected_alleles = st.multiselect("2. Select Target Alleles (MHC-I)", available_alleles, key="selected_alleles_i")
+    # Below the list, not above it: they act on the selection the list
+    # shows, so they belong where that selection is -- and the dropdown
+    # is what the eye goes to first.
     col_sel, col_clr, _ = st.columns([1, 1, 4])
     with col_sel: st.button("Select All Visible", on_click=select_all_alleles_i, use_container_width=True, key="mhc1_select")
     with col_clr: st.button("Clear Selection", on_click=clear_all_alleles_i, use_container_width=True, key="mhc1_clear")
-    
-    selected_alleles = st.multiselect("2. Select Target Alleles (MHC-I)", available_alleles, key="selected_alleles_i")
+
     st.markdown(f"**Selected Alleles:** `{len(selected_alleles)}`")
     
     max_cpus = os.cpu_count() or 4
@@ -3468,8 +3476,10 @@ elif step == "2. NetMHCpan":
                 if total > 0: st.progress(completed / total)
             except ValueError: pass
 
-        if is_running and st.button("Stop NetMHCpan", icon=":material/stop_circle:",
-                                    disabled=stopping):
+        if is_running and action_slot().button("Stop NetMHCpan",
+                                               icon=":material/stop_circle:",
+                                               disabled=stopping,
+                                               use_container_width=True):
             with open(stop_file, "w") as f: f.write("stop")
             safe_rerun()
 
@@ -3528,7 +3538,9 @@ elif step == "2. NetMHCpan":
                     safe_rerun()
         else:
             run_btn_label = "Re-run NetMHCpan" if st.session_state.get('netmhcpan_complete') else "Run NetMHCpan"
-            if st.button(run_btn_label, key="mhc1_run", icon=":material/play_arrow:"):
+            if action_slot().button(run_btn_label, key="mhc1_run", type="primary",
+                                    icon=":material/play_arrow:",
+                                    use_container_width=True):
                 if not selected_alleles: st.error("Please select at least one allele.")
                 elif not target_fasta.exists(): st.error("'peptide.fasta' not found. Please complete Step 1.")
                 else:
@@ -3561,10 +3573,6 @@ elif step == "2. NetMHCpan":
         render_log_viewer(log_file, running=False,
                           failed=(status_content == "failed"))
 
-    st.divider()
-    _, col_proceed = st.columns([3, 2])
-    with col_proceed:
-        st.button("Proceed to NetMHCIIpan", on_click=set_step, args=("3. NetMHCIIpan",), use_container_width=True, icon=":material/arrow_forward:")
 
 # ---------------------------------------------------------
 # STEP 3: NetMHCIIpan
@@ -3592,11 +3600,14 @@ elif step == "3. NetMHCIIpan":
     def select_all_alleles_ii(): st.session_state.selected_alleles_ii = available_alleles_ii
     def clear_all_alleles_ii(): st.session_state.selected_alleles_ii = []
     
+    selected_alleles_ii = st.multiselect("2. Select Target Alleles (MHC-II)", available_alleles_ii, key="selected_alleles_ii")
+    # Below the list, not above it: they act on the selection the list
+    # shows, so they belong where that selection is -- and the dropdown
+    # is what the eye goes to first.
     col_sel, col_clr, _ = st.columns([1, 1, 4])
     with col_sel: st.button("Select All Visible", on_click=select_all_alleles_ii, use_container_width=True, key="mhc2_select")
     with col_clr: st.button("Clear Selection", on_click=clear_all_alleles_ii, use_container_width=True, key="mhc2_clear")
-    
-    selected_alleles_ii = st.multiselect("2. Select Target Alleles (MHC-II)", available_alleles_ii, key="selected_alleles_ii")
+
     st.markdown(f"**Selected Alleles:** `{len(selected_alleles_ii)}`")
 
     max_cpus = os.cpu_count() or 4
@@ -3680,8 +3691,10 @@ elif step == "3. NetMHCIIpan":
                 if total > 0: st.progress(completed / total)
             except: pass
 
-        if is_running and st.button("Stop NetMHCIIpan", icon=":material/stop_circle:",
-                                    disabled=stopping):
+        if is_running and action_slot().button("Stop NetMHCIIpan",
+                                               icon=":material/stop_circle:",
+                                               disabled=stopping,
+                                               use_container_width=True):
             with open(stop_file_ii, "w") as f: f.write("stop")
             safe_rerun()
         
@@ -3739,7 +3752,9 @@ elif step == "3. NetMHCIIpan":
                     safe_rerun()
         else:
             run_btn_label_ii = "Re-run NetMHCIIpan" if st.session_state.get('netmhciipan_complete') else "Run NetMHCIIpan"
-            if st.button(run_btn_label_ii, key="mhc2_run", icon=":material/play_arrow:"):
+            if action_slot().button(run_btn_label_ii, key="mhc2_run", type="primary",
+                                    icon=":material/play_arrow:",
+                                    use_container_width=True):
                 if not selected_alleles_ii: st.error("Please select at least one allele.")
                 elif not target_fasta.exists(): st.error("'peptide.fasta' not found. Please complete Step 1.")
                 else:
@@ -3771,10 +3786,6 @@ elif step == "3. NetMHCIIpan":
         render_log_viewer(log_file_ii, running=False,
                           failed=(status_content == "failed"))
 
-    st.divider()
-    _, col_proceed = st.columns([3, 2])
-    with col_proceed:
-        st.button("Proceed to GibbsCluster", on_click=set_step, args=("4. GibbsCluster",), use_container_width=True, icon=":material/arrow_forward:")
 
 # ---------------------------------------------------------
 # STEP 4: GibbsCluster
@@ -3815,15 +3826,19 @@ elif step == "4. GibbsCluster":
                 st.warning("Stopping GibbsCluster…", icon=":material/stop_circle:")
             else:
                 st.info("GibbsCluster is running...", icon=":material/hourglass_top:")
-            if st.button("Stop GibbsCluster", icon=":material/stop_circle:",
-                         disabled=stop_pending(stop_file)):
+            if action_slot().button("Stop GibbsCluster",
+                                    icon=":material/stop_circle:",
+                                    disabled=stop_pending(stop_file),
+                                    use_container_width=True):
                 with open(stop_file, "w") as f: f.write("stop")
                 safe_rerun()
             render_log_viewer(log_file, running=True)
             time.sleep(2); safe_rerun()
         else:
             run_btn_label_gibbs = "Re-run GibbsCluster" if is_completed else "Run GibbsCluster"
-            if st.button(run_btn_label_gibbs, icon=":material/play_arrow:"):
+            if action_slot().button(run_btn_label_gibbs, type="primary",
+                                    icon=":material/play_arrow:",
+                                    use_container_width=True):
                 launch_background_worker(status_file, stop_file, gibbscluster_worker.run, peptide_file=input_fasta, output_dir=out_dir, clusters=n_clusters, motif_len=motif_len, stop_file=stop_file, log_file=log_file,
                                     record_as="gibbscluster", record_inputs={"input_file": str(input_fasta)})
                 safe_rerun()
@@ -3879,10 +3894,6 @@ elif step == "4. GibbsCluster":
             render_log_viewer(log_file, running=False,
                               failed=(status_content == "failed"))
 
-    st.divider()
-    _, col_proceed = st.columns([3, 2])
-    with col_proceed:
-        st.button("Proceed to DeepLoc2", on_click=set_step, args=("5. DeepLoc2",), use_container_width=True, icon=":material/arrow_forward:")
 
 # ---------------------------------------------------------
 # STEP 5: DeepLoc2
@@ -4097,15 +4108,20 @@ elif step == "5. DeepLoc2":
                 st.warning("Stopping DeepLoc2…", icon=":material/stop_circle:")
             else:
                 st.info("DeepLoc2 is running...", icon=":material/hourglass_top:")
-            if st.button("Stop DeepLoc2", icon=":material/stop_circle:",
-                         disabled=stop_pending(stop_file)):
+            if action_slot().button("Stop DeepLoc2",
+                                    icon=":material/stop_circle:",
+                                    disabled=stop_pending(stop_file),
+                                    use_container_width=True):
                 with open(stop_file, "w") as f: f.write("stop")
                 safe_rerun()
             render_log_viewer(log_file, running=True)
             time.sleep(poll_wait(stop_file)); safe_rerun()
         else:
             run_label = "Re-run DeepLoc2" if is_completed else "Run DeepLoc2"
-            if st.button(run_label, disabled=(not input_fasta or not input_fasta.exists()), icon=":material/play_arrow:"):
+            if action_slot().button(run_label, type="primary",
+                                    disabled=(not input_fasta or not input_fasta.exists()),
+                                    icon=":material/play_arrow:",
+                                    use_container_width=True):
                 launch_background_worker(status_file, stop_file, deeploc_worker.run, fasta_path=input_fasta, output_dir=deeploc_dir, model=dl_model, plot=dl_plot, log_file=log_file, stop_file=stop_file,
                                     record_as="deeploc2", record_inputs={"input_file": str(input_fasta)})
                 safe_rerun()
@@ -4298,10 +4314,6 @@ elif step == "5. DeepLoc2":
         render_log_viewer(log_file, running=False,
                           failed=(status_content == "failed"))
 
-    st.divider()
-    _, col_proceed = st.columns([3, 2])
-    with col_proceed:
-        st.button("Proceed to DeepTMHMM", on_click=set_step, args=("6. DeepTMHMM",), use_container_width=True, icon=":material/arrow_forward:")
 
 # ---------------------------------------------------------
 # STEP 6: DeepTMHMM
@@ -4319,10 +4331,6 @@ elif step in TOOL_STEPS:
 #     st.warning("Dashboard is currently disabled.")
 #     # dashboard.render_dashboard()
 #     
-#     st.divider()
-#     _, col_proceed = st.columns([3, 2])
-#     with col_proceed:
-#         st.button("Proceed to Publication Figures", on_click=set_step, args=("14. Publication Figures",), use_container_width=True)
 
 # ---------------------------------------------------------
 # STEP 13: Results
@@ -4439,11 +4447,6 @@ elif step == "13. Results":
             else:
                 cols[2].caption("Collect first")
 
-    st.divider()
-    _, col_proceed = st.columns([3, 2])
-    with col_proceed:
-        st.button("\u27a1\ufe0f Proceed to Publication Figures", on_click=set_step,
-                  args=("14. Publication Figures",), use_container_width=True)
 
 # ---------------------------------------------------------
 # STEP 14: Publication Figures
