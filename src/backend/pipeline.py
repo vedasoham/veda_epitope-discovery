@@ -11,6 +11,7 @@ import datetime
 import config
 
 from .workers import netmhc_worker, gibbs_worker, vaxign_worker, algpred_worker, toxinpred_worker, il2pred_worker, il4pred_worker, ifnepitope_worker
+from .services import cancel
 from . import parsers
 
 # NOTE: These are placeholder functions. You will replace the logic inside them
@@ -226,7 +227,9 @@ def run_deeptmhmm(fasta_file: Path, stop_file: Path = None, timeout: int = None,
                 _log(log_file, f"❌ Timed out after {timeout}s waiting for DeepTMHMM.")
                 _terminate(proc)
                 return False
-            time.sleep(2)
+            # Interruptible, so Stop is acted on at once rather than at the
+            # end of whichever two-second nap it landed in.
+            cancel.sleep(2, stop_file=stop_file)
 
     except Exception as e:
         _log(log_file, f"ERROR: could not run the DeepTMHMM worker: {e}")
@@ -249,7 +252,8 @@ def run_deeptmhmm(fasta_file: Path, stop_file: Path = None, timeout: int = None,
     return True
 
 def run_mhc(
-    fasta_file: Path, tool: str, species: str, alleles: List[str], max_jobs: int = 16, log_file: Path = None, length: int = 8
+    fasta_file: Path, tool: str, species: str, alleles: List[str], max_jobs: int = 16, log_file: Path = None, length: int = 8,
+    stop_file: Path = None
 ) -> bool:
     print(f"BACKEND: Running {tool} for {species} with alleles {alleles} on {fasta_file.name}")
     
@@ -314,7 +318,8 @@ def run_mhc(
             tool_path=tool_bin,
             tool_home=tool_home,
             max_jobs=max_jobs,
-            log_file=log_file
+            log_file=log_file,
+            stop_file=stop_file
         )
         
         if success:
@@ -420,7 +425,8 @@ def run_vaxign_ml(fasta_file: Path, organism: str, sudo_password: str = None, pr
     _log(log_file, f"Vaxign-ML finished. Success: {success}")
     return success
 
-def run_algpred(fasta_file: Path, threshold: float = 0.3, model: int = 2) -> bool:
+def run_algpred(fasta_file: Path, threshold: float = 0.3, model: int = 2,
+                stop_file: Path = None) -> bool:
     print(f"BACKEND: Running AlgPred 2.0 on {fasta_file.name}")
     output_dir = fasta_file.parent / "algpred"
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -432,12 +438,14 @@ def run_algpred(fasta_file: Path, threshold: float = 0.3, model: int = 2) -> boo
         output_dir=output_dir,
         threshold=threshold,
         model=model,
-        log_file=log_file
+        log_file=log_file,
+        stop_file=stop_file
     )
     _log(log_file, f"AlgPred finished. Success: {success}")
     return success
 
-def run_toxinpred(fasta_file: Path, threshold: float = 0.6, model: int = 1) -> bool:
+def run_toxinpred(fasta_file: Path, threshold: float = 0.6, model: int = 1,
+                  stop_file: Path = None) -> bool:
     print(f"BACKEND: Running ToxinPred on {fasta_file.name} with threshold {threshold}")
     output_dir = fasta_file.parent / "toxinpred"
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -449,12 +457,14 @@ def run_toxinpred(fasta_file: Path, threshold: float = 0.6, model: int = 1) -> b
         output_dir=output_dir,
         threshold=threshold,
         model=model,
-        log_file=log_file
+        log_file=log_file,
+        stop_file=stop_file
     )
     _log(log_file, f"ToxinPred finished. Success: {success}")
     return success
 
-def run_il2pred(fasta_file: Path, threshold: float = 0.38, job: int = 1, model: int = 1) -> bool:
+def run_il2pred(fasta_file: Path, threshold: float = 0.38, job: int = 1, model: int = 1,
+                stop_file: Path = None) -> bool:
     print(f"BACKEND: Running IL2Pred on {fasta_file.name}")
     output_dir = fasta_file.parent / "il2pred"
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -467,12 +477,14 @@ def run_il2pred(fasta_file: Path, threshold: float = 0.38, job: int = 1, model: 
         threshold=threshold,
         job=job,
         model=model,
-        log_file=log_file
+        log_file=log_file,
+        stop_file=stop_file
     )
     _log(log_file, f"IL2Pred finished. Success: {success}")
     return success
 
-def run_il4pred(fasta_file: Path, threshold: float = 0.5, host: int = 1, job: int = 1) -> bool:
+def run_il4pred(fasta_file: Path, threshold: float = 0.5, host: int = 1, job: int = 1,
+                stop_file: Path = None) -> bool:
     """Run IL4Pred 2.0 on a FASTA of peptides.
 
     host: 1 = human, 2 = mouse.  job: 1 = main model, 2/3 = the alternates.
@@ -493,12 +505,14 @@ def run_il4pred(fasta_file: Path, threshold: float = 0.5, host: int = 1, job: in
         threshold=threshold,
         host=host,
         job=job,
-        log_file=log_file
+        log_file=log_file,
+        stop_file=stop_file
     )
     _log(log_file, f"IL4Pred finished. Success: {success}")
     return success
 
-def run_ifnepitope(fasta_file: Path, threshold: float = 0.49, host: int = 1, job: int = 1, window: int = 8) -> bool:
+def run_ifnepitope(fasta_file: Path, threshold: float = 0.49, host: int = 1, job: int = 1, window: int = 8,
+                   stop_file: Path = None) -> bool:
     print(f"BACKEND: Running IFNEpitope on {fasta_file.name}")
     output_dir = fasta_file.parent / "ifnepitope"
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -512,7 +526,8 @@ def run_ifnepitope(fasta_file: Path, threshold: float = 0.49, host: int = 1, job
         host=host,
         job=job,
         window=window,
-        log_file=log_file
+        log_file=log_file,
+        stop_file=stop_file
     )
     _log(log_file, f"IFNEpitope finished. Success: {success}")
     return success

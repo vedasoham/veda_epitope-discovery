@@ -5,7 +5,10 @@ from pathlib import Path
 import datetime
 import time
 
-def run(fasta_path, output_dir, model="Fast", plot=False, log_file=None):
+from backend.services import cancel
+
+def run(fasta_path, output_dir, model="Fast", plot=False, log_file=None,
+        stop_file=None):
     def log(msg):
         timestamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         entry = f"[{timestamp}] {msg}"
@@ -38,7 +41,12 @@ def run(fasta_path, output_dir, model="Fast", plot=False, log_file=None):
 
     try:
         log(f"🚀 Executing: {' '.join(cmd)}")
-        result = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        result = cancel.run(cmd, stop_file=stop_file, capture_output=True,
+                            text=True)
+
+        if result.cancelled:
+            log("\U0001f6d1 DeepLoc2 stopped by user.")
+            return False
 
         if result.stdout: log(f"STDOUT:\n{result.stdout.strip()}")
         if result.stderr: log(f"STDERR:\n{result.stderr.strip()}")

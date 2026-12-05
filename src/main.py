@@ -30,7 +30,7 @@ from backend import pipeline
 from backend import parsers
 from backend import results as tool_results
 from backend import veda_log
-from backend.services import (docker_probe, fasta, filtering,
+from backend.services import (cancel, docker_probe, fasta, filtering,
                               tabular, telemetry, uploads)
 from backend.workers import vaxign_worker, deeploc_worker, gibbscluster_worker
 import dashboard
@@ -780,6 +780,22 @@ RUN_PARAM_NOISE = {"stop_file", "log_file", "progress_callback",
                    "peptide_file", "fasta_path", "fasta_file"}
 
 
+def stop_pending(stop_file):
+    """Has Stop been pressed on a run that has not yet noticed?"""
+    return cancel.stopped(stop_file)
+
+
+def poll_wait(stop_file):
+    """How long to wait before redrawing a step that is running.
+
+    Two seconds normally -- a run can last hours and there is nothing to see
+    between log lines. Half a second once Stop has been pressed, so the
+    "Stopping" notice is replaced by the stopped state as soon as the worker
+    writes it instead of up to two seconds later.
+    """
+    return 0.5 if stop_pending(stop_file) else 2.0
+
+
 def launch_background_worker(status_file, stop_signal_file, func, *args,
                             record_as=None, record_inputs=None, **kwargs):
     """Standardized background worker launcher.
@@ -1068,17 +1084,23 @@ def _step_input(spec):
 def _step_running(ctx):
     """The in-progress view. Ends in a rerun, so nothing after it is reached."""
     spec = ctx.spec
-    note = (spec.running_note(ctx) if spec.running_note
-            else f"{spec.tool} is running…")
-    st.info(note, icon=":material/hourglass_top:")
+    pending = stop_pending(ctx.stop)
+    if pending:
+        # Said instead of "is running", because it no longer is: the worker
+        # has been signalled and is writing out what it has.
+        st.warning(f"Stopping {spec.tool}…", icon=":material/stop_circle:")
+    else:
+        note = (spec.running_note(ctx) if spec.running_note
+                else f"{spec.tool} is running…")
+        st.info(note, icon=":material/hourglass_top:")
     if st.button(f"Stop {spec.tool}", icon=":material/stop_circle:",
-                 key=f"{spec.key}_stop"):
+                 key=f"{spec.key}_stop", disabled=pending):
         ctx.stop.write_text("stop")
-        st.warning("Stop signal sent.")
         if spec.on_stop:
             spec.on_stop(ctx)
+        safe_rerun()
     render_log_viewer(ctx.log, running=True)
-    time.sleep(2)
+    time.sleep(poll_wait(ctx.stop))
     safe_rerun()
 
 
@@ -1207,6 +1229,11 @@ def render_tool_step(spec):
         st.markdown(ui.section_header("Settings", "ui:sliders"),
                     unsafe_allow_html=True)
         kwargs = spec.params(ctx) if spec.params else {}
+        # Handed to every runner rather than asked for by each spec: the Stop
+        # button writes this file and the worker is what has to notice it.
+        # Six of the seven never received it, so Stop wrote a file nobody
+        # read and the step went on to completion regardless.
+        kwargs.setdefault("stop_file", ctx.stop)
         blocked = spec.gate(ctx) if spec.gate else None
         ctx.work.mkdir(parents=True, exist_ok=True)
         if ctx.is_running:
@@ -1808,16 +1835,33 @@ def run_batched_mhc(tool_name, input_fasta, output_dir, alleles, species="human"
 
     tool_key = "netmhciipan" if "ii" in tool_name.lower() else "netmhcpan"
 
+    def give_up(where):
+        """Record that the user stopped the run, here.
+
+        Called from every point the loop can be interrupted. It used to be
+        inline at the top of the batch loop only, which meant Stop was
+        noticed no sooner than the end of the batch it was pressed during --
+        minutes, for a wide allele selection. The tool itself is killed by
+        netmhc_worker, which now watches the same file.
+        """
+        with open(log_file, "a") as f:
+            f.write(f"\n!!! Process Stopped by User at {where}\n")
+        with open(status_file, "w") as f: f.write("stopped")
+        try: stop_file.unlink()
+        except OSError: pass
+        return False
+
     for i, b_file in enumerate(batches):
         if stop_file.exists():
-            with open(log_file, "a") as f: f.write(f"\n!!! Process Stopped by User at Batch {i+1}\n")
-            with open(status_file, "w") as f: f.write("stopped")
-            try: stop_file.unlink(); 
-            except OSError: pass
-            return False
+            return give_up(f"Batch {i+1}")
 
         # Iterate over allele chunks
         for chunk_idx, allele_chunk in enumerate(allele_chunks):
+            # Checked per chunk as well as per batch: one batch is a whole
+            # pass over every selected allele, so this is the difference
+            # between Stop taking a second and taking several minutes.
+            if stop_file.exists():
+                return give_up(f"Batch {i+1}, part {chunk_idx+1}")
             part_suffix = f" [Part {chunk_idx+1}/{len(allele_chunks)}]" if len(allele_chunks) > 1 else ""
             
             current_fasta = b_file
@@ -1846,7 +1890,7 @@ def run_batched_mhc(tool_name, input_fasta, output_dir, alleles, species="human"
                 is_temp_file = True
 
             try:
-                success = pipeline.run_mhc(fasta_file=current_fasta, tool=tool_key, species=species, alleles=allele_chunk, max_jobs=threads, log_file=log_file, length=length)
+                success = pipeline.run_mhc(fasta_file=current_fasta, tool=tool_key, species=species, alleles=allele_chunk, max_jobs=threads, log_file=log_file, length=length, stop_file=stop_file)
                 if not success:
                     with open(log_file, "a") as f: 
                         f.write(f"!!! Batch {i+1}{part_suffix} Failed: NetMHC tool returned an error or empty output.\n")
@@ -1877,12 +1921,17 @@ def run_batched_mhc(tool_name, input_fasta, output_dir, alleles, species="human"
                 if is_temp_file and current_fasta.exists():
                     current_fasta.unlink()
         
+        if stop_file.exists():
+            return give_up(f"Batch {i+1}")
+
         # Update status with progress
         with open(status_file, "w") as f: f.write(f"running:{os.getpid()}:{i+1}:{total_batches}:{len(allele_chunks)}")
         
         import gc
         gc.collect()
-        time.sleep(1)
+        # Interruptible: a plain sleep(1) per batch is a second of the Stop
+        # delay for no reason.
+        cancel.sleep(1, stop_file=stop_file)
 
     # Concatenate Results, Generate Stats, and Cleanup
     with open(log_file, "a") as f: f.write("\nFinalizing results...\n")
@@ -3035,15 +3084,14 @@ if step == "1. Upload & Filter":
             with stop_col:
                 if st.button("Stop Fetching", icon=":material/stop_circle:"):
                     st.session_state['is_fetching'] = False
-                    st.warning("Fetching stopped by user. Saving partial results...")
-                    time.sleep(1)
+                    # Redrawn at once. The second this used to sleep was a
+                    # second of a Stop that had already taken effect.
                     safe_rerun()
 
             # Check if done
             if current_idx >= total_prots:
                 st.session_state['is_fetching'] = False
                 st.success("Fetching complete!")
-                time.sleep(1)
                 safe_rerun()
 
             # Process Batch
@@ -3203,8 +3251,6 @@ if step == "1. Upload & Filter":
                 with stop_col:
                     if st.button("Stop", icon=":material/stop_circle:"):
                         st.session_state['is_refetching'] = False
-                        st.warning("Re-fetching stopped. Saving partial results...")
-                        time.sleep(1)
                         safe_rerun()
 
                 # Check completion
@@ -3356,7 +3402,10 @@ elif step == "2. NetMHCpan":
         st.session_state['netmhcpan_complete'] = True
     
     if is_running or is_finalizing:
-        if is_finalizing:
+        stopping = stop_pending(stop_file)
+        if stopping:
+            st.warning("Stopping NetMHCpan…", icon=":material/stop_circle:")
+        elif is_finalizing:
             st.info("Finalizing results and generating stats...", icon=":material/hourglass_top:")
         else:
             st.info("NetMHCpan is running...", icon=":material/hourglass_top:")
@@ -3385,12 +3434,13 @@ elif step == "2. NetMHCpan":
                 if total > 0: st.progress(completed / total)
             except ValueError: pass
 
-        if is_running and st.button("Stop NetMHCpan", icon=":material/stop_circle:"):
+        if is_running and st.button("Stop NetMHCpan", icon=":material/stop_circle:",
+                                    disabled=stopping):
             with open(stop_file, "w") as f: f.write("stop")
-            st.warning("Stopping...")
-        
+            safe_rerun()
+
         render_log_viewer(log_file, running=True, title="View Live Log")
-        time.sleep(2)
+        time.sleep(poll_wait(stop_file))
         safe_rerun()
 
     elif status_content == "stale":
@@ -3562,7 +3612,10 @@ elif step == "3. NetMHCIIpan":
         st.session_state['netmhciipan_complete'] = True
 
     if is_running or is_finalizing:
-        if is_finalizing:
+        stopping = stop_pending(stop_file_ii)
+        if stopping:
+            st.warning("Stopping NetMHCIIpan…", icon=":material/stop_circle:")
+        elif is_finalizing:
             st.info("Finalizing results and generating stats...", icon=":material/hourglass_top:")
         else:
             st.info("NetMHCIIpan is running...", icon=":material/hourglass_top:")
@@ -3591,12 +3644,13 @@ elif step == "3. NetMHCIIpan":
                 if total > 0: st.progress(completed / total)
             except: pass
 
-        if is_running and st.button("Stop NetMHCIIpan", icon=":material/stop_circle:"):
+        if is_running and st.button("Stop NetMHCIIpan", icon=":material/stop_circle:",
+                                    disabled=stopping):
             with open(stop_file_ii, "w") as f: f.write("stop")
-            st.warning("Stopping...")
+            safe_rerun()
         
         render_log_viewer(log_file_ii, running=True)
-        time.sleep(2)
+        time.sleep(poll_wait(stop_file_ii))
         safe_rerun()
     
     elif status_content == "stale":
@@ -3719,10 +3773,14 @@ elif step == "4. GibbsCluster":
         with c2: motif_len = st.slider("Motif Length", 8, 20, 9, key="gibbs_len")
         
         if is_running:
-            st.info("GibbsCluster is running...", icon=":material/hourglass_top:")
-            if st.button("Stop GibbsCluster", icon=":material/stop_circle:"):
+            if stop_pending(stop_file):
+                st.warning("Stopping GibbsCluster…", icon=":material/stop_circle:")
+            else:
+                st.info("GibbsCluster is running...", icon=":material/hourglass_top:")
+            if st.button("Stop GibbsCluster", icon=":material/stop_circle:",
+                         disabled=stop_pending(stop_file)):
                 with open(stop_file, "w") as f: f.write("stop")
-                st.warning("Stop signal sent.")
+                safe_rerun()
             render_log_viewer(log_file, running=True)
             time.sleep(2); safe_rerun()
         else:
@@ -3997,16 +4055,20 @@ elif step == "5. DeepLoc2":
 
     if can_proceed:
         if is_running:
-            st.info("DeepLoc2 is running...", icon=":material/hourglass_top:")
-            if st.button("Stop DeepLoc2", icon=":material/stop_circle:"):
+            if stop_pending(stop_file):
+                st.warning("Stopping DeepLoc2…", icon=":material/stop_circle:")
+            else:
+                st.info("DeepLoc2 is running...", icon=":material/hourglass_top:")
+            if st.button("Stop DeepLoc2", icon=":material/stop_circle:",
+                         disabled=stop_pending(stop_file)):
                 with open(stop_file, "w") as f: f.write("stop")
-                st.warning("Stop signal sent.")
+                safe_rerun()
             render_log_viewer(log_file, running=True)
-            time.sleep(2); safe_rerun()
+            time.sleep(poll_wait(stop_file)); safe_rerun()
         else:
             run_label = "Re-run DeepLoc2" if is_completed else "Run DeepLoc2"
             if st.button(run_label, disabled=(not input_fasta or not input_fasta.exists()), icon=":material/play_arrow:"):
-                launch_background_worker(status_file, stop_file, deeploc_worker.run, fasta_path=input_fasta, output_dir=deeploc_dir, model=dl_model, plot=dl_plot, log_file=log_file,
+                launch_background_worker(status_file, stop_file, deeploc_worker.run, fasta_path=input_fasta, output_dir=deeploc_dir, model=dl_model, plot=dl_plot, log_file=log_file, stop_file=stop_file,
                                     record_as="deeploc2", record_inputs={"input_file": str(input_fasta)})
                 safe_rerun()
 

@@ -5,8 +5,10 @@ from pathlib import Path
 import datetime
 import time
 import config
+from backend.services import cancel
 
-def run(fasta_path, output_dir, threshold=0.49, host=1, job=1, window=8, log_file=None):
+def run(fasta_path, output_dir, threshold=0.49, host=1, job=1, window=8,
+        log_file=None, stop_file=None):
     def log(msg):
         timestamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         entry = f"[{timestamp}] {msg}"
@@ -139,13 +141,20 @@ except Exception as e:
 
     try:
         log(f"🚀 Executing: {' '.join(cmd)}")
-        result = subprocess.run(
+        result = cancel.run(
             cmd,
+            stop_file=stop_file,
             cwd=str(config.IFNEPITOPE_DIR), 
             capture_output=True,
             text=True,
-            check=False
         )
+
+        # Stopped, rather than finished or failed. Said before anything is
+        # read off `result`: a killed tool leaves a signal return code and
+        # partial output, which would otherwise be reported as a failure.
+        if result.cancelled:
+            log("\U0001f6d1 IFNEpitope stopped by user.")
+            return False
 
         if result.stderr:
             log(f"⚠️ IFNEpitope STDERR: {result.stderr[-500:]}")

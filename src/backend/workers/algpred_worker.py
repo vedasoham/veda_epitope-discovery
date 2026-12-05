@@ -3,6 +3,7 @@ import os
 import sys
 from pathlib import Path
 import config
+from backend.services import cancel
 import datetime
 import time
 
@@ -14,7 +15,8 @@ def log(msg, log_file=None):
         with open(log_file, "a") as f:
             f.write(entry + "\n")
 
-def run(fasta_path, output_dir, threshold=0.3, model=2, log_file=None):
+def run(fasta_path, output_dir, threshold=0.3, model=2, log_file=None,
+        stop_file=None):
     start_time = time.time()
     log(f"⏳ Job Started: AlgPred 2.0", log_file)
     log(f"⚙️ Worker: Running AlgPred 2.0 (Model {model}) in algpred2...", log_file)
@@ -58,13 +60,20 @@ def run(fasta_path, output_dir, threshold=0.3, model=2, log_file=None):
     try:
         # We must run inside the directory so it finds 'rf_model'
         log(f"🚀 Executing: {' '.join(cmd)}", log_file)
-        result = subprocess.run(
+        result = cancel.run(
             cmd,
+            stop_file=stop_file,
             cwd=str(config.ALGPRED_DIR), 
             capture_output=True,
             text=True,
-            check=False
         )
+
+        # Stopped, rather than finished or failed. Said before anything is
+        # read off `result`: a killed tool leaves a signal return code and
+        # partial output, which would otherwise be reported as a failure.
+        if result.cancelled:
+            log("\U0001f6d1 AlgPred stopped by user.", log_file)
+            return False
 
         if result.stderr:
             # Print only last 500 chars to avoid clutter

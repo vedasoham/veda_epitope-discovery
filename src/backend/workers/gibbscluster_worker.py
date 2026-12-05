@@ -5,6 +5,7 @@ import datetime
 import time
 import shutil
 import config
+from backend.services import cancel
 from backend.seq2logo_runner import run_seq2logo
 
 def run(peptide_file, output_dir, clusters, motif_len, stop_file=None, log_file=None):
@@ -57,24 +58,20 @@ def run(peptide_file, output_dir, clusters, motif_len, stop_file=None, log_file=
 
     try:
         log(f"🚀 Executing: {' '.join(cmd)}")
-        process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding='utf-8', errors='replace', env=env)
-
-        # Stream stdout to the log file in real-time
+        # Streamed through services.cancel so that stopping signals the whole
+        # process group. GibbsCluster is a Perl script that forks the real
+        # work; terminating only the process we spawned, which is what this
+        # did before, left that work running and the machine busy.
         with open(log_file, "a", buffering=1) as f:
-            for line in iter(process.stdout.readline, ''):
-                f.write(line)
-                # Check for stop signal
-                if stop_file and Path(stop_file).exists():
-                    log("🛑 Stop signal received. Terminating GibbsCluster process...")
-                    process.terminate()
-                    try:
-                        process.wait(timeout=5)
-                    except subprocess.TimeoutExpired:
-                        process.kill()
-                    log("🛑 Process terminated.")
-                    return False
-        
-        retcode = process.wait()
+            retcode, cancelled = cancel.stream(
+                cmd, lambda line: f.write(line + "\n"),
+                stop_file=stop_file, env=env,
+                encoding='utf-8', errors='replace')
+
+        if cancelled:
+            log("🛑 Stop signal received. GibbsCluster was terminated.")
+            return False
+
         elapsed = time.time() - start_time
         
         if retcode == 0 and any(output_dir.rglob("*.ds.out")):

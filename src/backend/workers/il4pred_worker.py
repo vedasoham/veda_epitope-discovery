@@ -22,6 +22,7 @@ import time
 from pathlib import Path
 
 import config
+from backend.services import cancel
 
 
 def log(msg, log_file=None):
@@ -69,7 +70,8 @@ def _diagnose(stdout, stderr):
     return tail[-1].strip() if tail else "no output and no error message"
 
 
-def run(fasta_path, output_dir, threshold=0.5, host=1, job=1, log_file=None):
+def run(fasta_path, output_dir, threshold=0.5, host=1, job=1, log_file=None,
+        stop_file=None):
     """Run IL4Pred 2.0.
 
     host: 1 = human, 2 = mouse          (the tool's -s)
@@ -123,14 +125,21 @@ def run(fasta_path, output_dir, threshold=0.5, host=1, job=1, log_file=None):
 
     try:
         log(f"🚀 Executing: {' '.join(cmd)}", log_file)
-        result = subprocess.run(
+        result = cancel.run(
             cmd,
+            stop_file=stop_file,
             cwd=str(config.IL4PRED_DIR),
             env=env,
             capture_output=True,
             text=True,
-            check=False,
         )
+
+        # Stopped, rather than finished or failed. Said before anything is
+        # read off `result`: a killed tool leaves a signal return code and
+        # partial output, which would otherwise be reported as a failure.
+        if result.cancelled:
+            log("\U0001f6d1 IL4Pred stopped by user.", log_file)
+            return False
 
         if result.stderr:
             log(f"⚠️ IL4Pred STDERR: {result.stderr[-500:]}", log_file)

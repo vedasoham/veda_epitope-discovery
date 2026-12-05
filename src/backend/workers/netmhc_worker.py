@@ -9,7 +9,9 @@ import time
 import math
 import re
 
-def run(fasta_path, output_dir, alleles="HLA-A02:01", length=9, tool_path=None, tool_home=None, max_jobs=1, log_file=None):
+from backend.services import cancel
+
+def run(fasta_path, output_dir, alleles="HLA-A02:01", length=9, tool_path=None, tool_home=None, max_jobs=1, log_file=None, stop_file=None):
     def log(msg, timestamp_override=None):
         timestamp = timestamp_override or datetime.datetime.now().strftime("%H:%M:%S")
         entry = f"[{timestamp}] {msg}"
@@ -25,6 +27,10 @@ def run(fasta_path, output_dir, alleles="HLA-A02:01", length=9, tool_path=None, 
         length (int): Peptide length to scan (usually 9)
         tool_path (Path): Path to the netMHCpan executable.
         tool_home (Path): Path to the netMHCpan installation directory (NMHOME).
+        stop_file (Path): If this appears, running predictions are killed and
+            the call returns False. Without it the run cannot be interrupted,
+            which is what made the Stop button on both MHC steps do nothing
+            until the batch it was pressed during had finished anyway.
     """
     start_time = time.time()
     fasta_name = Path(fasta_path).name
@@ -105,7 +111,12 @@ def run(fasta_path, output_dir, alleles="HLA-A02:01", length=9, tool_path=None, 
     
     def run_chunk(chunk_alleles):
         chunk_str = ",".join(chunk_alleles)
-        
+
+        # A chunk still queued when Stop is pressed should never start. The
+        # ones already running are killed by cancel.run below.
+        if cancel.stopped(stop_file):
+            return None, "", "", [str(tool_path)]
+
         # Build Command
         cmd = [str(tool_path)]
 
@@ -122,13 +133,17 @@ def run(fasta_path, output_dir, alleles="HLA-A02:01", length=9, tool_path=None, 
         # No length filtering arguments are added here since the python backend already chopped them.
             
         try:
-            res = subprocess.run(
-                cmd, 
-                capture_output=True, 
-                text=True, 
+            res = cancel.run(
+                cmd,
+                stop_file=stop_file,
+                capture_output=True,
+                text=True,
                 env=env
             )
-            return res.returncode, res.stdout, res.stderr, cmd
+            # None means "stopped", which is neither success nor an error to
+            # diagnose; the caller tells the two apart below.
+            return (None if res.cancelled else res.returncode,
+                    res.stdout or "", res.stderr or "", cmd)
         except Exception as e:
             if "Errno 2" in str(e):
                 return -1, "", f"Executable not found or missing interpreter (e.g., tcsh). Tried: {cmd[0]}", cmd
@@ -150,6 +165,10 @@ def run(fasta_path, output_dir, alleles="HLA-A02:01", length=9, tool_path=None, 
                 results = [run_chunk(chunk) for chunk in chunks]
             else:
                 raise e
+
+        if any(rc is None for rc, _, _, _ in results) or cancel.stopped(stop_file):
+            log(f"\U0001f6d1 {tool_label} stopped by user.")
+            return False
 
         for i, (rc, out, err, cmd_used) in enumerate(results):
                 if rc != 0:

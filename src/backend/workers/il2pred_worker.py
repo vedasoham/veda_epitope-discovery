@@ -3,6 +3,7 @@ import os
 import sys
 from pathlib import Path
 import config
+from backend.services import cancel
 import datetime
 import time
 
@@ -14,7 +15,8 @@ def log(msg, log_file=None):
         with open(log_file, "a") as f:
             f.write(entry + "\n")
 
-def run(fasta_path, output_dir, threshold=0.38, job=1, model=1, log_file=None):
+def run(fasta_path, output_dir, threshold=0.38, job=1, model=1, log_file=None,
+        stop_file=None):
     start_time = time.time()
     log(f"⏳ Job Started: IL2Pred", log_file)
     log(f"⚙️ Worker: Running IL2Pred (Job {job}, Model {model})...", log_file)
@@ -112,13 +114,20 @@ except Exception as e:
 
     try:
         log(f"🚀 Executing: {' '.join(cmd)}", log_file)
-        result = subprocess.run(
+        result = cancel.run(
             cmd,
+            stop_file=stop_file,
             cwd=str(config.IL2PRED_DIR), 
             capture_output=True,
             text=True,
-            check=False
         )
+
+        # Stopped, rather than finished or failed. Said before anything is
+        # read off `result`: a killed tool leaves a signal return code and
+        # partial output, which would otherwise be reported as a failure.
+        if result.cancelled:
+            log("\U0001f6d1 IL2Pred stopped by user.", log_file)
+            return False
 
         if result.stderr:
             log(f"⚠️ IL2Pred STDERR: {result.stderr[-500:]}", log_file)

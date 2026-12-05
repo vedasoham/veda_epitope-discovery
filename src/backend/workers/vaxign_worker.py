@@ -2,6 +2,7 @@ import subprocess
 import os
 from pathlib import Path
 import config
+from backend.services import cancel
 import sys
 import shutil
 import re
@@ -16,7 +17,7 @@ def log(msg, log_file=None):
         with open(log_file, "a") as f:
             f.write(entry + "\n")
 
-def run(fasta_path, output_dir, organism_type="g+", sudo_password=None, progress_callback=None, log_file=None, threads=1):
+def run(fasta_path, output_dir, organism_type="g+", sudo_password=None, progress_callback=None, log_file=None, threads=1, stop_file=None):
     """
     Runs Vaxign-ML via the provided shell script (Docker wrapper).
     Args:
@@ -26,6 +27,8 @@ def run(fasta_path, output_dir, organism_type="g+", sudo_password=None, progress
         sudo_password: Optional sudo password for elevated permissions
         progress_callback: Function(percent, message) to update UI
         threads: Number of CPU threads to use (sets OMP_NUM_THREADS etc)
+        stop_file: If this appears, the job and everything it started are
+            signalled and the call returns False.
     """
     start_time = time.time()
     log(f"⏳ Job Started: Vaxign-ML", log_file)
@@ -120,6 +123,9 @@ def run(fasta_path, output_dir, organism_type="g+", sudo_password=None, progress
         
         input_str = f"{sudo_password}\n" if sudo_password else None
         
+        # Its own session, so stopping reaches the whole job. This one is a
+        # shell script that runs `docker`, so signalling just the script
+        # would leave the container running.
         process = subprocess.Popen(
             cmd,
             cwd=str(config.VAXIGN_DIR),
@@ -127,7 +133,8 @@ def run(fasta_path, output_dir, organism_type="g+", sudo_password=None, progress
             stderr=subprocess.STDOUT,
             stdin=subprocess.PIPE if sudo_password else None,
             text=True,
-            bufsize=1
+            bufsize=1,
+            start_new_session=True
         )
         
         if sudo_password:
@@ -139,6 +146,10 @@ def run(fasta_path, output_dir, organism_type="g+", sudo_password=None, progress
         current_step_idx = 0
         
         for line in process.stdout:
+            if cancel.stopped(stop_file):
+                log("\U0001f6d1 Stop requested -- terminating Vaxign-ML.", log_file)
+                cancel.terminate(process)
+                return False
             line = line.strip()
             if not line: continue
             log(line, log_file)
@@ -165,8 +176,13 @@ def run(fasta_path, output_dir, organism_type="g+", sudo_password=None, progress
                 if progress_callback:
                     progress_callback(pct, f"Vaxign-ML: {msg}")
 
-        process.wait()
-        
+        # The read loop above ends when the child closes its output, which
+        # can be well before it exits; the stop file is honoured here too so
+        # a job that has gone quiet is still stoppable.
+        if cancel.wait(process, stop_file=stop_file):
+            log("\U0001f6d1 Stop requested -- terminating Vaxign-ML.", log_file)
+            return False
+
         if process.returncode == 0:
             # Rename generic result to match pipeline expectations if needed
             generic_result = output_dir / "result.tsv"

@@ -3,10 +3,12 @@ import os
 import sys
 from pathlib import Path
 import config
+from backend.services import cancel
 import datetime
 import time
 
-def run(fasta_path, output_dir, threshold=0.6, model=1, log_file=None):
+def run(fasta_path, output_dir, threshold=0.6, model=1, log_file=None,
+        stop_file=None):
     def log(msg):
         timestamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         entry = f"[{timestamp}] {msg}"
@@ -117,13 +119,20 @@ except Exception as e:
     try:
         # We must run inside the directory so it finds 'RF_model'
         log(f"🚀 Executing: {' '.join(cmd)}")
-        result = subprocess.run(
+        result = cancel.run(
             cmd,
+            stop_file=stop_file,
             cwd=str(config.TOXINPRED_DIR), 
             capture_output=True,
             text=True,
-            check=False
         )
+
+        # Stopped, rather than finished or failed. Said before anything is
+        # read off `result`: a killed tool leaves a signal return code and
+        # partial output, which would otherwise be reported as a failure.
+        if result.cancelled:
+            log("\U0001f6d1 ToxinPred stopped by user.")
+            return False
 
         if result.stderr:
             # Print only last 500 chars to avoid clutter
