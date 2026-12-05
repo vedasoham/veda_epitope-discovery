@@ -30,8 +30,8 @@ from backend import pipeline
 from backend import parsers
 from backend import results as tool_results
 from backend import veda_log
-from backend.services import (cancel, docker_probe, fasta, filtering,
-                              fsinfo, tabular, telemetry, uploads)
+from backend.services import (bindmount, cancel, docker_probe, fasta,
+                              filtering, fsinfo, tabular, telemetry, uploads)
 from backend.workers import vaxign_worker, deeploc_worker, gibbscluster_worker
 import dashboard
 import ui
@@ -1412,8 +1412,11 @@ def _tmhmm_gate(ctx):
             "I understand these sequences will be uploaded to BioLib and "
             "want to continue", key="tmhmm_cloud_consent")
         return None if agreed else "Tick the box above to enable the run."
-    return None if ctx.docker_ok else \
-        "Docker is not available, so local mode cannot run."
+    if not ctx.docker_ok:
+        return "Docker is not available, so local mode cannot run."
+    # Local mode bind-mounts the project folder; cloud mode uploads and so
+    # does not care where the folder is.
+    return bindmount.docker_problem(PROJECT_PATH)
 
 
 def _tmhmm_launch(ctx, fasta_in, kept, total):
@@ -1496,6 +1499,17 @@ def _vaxign_params(ctx):
     return {"output_dir": ctx.work, "organism_type": flag,
             "sudo_password": password or None, "progress_callback": None,
             "log_file": ctx.log, "threads": 15}
+
+
+def _vaxign_gate(ctx):
+    """Vaxign-ML runs in a container, so the folder has to be mountable.
+
+    Pointed at a desktop "Connect to Server" share this failed in under a
+    second with `docker: invalid spec ... too many colons`, which reads as
+    a Docker problem and is really a folder problem. Said here instead,
+    before anything is launched.
+    """
+    return bindmount.docker_problem(PROJECT_PATH)
 
 
 def _vaxign_extract_sb(protective):
@@ -1753,7 +1767,7 @@ TOOL_STEPS = {spec.label: spec for spec in (
         result_rel="{stem}.result.tsv", log_rel="vaxign.log",
         result_label="Result TSV", filter_input=False,
         next_step="8. AlgPred",
-        notice=_vaxign_notice, params=_vaxign_params,
+        notice=_vaxign_notice, params=_vaxign_params, gate=_vaxign_gate,
         summarise=_vaxign_summarise,
     ),
     ToolStep(

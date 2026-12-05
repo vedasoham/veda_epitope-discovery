@@ -22,6 +22,7 @@ import streamlit as st
 
 import ui
 from backend import projects as projects_mod
+from backend.services import bindmount
 
 #: How many folders to draw as buttons before asking the user to filter.
 #: Each button is a round trip's worth of HTML; a home directory with 400
@@ -249,6 +250,15 @@ def directory_picker(key, *, mode="new", start=None, suggest_name="",
                 "files rather than a few big ones. If the connection drops "
                 "part-way, the step running at the time fails.",
                 icon=":material/cloud:")
+        # Stronger than the note above, and a different problem: the slow
+        # case still finishes, this one cannot start. Three tools run in
+        # containers and reach the data by bind-mounting this folder.
+        blocked = bindmount.docker_problem(chosen_str)
+        if blocked:
+            st.warning(
+                f"**Vaxign-ML and local DeepTMHMM will not run here.** "
+                f"{blocked}",
+                icon=":material/dangerous:")
         if mode == "new" and not os.access(
                 _nearest_existing(Path(chosen_str)), os.W_OK):
             st.warning(
