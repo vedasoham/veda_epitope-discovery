@@ -362,7 +362,7 @@ def display_netmhc_stats(tool_name, json_path, res_dir):
     with st.container():
         st.caption("**Input & Execution Summary**")
         if n_elapsed != "N/A":
-            st.caption(f"**Elapsed time:** `{n_elapsed} seconds`")
+            st.caption(f"**Elapsed time:** `{projects_mod.human_time(n_elapsed)}`")
         k1, k2, k3, k4 = st.columns(4)
         k1.metric("Peptides", n_peptides, help="Unique Sequences")
         k2.metric("Alleles", n_alleles, help="Target MHCs")
@@ -1127,7 +1127,8 @@ def _step_outcome(ctx):
         st.markdown(ui.section_header("Results", "ui:chart"),
                     unsafe_allow_html=True)
         st.success(f"{spec.tool} finished.")
-        st.caption(f"Elapsed time: {ctx.elapsed} seconds{ctx.result_note}")
+        st.caption(f"Elapsed time: {projects_mod.human_time(ctx.elapsed)}"
+                   f"{ctx.result_note}")
         if not ctx.results.exists():
             st.warning(f"The run reported success, but `{ctx.results.name}` is "
                        "not where it should be.")
@@ -3734,7 +3735,7 @@ elif step == "4. GibbsCluster":
         if is_completed:
             elapsed = status_content.split(":")[1] if ":" in status_content else "N/A"
             st.success("GibbsCluster Results Available.")
-            st.caption(f"Elapsed time: {elapsed} seconds")
+            st.caption(f"Elapsed time: {projects_mod.human_time(elapsed)}")
 
             # --- Show GibbsCluster Results ---
             all_out_files = sorted(list(out_dir.rglob("*.out")))
@@ -4012,7 +4013,7 @@ elif step == "5. DeepLoc2":
         if is_completed:
             elapsed = status_content.split(":")[1] if ":" in status_content else "N/A"
             st.success("DeepLoc2 Results Available.")
-            st.caption(f"Elapsed time: {elapsed} seconds")
+            st.caption(f"Elapsed time: {projects_mod.human_time(elapsed)}")
             res_file = deeploc_dir / "results.csv"
             show_file_info("Output CSV", res_file)
             if res_file.exists():

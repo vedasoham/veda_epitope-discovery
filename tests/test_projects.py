@@ -265,3 +265,43 @@ def test_looks_like_project_guards_deletion(tmp_path, exportable):
     empty = tmp_path / "somebodys-home"
     empty.mkdir()
     assert projects.looks_like_project(empty) is False
+
+
+# --- how long a run took -----------------------------------------------------
+
+def test_a_short_run_stays_in_seconds():
+    assert projects.human_time("12.5") == "12.5 s"
+    assert projects.human_time("9.0") == "9 s"
+    assert projects.human_time(0) == "0 s"
+
+
+def test_a_run_of_minutes_reads_as_minutes():
+    assert projects.human_time("300.0") == "5 min 00 s (300 s)"
+    assert projects.human_time("3599") == "59 min 59 s (3599 s)"
+
+
+def test_a_long_run_reads_as_hours():
+    """9000.0 seconds is the figure that prompted this."""
+    assert projects.human_time("9000.0") == "2 h 30 min (9000 s)"
+    assert projects.human_time(6240) == "1 h 44 min (6240 s)"
+
+
+def test_the_exact_seconds_are_kept_for_anything_over_a_minute():
+    """A runtime is sometimes a measurement to quote, not just a progress note."""
+    assert "(6240 s)" in projects.human_time(6240)
+    assert "(" not in projects.human_time(45)
+
+
+def test_the_boundary_between_the_two_forms():
+    assert projects.human_time(59.9) == "59.9 s"
+    assert projects.human_time(60) == "1 min 00 s (60 s)"
+
+
+def test_anything_that_is_not_a_duration_comes_back_as_it_was():
+    """The step pages pass "N/A" when the status file carries no time."""
+    assert projects.human_time("N/A") == "N/A"
+    assert projects.human_time("") == ""
+    assert projects.human_time(None) == "None"
+    assert projects.human_time(float("nan")) == "nan"
+    assert projects.human_time(float("inf")) == "inf"
+    assert projects.human_time(-5) == "-5"

@@ -27,6 +27,7 @@ not to silently recreate an empty tree and report no results.
 
 import copy
 import json
+import math
 import os
 import re
 import shutil
@@ -797,6 +798,35 @@ def free_space(directory):
         return usage.free, usage.total
     except OSError:
         return None
+
+
+def human_time(seconds):
+    """A duration a person can read, from a tool's elapsed-seconds figure.
+
+    The status file holds a bare float, so a long run rendered as "Elapsed
+    time: 9000.0 seconds" -- a number nobody converts in their head while
+    reading a page. Anything over a minute keeps its exact seconds in
+    brackets as well: a runtime here is sometimes a measurement to quote,
+    not only a progress note.
+
+    Anything that is not a finite, non-negative number comes back unchanged,
+    which covers the "N/A" the step pages pass when a run predates the
+    status file carrying a time.
+    """
+    try:
+        total = float(seconds)
+    except (TypeError, ValueError):
+        return str(seconds)
+    if not math.isfinite(total) or total < 0:
+        return str(seconds)
+    if total < 60:
+        return f"{total:.1f} s".replace(".0 s", " s")
+    exact = f" ({total:.0f} s)"
+    minutes, secs = divmod(int(round(total)), 60)
+    hours, minutes = divmod(minutes, 60)
+    if hours:
+        return f"{hours} h {minutes:02d} min{exact}"
+    return f"{minutes} min {secs:02d} s{exact}"
 
 
 def human_bytes(n):
