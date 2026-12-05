@@ -31,7 +31,7 @@ from backend import parsers
 from backend import results as tool_results
 from backend import veda_log
 from backend.services import (cancel, docker_probe, fasta, filtering,
-                              tabular, telemetry, uploads)
+                              fsinfo, tabular, telemetry, uploads)
 from backend.workers import vaxign_worker, deeploc_worker, gibbscluster_worker
 import dashboard
 import ui
@@ -85,14 +85,17 @@ def parse_fasta_content(content_bytes):
     return fasta.parse_content(content_bytes)
 
 
-def get_size_str(path):
-    """Returns formatted file size string."""
-    path = Path(path)
-    if not path.exists(): return "0 B"
-    size = path.stat().st_size
+def format_size(size):
+    """A byte count as text. No filesystem access -- the caller has the size."""
     if size < 1024: return f"{size} B"
     elif size < 1024*1024: return f"{size/1024:.2f} KB"
     else: return f"{size/(1024*1024):.2f} MB"
+
+
+def get_size_str(path):
+    """Returns formatted file size string."""
+    present, size, _ = fsinfo.info(path)
+    return format_size(size) if present else "0 B"
 
 def plain_message(msg):
     """A backend log line with its status emoji taken off the front.
@@ -112,19 +115,24 @@ def show_file_info(label, path):
     The pill and the path are drawn by `ui.file_line` so they take the
     theme's colours and line up down the page; this used to be one markdown
     sentence with a tick emoji in the middle of it.
+
+    Presence and size come from one cached `stat` rather than an `exists()`
+    followed by a `stat()`. A step page lists five or six files, and on a
+    project held on a mounted share each of those questions was a network
+    round trip -- see services.fsinfo for the measurements.
     """
     if path is None:
         st.markdown(ui.file_line(label, None, present=False),
                     unsafe_allow_html=True)
         return
     path = Path(path)
-    present = path.exists()
+    present, size, _ = fsinfo.info(path)
     try:
         disp_path = path.relative_to(PROJECT_PATH)
     except Exception:
         disp_path = path.name
     st.markdown(
-        ui.file_line(label, str(disp_path), get_size_str(path), present),
+        ui.file_line(label, str(disp_path), format_size(size), present),
         unsafe_allow_html=True)
 
 def get_cpu_temperature():
@@ -824,6 +832,11 @@ def launch_background_worker(status_file, stop_signal_file, func, *args,
     status_file.parent.mkdir(parents=True, exist_ok=True)
     with open(status_file, "w") as f: f.write(f"running:{os.getpid()}")
     if stop_signal_file.exists(): stop_signal_file.unlink()
+    # The step list and the file listing are cached (services.fsinfo) because
+    # asking is slow on a mounted project. Starting a run is this app
+    # changing the folder itself, so the cache goes rather than being waited
+    # out.
+    fsinfo.invalidate()
 
     step_name = getattr(func, "__name__", str(func))
     veda_log.step_start(step_name, args=[str(a) for a in args], params=kwargs)
@@ -950,6 +963,24 @@ def render_log_viewer(log_file, *, running=False, failed=False,
             st.caption(f"Could not read {log_file.name}: {exc}")
 
 
+def note_status(status_file, status):
+    """Clear the cached file listing when a step's status has just changed.
+
+    `services.fsinfo` remembers whether files exist and how big they are,
+    because asking is slow on a mounted project. A run ending is the moment
+    those answers go wrong -- the result file appears, the log grows -- and
+    the status file is how the page finds out. It is read uncached for that
+    reason, so comparing it against the last value seen is a free way to
+    know when to forget everything else.
+    """
+    seen = st.session_state.setdefault("veda_step_status", {})
+    key = str(status_file)
+    if seen.get(key) != status:
+        seen[key] = status
+        fsinfo.invalidate()
+    return status
+
+
 def worker_status(status_file):
     """Read a launcher-written status file, treating another server's run as stale.
 
@@ -961,19 +992,22 @@ def worker_status(status_file):
     Accepts the older bare "running" too, so a status file written before this
     change is treated as stale rather than crashing the step.
     """
-    if not status_file.exists():
-        return "idle", False
     try:
         content = status_file.read_text().strip()
     except OSError:
-        return "idle", False
+        # Missing or unreadable. One read rather than an exists() followed
+        # by a read, which on a mounted project is two network round trips
+        # to answer one question.
+        return note_status(status_file, "idle"), False
 
     if content.startswith("running"):
         parts = content.split(":")
         if len(parts) >= 2:
             try:
                 if int(parts[1]) == os.getpid():
-                    return "running", True
+                    # "running", not the raw "running:<pid>": callers test
+                    # this string and split it on ":" for the elapsed time.
+                    return note_status(status_file, "running"), True
             except ValueError:
                 pass
         # Another server's run, or a pre-PID status file. Heal it here rather
@@ -987,8 +1021,8 @@ def worker_status(status_file):
             pass
         veda_log.warn("step", "stale_reset", status_file=str(status_file),
                       found=content)
-        return "stale", False
-    return content, False
+        return note_status(status_file, "stale"), False
+    return note_status(status_file, content), False
 
 def split_fasta_batches(input_fasta, output_dir, batch_size=90):
     return fasta.split_batches(input_fasta, output_dir, batch_size=batch_size)
@@ -3488,6 +3522,7 @@ elif step == "2. NetMHCpan":
                         inputs={"input_file": str(clean_fasta)},
                         parameters={"alleles": selected_alleles, "threads": num_threads,
                                     "length": pep_length})
+                    fsinfo.invalidate()
                     t = threading.Thread(target=run_batched_mhc, args=("NetMHCpan", clean_fasta, res_dir, selected_alleles, "human", 90, num_threads, pep_length))
                     t.start()
                     safe_rerun()
@@ -3511,7 +3546,8 @@ elif step == "2. NetMHCpan":
                             inputs={"input_file": str(clean_fasta)},
                             parameters={"alleles": selected_alleles, "threads": num_threads,
                                         "length": pep_length})
-                        t = threading.Thread(target=run_batched_mhc, args=("NetMHCpan", clean_fasta, res_dir, selected_alleles, "human", 90, num_threads, pep_length))
+                        fsinfo.invalidate()
+                    t = threading.Thread(target=run_batched_mhc, args=("NetMHCpan", clean_fasta, res_dir, selected_alleles, "human", 90, num_threads, pep_length))
                         t.start()
                         safe_rerun()
 
@@ -3697,6 +3733,7 @@ elif step == "3. NetMHCIIpan":
                         inputs={"input_file": str(clean_fasta)},
                         parameters={"alleles": selected_alleles_ii, "threads": num_threads_ii,
                                     "length": pep_length_ii})
+                    fsinfo.invalidate()
                     t = threading.Thread(target=run_batched_mhc, args=("NetMHCIIpan", clean_fasta, res_dir_ii, selected_alleles_ii, "human", 90, num_threads_ii, pep_length_ii))
                     t.start()
                     safe_rerun()
@@ -3720,7 +3757,8 @@ elif step == "3. NetMHCIIpan":
                             inputs={"input_file": str(clean_fasta)},
                             parameters={"alleles": selected_alleles_ii, "threads": num_threads_ii,
                                         "length": pep_length_ii})
-                        t = threading.Thread(target=run_batched_mhc, args=("NetMHCIIpan", clean_fasta, res_dir_ii, selected_alleles_ii, "human", 90, num_threads_ii, pep_length_ii))
+                        fsinfo.invalidate()
+                    t = threading.Thread(target=run_batched_mhc, args=("NetMHCIIpan", clean_fasta, res_dir_ii, selected_alleles_ii, "human", 90, num_threads_ii, pep_length_ii))
                         t.start()
                         safe_rerun()
 

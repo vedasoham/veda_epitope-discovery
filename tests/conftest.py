@@ -19,6 +19,22 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 
+@pytest.fixture(autouse=True)
+def _clear_fs_cache():
+    """Nothing is remembered across tests.
+
+    `services.fsinfo` caches "does this file exist" and "which steps have
+    output" for ten seconds, because those questions are network round trips
+    on a project held on a mounted share. A test that writes a file and then
+    asks about it would otherwise get the answer from before the write --
+    and would get it only sometimes, depending on how fast the suite ran.
+    """
+    from backend.services import fsinfo
+    fsinfo.invalidate()
+    yield
+    fsinfo.invalidate()
+
+
 @pytest.fixture
 def fixtures():
     return FIXTURES

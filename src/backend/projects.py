@@ -39,6 +39,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from backend import results as tool_results
+from backend.services import fsinfo
 
 #: The registry, hidden, in the app directory. Named with a leading dot so it
 #: does not clutter a listing of the install.
@@ -158,7 +159,7 @@ def read_metadata(directory):
         return {}
 
 
-def done_steps(directory):
+def _scan_done_steps(directory):
     """The set of pipeline steps whose output is on disk right now."""
     directory = Path(directory)
     done = set()
@@ -176,6 +177,29 @@ def done_steps(directory):
         except OSError:
             continue
     return done
+
+
+def done_steps(directory):
+    """The set of pipeline steps whose output is on disk right now.
+
+    Cached briefly. The scan is a dozen globs over the project folder, which
+    costs nothing locally and about a second and a half on a mounted share
+    -- and the sidebar asks for it on every redraw, so it was most of the
+    delay between clicking something and seeing it happen. `forget()` below
+    clears it when this app is the one that changed the folder.
+    """
+    return fsinfo.cached(("done_steps", str(directory)),
+                         lambda: _scan_done_steps(directory))
+
+
+def forget(directory=None):
+    """Drop what was remembered about a project folder's contents.
+
+    Called when a run starts or ends: the step list and the file listing are
+    exactly what has just changed, and waiting out the cache would show the
+    old answer for a few seconds.
+    """
+    fsinfo.invalidate()
 
 
 def next_step(done):
