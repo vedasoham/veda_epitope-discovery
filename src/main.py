@@ -3547,7 +3547,7 @@ elif step == "2. NetMHCpan":
                             parameters={"alleles": selected_alleles, "threads": num_threads,
                                         "length": pep_length})
                         fsinfo.invalidate()
-                    t = threading.Thread(target=run_batched_mhc, args=("NetMHCpan", clean_fasta, res_dir, selected_alleles, "human", 90, num_threads, pep_length))
+                        t = threading.Thread(target=run_batched_mhc, args=("NetMHCpan", clean_fasta, res_dir, selected_alleles, "human", 90, num_threads, pep_length))
                         t.start()
                         safe_rerun()
 
@@ -3758,7 +3758,7 @@ elif step == "3. NetMHCIIpan":
                             parameters={"alleles": selected_alleles_ii, "threads": num_threads_ii,
                                         "length": pep_length_ii})
                         fsinfo.invalidate()
-                    t = threading.Thread(target=run_batched_mhc, args=("NetMHCIIpan", clean_fasta, res_dir_ii, selected_alleles_ii, "human", 90, num_threads_ii, pep_length_ii))
+                        t = threading.Thread(target=run_batched_mhc, args=("NetMHCIIpan", clean_fasta, res_dir_ii, selected_alleles_ii, "human", 90, num_threads_ii, pep_length_ii))
                         t.start()
                         safe_rerun()
 
