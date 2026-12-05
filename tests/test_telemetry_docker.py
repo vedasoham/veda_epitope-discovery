@@ -288,3 +288,107 @@ def test_a_gpu_name_cannot_inject_markup():
              "memory_used_mb": 1024.0, "memory_total_mb": 8192.0}))
     assert "<script>" not in html
     assert "&lt;script&gt;" in html
+
+
+# --- "does Docker need sudo here?" ------------------------------------------
+# Step 7 used to ask for a sudo password unconditionally. These cover the
+# question that now decides whether the field is drawn at all.
+
+def test_reachable_when_the_daemon_answers(monkeypatch):
+    docker_probe.clear_cache()
+    monkeypatch.setattr(docker_probe.shutil, "which", lambda n: "/usr/bin/docker")
+
+    class Up:
+        returncode = 0
+        stdout = "29.6.2\n"
+        stderr = ""
+
+    monkeypatch.setattr(docker_probe.subprocess, "run", lambda *a, **k: Up())
+    readiness = docker_probe.daemon_reachable()
+    assert readiness.ok is True
+    assert "29.6.2" in readiness.reason
+
+
+def test_not_reachable_when_permission_is_refused(monkeypatch):
+    """The case the password field exists for."""
+    docker_probe.clear_cache()
+    monkeypatch.setattr(docker_probe.shutil, "which", lambda n: "/usr/bin/docker")
+
+    class Denied:
+        returncode = 1
+        stdout = ""
+        stderr = ("Client: ...\n"
+                  "permission denied while trying to connect to the Docker "
+                  "daemon socket\n")
+
+    monkeypatch.setattr(docker_probe.subprocess, "run", lambda *a, **k: Denied())
+    readiness = docker_probe.daemon_reachable()
+    assert readiness.ok is False
+    assert "permission denied" in readiness.reason
+
+
+def test_not_reachable_without_a_docker_binary(monkeypatch):
+    docker_probe.clear_cache()
+    monkeypatch.setattr(docker_probe.shutil, "which", lambda n: None)
+    assert docker_probe.daemon_reachable().ok is False
+
+
+def test_reachability_is_cached_like_the_other_probe(monkeypatch):
+    """Step 7 redraws on every keystroke; it must not shell out each time."""
+    docker_probe.clear_cache()
+    monkeypatch.setattr(docker_probe.shutil, "which", lambda n: "/usr/bin/docker")
+    calls = []
+
+    class Up:
+        returncode = 0
+        stdout = "29.6.2\n"
+        stderr = ""
+
+    def counted(*a, **k):
+        calls.append(a)
+        return Up()
+
+    monkeypatch.setattr(docker_probe.subprocess, "run", counted)
+    for _ in range(5):
+        docker_probe.daemon_reachable()
+    assert len(calls) == 1
+    docker_probe.daemon_reachable(force=True)
+    assert len(calls) == 2
+
+
+def test_reachability_does_not_share_a_cache_entry_with_an_image(monkeypatch):
+    """Both live in one dict; a hit on one must not answer the other."""
+    docker_probe.clear_cache()
+    monkeypatch.setattr(docker_probe.shutil, "which", lambda n: "/usr/bin/docker")
+
+    class Up:
+        returncode = 0
+        stdout = "29.6.2\n"
+        stderr = ""
+
+    monkeypatch.setattr(docker_probe.subprocess, "run", lambda *a, **k: Up())
+    docker_probe.daemon_reachable()
+    image = docker_probe.deeptmhmm_readiness("example/image")
+    assert image.ok is True
+    assert docker_probe.daemon_reachable().ok is True
+
+
+def test_the_probe_asks_nothing_about_images(monkeypatch):
+    """One `docker info`, not the image lookup the other probe also does."""
+    docker_probe.clear_cache()
+    monkeypatch.setattr(docker_probe.shutil, "which", lambda n: "/usr/bin/docker")
+    commands = []
+
+    class Up:
+        returncode = 0
+        stdout = "29.6.2\n"
+        stderr = ""
+
+    def record(cmd, *a, **k):
+        commands.append(cmd)
+        return Up()
+
+    monkeypatch.setattr(docker_probe.subprocess, "run", record)
+    docker_probe.daemon_reachable()
+    assert len(commands) == 1
+    assert "images" not in commands[0]

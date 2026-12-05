@@ -1492,8 +1492,26 @@ def _vaxign_params(ctx):
                         ["Gram-positive Bacteria (gram+)",
                          "Gram-negative Bacteria (gram-)", "Virus (virus)"],
                         key="vaxign_organism")
-    password = st.text_input("Sudo password (for Docker permissions)",
-                             type="password", key="vaxign_sudo")
+
+    # The password is only of use when this user cannot reach the Docker
+    # daemon. Where they can -- the normal setup, user in the `docker`
+    # group -- asking for one invited a password that was then handed to
+    # `sudo -S` for nothing, and made the step look like it needed root.
+    docker = docker_probe.daemon_reachable()
+    password = None
+    if docker.ok:
+        st.caption(f"Docker is reachable as your user ({docker.reason}), so "
+                   "this run needs no password.")
+    else:
+        st.warning(
+            f"Docker did not answer: {docker.reason}\n\nVaxign-ML runs in a "
+            "container, so the run needs a daemon it can reach. A password "
+            "lets this one step use `sudo`; adding your user to the "
+            "`docker` group fixes it for every step and asks nothing again.",
+            icon=":material/lock:")
+        password = st.text_input("Sudo password (for Docker permissions)",
+                                 type="password", key="vaxign_sudo")
+
     flag = {"Gram-positive": "g+",
             "Gram-negative": "g-"}.get(organism.split(" ")[0], "virus")
     return {"output_dir": ctx.work, "organism_type": flag,

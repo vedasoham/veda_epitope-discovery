@@ -96,5 +96,47 @@ def deeptmhmm_readiness(image_prefix=None, ttl=TTL_SECONDS, force=False):
     return result
 
 
+#: Cache key for the plain reachability probe, which asks nothing about
+#: any image and so is not keyed by one.
+_REACHABLE_KEY = object()
+
+
+def _probe_daemon():
+    """One `docker info`, with no image lookup after it."""
+    if not shutil.which("docker"):
+        return Readiness(False, "No 'docker' binary on PATH.")
+    try:
+        info = subprocess.run(
+            ["docker", "info", "--format", "{{.ServerVersion}}"],
+            capture_output=True, text=True, timeout=PROBE_TIMEOUT)
+    except Exception as exc:
+        return Readiness(False, f"Could not run docker: {exc}")
+    if info.returncode != 0:
+        detail = (info.stderr or "").strip().splitlines()
+        return Readiness(
+            False,
+            detail[-1][:200] if detail else "Docker daemon not reachable.")
+    return Readiness(True, f"Docker {info.stdout.strip()}")
+
+
+def daemon_reachable(ttl=TTL_SECONDS, force=False):
+    """Can this user talk to the Docker daemon without elevation?
+
+    The question behind Step 7's sudo password field. On a machine where
+    the user is in the `docker` group -- the normal setup -- the answer is
+    yes, elevation is not wanted, and asking for a password invites the
+    user to type one that then gets passed to `sudo -S` for no reason.
+
+    Returns a Readiness, so `.ok` and `.reason` read the same as the
+    DeepTMHMM probe's.
+    """
+    cached = _cache.get(_REACHABLE_KEY)
+    if cached and not force and time.time() - cached.checked_at < ttl:
+        return cached
+    result = _probe_daemon()
+    _cache[_REACHABLE_KEY] = result
+    return result
+
+
 def clear_cache():
     _cache.clear()
