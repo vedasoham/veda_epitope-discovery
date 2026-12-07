@@ -99,6 +99,36 @@ export const api = {
 };
 
 /**
+ * Give a project's lock back, from a tab that may be closing.
+ *
+ * `keepalive` is the point: an ordinary fetch started in a `pagehide`
+ * handler is cancelled when the document goes away, so the release never
+ * leaves the machine and the project stays locked until the server's stale
+ * window expires. A keepalive request is allowed to outlive the page.
+ *
+ * Not `navigator.sendBeacon`, although that is the usual advice and is what
+ * the plan asked for. sendBeacon cannot set a request header, and this
+ * release is authorised by `X-VEDA-Session-Id` -- without it the server
+ * sees a release from nobody and correctly declines to act on it. A beacon
+ * here would look like it worked and do nothing at all.
+ *
+ * Errors are swallowed deliberately. The caller is on its way out, there is
+ * no one left to tell, and the server's stale window is the backstop.
+ */
+export function releaseLock(projectId: string): void {
+  try {
+    void fetch(`${API_BASE}/projects/${projectId}/lock`, {
+      method: "DELETE",
+      keepalive: true,
+      headers: {
+        "Content-Type": "application/json",
+        "X-VEDA-Session-Id": sessionId(),
+      },
+    }).catch(() => { /* going anyway */ });
+  } catch { /* going anyway */ }
+}
+
+/**
  * The URL of something the server streams back, for an `<a download>`.
  *
  * Downloads deliberately do not go through `request`. A fetch would buffer

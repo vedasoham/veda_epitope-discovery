@@ -51,7 +51,7 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 from .. import config, veda_log
 from . import cancel, fsinfo, runstatus
@@ -110,6 +110,14 @@ class JobHandle:
     log_name: str = ""
     #: The project folder, for provenance. None means do not record.
     project_dir: Optional[Path] = None
+    #: The step's key in project_data.json. None means record nothing.
+    record_as: Optional[str] = None
+    #: Called with no arguments once the run has completed, to produce
+    #: `(outputs, parameters)` for the provenance entry -- the half that is
+    #: only knowable afterwards. Supplied by the caller rather than computed
+    #: here, because naming a step's result file is the registry's job and
+    #: this module deliberately knows nothing about steps.
+    record_outcome: Optional[Callable] = None
 
     @property
     def key(self):
@@ -175,7 +183,7 @@ class JobManager:
 
     def start(self, project_id, step_key, fn, *, log_path, status_path,
               stop_file, project_dir=None, record_as=None, record_inputs=None,
-              **kwargs):
+              record_outcome=None, **kwargs):
         """Run `fn` in the background and return its handle.
 
         `fn` is called with `progress_callback=` and `stop_file=` added to
@@ -223,6 +231,7 @@ class JobManager:
                 project_id=project_id, step_key=step_key,
                 log_path=log_path, status_path=status_path,
                 stop_file=stop_file, project_dir=project_dir,
+                record_as=record_as, record_outcome=record_outcome,
                 log_name=getattr(fn, "__name__", str(fn)))
             self._jobs[handle.key] = handle
             self._by_id[handle.job_id] = handle
@@ -351,6 +360,36 @@ class JobManager:
                     elapsed, step_key=handle.step_key,
                     job_id=handle.job_id,
                     reason=handle.error or None)
+            # The other half of the provenance entry. `record_run_start`
+            # wrote the inputs at launch; without this the record stays
+            # `state: "running"` with empty outputs for ever, which is a
+            # worse lie than no record at all -- it says the run never
+            # ended. Only on success: a failed or stopped run has no
+            # outputs to name, and overwriting the launch entry would lose
+            # the inputs it holds.
+            if (final == runstatus.COMPLETED and handle.record_as
+                    and handle.project_dir is not None):
+                outputs, extra = {}, {}
+                if handle.record_outcome is not None:
+                    try:
+                        outputs, extra = handle.record_outcome()
+                    except Exception as exc:
+                        # Provenance is a record of the run, not part of it.
+                        # A summary that cannot be computed must not turn a
+                        # finished run into a failed one.
+                        veda_log.exception("step", "provenance", exc,
+                                           step_key=handle.step_key,
+                                           job_id=handle.job_id)
+                try:
+                    config.record_run_finish(
+                        handle.project_dir, handle.record_as,
+                        outputs=outputs,
+                        parameters={"elapsed_seconds": elapsed, **(extra or {})})
+                except Exception as exc:
+                    veda_log.exception("step", "provenance", exc,
+                                       step_key=handle.step_key,
+                                       job_id=handle.job_id)
+
             # Anything that changed a project folder has to invalidate the
             # filesystem cache, or a freshly finished run reads as unfinished
             # for up to ten seconds.

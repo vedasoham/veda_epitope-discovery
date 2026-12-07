@@ -1,0 +1,158 @@
+"""The second half of the provenance record: what the run left behind.
+
+`record_run_start` has always been called at launch. `record_run_finish` was
+written, documented and tested by nobody -- it had no call site at all, so
+every entry in project_data.json said `state: "running"` for ever, with an
+empty `outputs`, however long ago the run had finished. A record that cannot
+say a run ended is worse than no record: it does not merely omit the
+outcome, it asserts the wrong one.
+
+These pin the behaviour down at the one place that knows a run is over.
+"""
+
+import json
+import time
+from pathlib import Path
+
+import pytest
+
+from veda import config
+from veda.services import runstatus
+from veda.services.jobs import JobManager
+
+
+def wait_until(predicate, timeout=5.0, poll=0.02):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(poll)
+    return False
+
+
+@pytest.fixture
+def project(tmp_path):
+    d = tmp_path / "project"
+    d.mkdir()
+    return d
+
+
+@pytest.fixture
+def paths(tmp_path):
+    d = tmp_path / "step"
+    d.mkdir()
+    return {"log_path": d / "step.log",
+            "status_path": d / "status.txt",
+            "stop_file": d / "STOP"}
+
+
+def record(project_dir):
+    path = Path(project_dir) / config.PROJECT_METADATA_FILENAME
+    if not path.exists():
+        return {}
+    return json.loads(path.read_text())
+
+
+def run_to_completion(mgr, project, paths, outcome=None, result=True,
+                      step="algpred"):
+    def work(progress_callback, stop_file):
+        return result
+
+    handle = mgr.start("p1", step, work, project_dir=project,
+                       record_as=step, record_inputs={"input_file": "in.fasta"},
+                       record_outcome=outcome, **paths)
+    assert wait_until(lambda: handle.status in ("completed", "failed"))
+    return handle
+
+
+def test_a_finished_run_is_recorded_as_finished(project, paths):
+    mgr = JobManager()
+    run_to_completion(mgr, project, paths)
+
+    entry = record(project)["algpred"]
+    assert entry["state"] == "completed"
+    assert entry["finished"]
+    # The launch half survives: this is the whole reason record_run_finish
+    # refuses to touch `inputs`.
+    assert entry["inputs"] == {"input_file": "in.fasta"}
+
+
+def test_the_elapsed_time_is_recorded(project, paths):
+    mgr = JobManager()
+    run_to_completion(mgr, project, paths)
+
+    entry = record(project)["algpred"]
+    assert "elapsed_seconds" in entry["parameters"]
+    assert entry["parameters"]["elapsed_seconds"] >= 0
+
+
+def test_the_outcome_thunk_supplies_outputs_and_extras(project, paths):
+    mgr = JobManager()
+    run_to_completion(
+        mgr, project, paths,
+        outcome=lambda: ({"result_file": "/tmp/out.csv"}, {"safe_count": 7}))
+
+    entry = record(project)["algpred"]
+    assert entry["outputs"] == {"result_file": "/tmp/out.csv"}
+    assert entry["parameters"]["safe_count"] == 7
+
+
+def test_a_failed_run_does_not_overwrite_the_launch_record(project, paths):
+    """A failure has no outputs to name, and the inputs must survive it."""
+    mgr = JobManager()
+    run_to_completion(mgr, project, paths, result=False)
+
+    entry = record(project)["algpred"]
+    assert entry["state"] == "running"       # never marked completed
+    assert "finished" not in entry
+    assert entry["inputs"] == {"input_file": "in.fasta"}
+
+
+def test_a_thunk_that_raises_does_not_fail_the_run(project, paths):
+    """Provenance is a record of the run, not a part of it."""
+    def explode():
+        raise RuntimeError("the result file is gibberish")
+
+    mgr = JobManager()
+    handle = run_to_completion(mgr, project, paths, outcome=explode)
+
+    assert handle.status == "completed"
+    assert runstatus.read(paths["status_path"])["phase"] == "completed"
+    # Still recorded, minus the part that could not be computed.
+    entry = record(project)["algpred"]
+    assert entry["state"] == "completed"
+    assert entry["outputs"] == {}
+    assert "elapsed_seconds" in entry["parameters"]
+
+
+def test_nothing_is_recorded_when_the_caller_asks_for_nothing(project, paths):
+    """`record_as=None` is a real case: a dry run, or a retry of a merge."""
+    mgr = JobManager()
+
+    def work(progress_callback, stop_file):
+        return True
+
+    handle = mgr.start("p1", "algpred", work, project_dir=project,
+                       record_as=None, **paths)
+    assert wait_until(lambda: handle.status == "completed")
+    assert record(project) == {}
+
+
+def test_a_redraw_cannot_move_a_finished_record(project, paths):
+    """The guard inside record_run_finish, exercised through a real run.
+
+    Two runs of the same step must move it; anything else must not. This is
+    what made the Streamlit version safe to call from render code, and it
+    has to keep holding now that the caller has changed.
+    """
+    mgr = JobManager()
+    run_to_completion(mgr, project, paths,
+                      outcome=lambda: ({"result_file": "first.csv"}, {}))
+    first = record(project)["algpred"]["finished"]
+
+    config.record_run_finish(project, "algpred",
+                             outputs={"result_file": "second.csv"})
+
+    entry = record(project)["algpred"]
+    assert entry["finished"] == first
+    assert entry["outputs"] == {"result_file": "first.csv"}

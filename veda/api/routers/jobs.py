@@ -28,7 +28,8 @@ from veda.api.deps import JobsDep, ProjectDep, RegistryDep
 from veda.api.steppaths import paths as _paths
 from veda.api.steppaths import project_dir as _project_dir
 from veda.api.steppaths import step_or_404 as _step_or_404
-from veda.services import docker_probe, fasta, fsinfo, runstatus, uploads
+from veda.services import (docker_probe, fasta, fsinfo, runstatus,
+                           tabular, uploads)
 from veda.services import step1 as step1_svc
 from veda.services.jobs import JobConflict
 
@@ -340,6 +341,7 @@ def run_step(project: ProjectDep, step_key: str, jobs: JobsDep,
             # provenance entry naming `input_filtered.fasta` says nothing
             # about which peptide set the run came from.
             record_inputs=_recorded_inputs(chosen, prepared, kept, total),
+            record_outcome=_recorded_outcome(step, directory, chosen),
             **kwargs)
     except JobConflict as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, detail=str(exc))
@@ -390,6 +392,36 @@ def step_length(project: ProjectDep, step_key: str,
     report = fasta.length_report(chosen, min_len=low, max_len=high)
     return schemas.LengthFilter(input_file=chosen.name, min_len=low,
                                 max_len=high, **report)
+
+
+def _recorded_outcome(step, directory, chosen):
+    """A thunk the job calls once it has finished, for the provenance entry.
+
+    Two things are only knowable after the run: where the result actually
+    landed, and what it says. The second is the step's `tally` -- the same
+    count the results panel shows, keyed by the tally's fourth element,
+    which is there for exactly this and had no reader until now.
+
+    Returns `(outputs, parameters)`. Both can be empty: a step with no
+    `result_rel`, or a result that will not parse as a table, records what
+    it does know rather than inventing the rest. Nothing here may raise
+    into the job -- see the caller, which also guards.
+    """
+    def outcome():
+        outputs, extra = {}, {}
+        try:
+            result = step_registry.result_path(step, directory, chosen)
+        except ValueError:
+            return outputs, extra
+        if result.exists():
+            outputs["result_file"] = str(result)
+            if step.tally:
+                column, value, _sentence, pkey = step.tally
+                hits, _total = tabular.count_rows_where(result, column, value)
+                if hits is not None:
+                    extra[pkey] = hits
+        return outputs, extra
+    return outcome
 
 
 def _recorded_inputs(chosen, prepared, kept, total):

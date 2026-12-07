@@ -9,6 +9,7 @@ from Bio import SeqIO
 import shlex
 import datetime
 from . import config
+from . import veda_log
 
 from .workers import netmhc_worker, gibbs_worker, vaxign_worker, algpred_worker, toxinpred_worker, il2pred_worker, il4pred_worker, ifnepitope_worker
 from .services import cancel
@@ -174,11 +175,21 @@ def run_deeptmhmm(fasta_file: Path, stop_file: Path = None, timeout: int = None,
         _log(log_file, "ERROR: no sequences in the input file; nothing to submit.")
         return False
 
+    # Recorded as a data event, not merely as a step start. Cloud mode is
+    # the only path in the whole pipeline that sends sequence data off this
+    # machine, and `veda_log.data_event` exists so that "what left here, and
+    # when" is answerable from one file. The local branch is logged too, so
+    # the absence of a cloud_submit is positive evidence rather than a gap
+    # in the record. Written here rather than in the router because this is
+    # the one function both modes pass through, so it cannot be bypassed.
     if machine == "local":
         _log(log_file, f"Running {n_records} sequence(s) locally. Nothing is uploaded."
                        " A first run also pulls a ~7.7 GB image.")
+        veda_log.data_event("local_run", tool="DeepTMHMM", sequences=n_records)
     else:
         _log(log_file, f"Submitting {n_records} sequence(s) to BioLib. Queue waits are normal.")
+        veda_log.data_event("cloud_submit", destination="BioLib DTU/DeepTMHMM",
+                            sequences=n_records, source_file=fasta_file.name)
 
     cmd = [str(interpreter), "-u", str(worker),
            "--fasta", str(fasta_file), "--outdir", str(output_dir),

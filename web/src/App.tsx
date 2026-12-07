@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, ApiError } from "./lib/api";
+import { api, ApiError, releaseLock } from "./lib/api";
 import type { ProjectSummary, StepInfo, StepState } from "./lib/types";
 import { Home } from "./pages/Home";
 import { Step } from "./pages/Step";
@@ -21,6 +21,9 @@ import { Sidebar } from "./components/Sidebar";
  */
 
 type Route = { page: "home" } | { page: "project"; project: ProjectSummary };
+
+/** How often the open project's lock is refreshed. See the effect below. */
+const LOCK_HEARTBEAT_MS = 45_000;
 
 export default function App() {
   const [route, setRoute] = useState<Route>({ page: "home" });
@@ -75,6 +78,33 @@ function Workspace({
   // await, which this rule does not trace.
   // oxlint-disable-next-line react/set-state-in-effect
   useEffect(() => { void load(); }, [load]);
+
+  // Keep the lock alive while this tab has the project open.
+  //
+  // The server treats a lock whose heartbeat is older than
+  // LOCK_STALE_SECONDS (180) as abandoned, and `acquire_lock` refreshes as
+  // well as claims. Nothing was refreshing it: a lock taken on open went
+  // stale after three minutes, so a second tab -- or a second machine on
+  // the same share -- could take a project somebody was actively running a
+  // tool in, which is the one thing the lock exists to prevent. 45 s gives
+  // four attempts inside the window, so a couple of failed requests on a
+  // slow share do not drop the claim.
+  useEffect(() => {
+    const beat = () => { void api.post(`/projects/${project.id}/lock`).catch(() => {}); };
+    const timer = setInterval(beat, LOCK_HEARTBEAT_MS);
+    return () => { clearInterval(timer); };
+  }, [project.id]);
+
+  // Give the lock back when the tab goes away, not only when the user
+  // clicks out of the project. `pagehide` rather than `unload`: it is the
+  // event that still fires when a page is frozen into the back/forward
+  // cache, and `unload` is ignored outright by some browsers for exactly
+  // that reason.
+  useEffect(() => {
+    const drop = () => { releaseLock(project.id); };
+    window.addEventListener("pagehide", drop);
+    return () => { window.removeEventListener("pagehide", drop); };
+  }, [project.id]);
 
   // Releasing the lock on the way out is the whole point of taking it. A
   // tab that closes without this leaves a lock behind, which is why the
