@@ -11,6 +11,7 @@ import os
 import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -290,6 +291,54 @@ def test_stopping_kills_the_process_group(paths):
     assert runstatus.read(paths["status_path"])["phase"] == "stopped"
 
 
+def test_the_whole_group_is_gone_within_five_seconds(paths):
+    """Phase 3's exit gate names a number, so the number is measured.
+
+    Not a duplicate of the test above: that one proves the grandchild dies
+    at all and allows generous timeouts for a slow machine. This one is
+    about latency, because the thing being protected is a person who has
+    just realised they started a four-hour run on the wrong input. A Stop
+    that works in thirty seconds is a Stop they will press three times.
+    """
+    mgr = JobManager()
+    seen = {}
+
+    spawn_grandchild = (
+        "import subprocess, sys, time;"
+        "p = subprocess.Popen([sys.executable, '-c',"
+        " 'import time; time.sleep(120)']);"
+        "print(p.pid, flush=True);"
+        "time.sleep(120)")
+
+    def work(progress_callback, stop_file):
+        proc = subprocess.Popen(
+            [sys.executable, "-c", spawn_grandchild],
+            stdout=subprocess.PIPE, text=True, start_new_session=True)
+        seen["child"] = proc.pid
+        seen["grandchild"] = int(proc.stdout.readline().strip())
+        handle.active_procs.add(proc)
+        while not cancel.stopped(stop_file):
+            time.sleep(0.02)
+        return False
+
+    handle = mgr.start("p1", "step", work, **paths)
+    assert wait_until(lambda: "grandchild" in seen, timeout=10)
+
+    started = time.monotonic()
+    assert mgr.stop("p1", "step") is True
+    assert wait_until(
+        lambda: process_state(seen["child"]) in ("gone", "zombie")
+        and process_state(seen["grandchild"]) in ("gone", "zombie"),
+        timeout=5.0), "the process group outlived a five-second stop"
+    elapsed = time.monotonic() - started
+    assert elapsed < 5.0, f"stop took {elapsed:.2f}s"
+
+    # And the status file says so, so a client that reconnects is not told
+    # the run is still going.
+    assert wait_until(lambda: handle.status == "stopped", timeout=5)
+    assert runstatus.read(paths["status_path"])["phase"] == "stopped"
+
+
 def test_stop_marks_stopping_before_the_worker_notices(paths):
     """A Run button that re-enables while the tool is dying invites a second
     run into the same folder."""
@@ -415,3 +464,63 @@ def test_subscribing_to_nothing_is_none_not_an_error():
     queue, unsubscribe = JobManager().subscribe("p1", "nothing")
     assert queue is None
     unsubscribe()
+
+
+# --- the detail channel, which is what makes step 1's fetch legible ----------
+#
+# Step 1 fetches sequences from UniProt one accession at a time, and a bar
+# that says "431 of 1,815" while a network stall is happening is
+# indistinguishable from a bar that is about to move. `progress_callback`
+# therefore takes a `detail` dict -- the accession in flight and the speed --
+# which rides on the SSE event and deliberately does *not* go into
+# `status.txt`.
+#
+# That last part is the contract worth pinning. `status.txt` is read by the
+# Streamlit app and by `runstatus.parse`, both of which expect
+# `running:<pid>:<done>:<total>:<parts>` and nothing else. Adding a field
+# would be a wire-format change to a file this tree does not own.
+
+def test_a_detail_dict_reaches_the_live_progress(paths, workdir):
+    mgr = JobManager()
+
+    def work(progress_callback=None, stop_file=None, **kw):
+        progress_callback("running", 3, 10, 1,
+                          {"uniprot_id": "P0DQD2", "speed_kbs": 12.5})
+        return True
+
+    handle = mgr.start("p1", "upload", work, project_dir=workdir, **paths)
+    assert wait_until(lambda: handle.progress.get("detail"))
+    assert handle.progress["detail"] == {"uniprot_id": "P0DQD2",
+                                         "speed_kbs": 12.5}
+    assert handle.progress["completed"] == 3
+    assert handle.progress["total"] == 10
+
+
+def test_the_detail_never_reaches_the_status_file(paths, workdir):
+    """`status.txt` is a contract with every project folder Streamlit wrote.
+
+    `runstatus.parse` and the Streamlit app both read
+    `running:<pid>:<done>:<total>:<parts>`. A sixth field would be a
+    wire-format change to a file this tree does not own.
+    """
+    mgr = JobManager()
+    status = paths["status_path"]
+    released = threading.Event()
+
+    def work(progress_callback=None, stop_file=None, **kw):
+        progress_callback("running", 3, 10, 1,
+                          {"uniprot_id": "P0DQD2", "speed_kbs": 12.5})
+        released.wait(5)
+        return True
+
+    handle = mgr.start("p1", "upload", work, project_dir=workdir, **paths)
+    assert wait_until(lambda: status.exists()
+                      and "running" in status.read_text())
+    line = status.read_text().strip()
+    released.set()
+    assert wait_until(lambda: handle.status != "running")
+
+    assert "P0DQD2" not in line and "speed" not in line
+    parsed = runstatus.parse(line)
+    assert parsed["phase"] == runstatus.RUNNING
+    assert parsed["done"] == 3 and parsed["total"] == 10

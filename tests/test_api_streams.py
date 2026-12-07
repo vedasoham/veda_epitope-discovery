@@ -234,6 +234,47 @@ async def test_a_live_job_streams_progress(client, app, project_dir):
         gate["go"] = True
 
 
+async def test_the_fetch_detail_reaches_the_browser(client, app, project_dir):
+    """Step 1's UniProt fetch rides the same SSE stream as every step.
+
+    A bar reading "431 of 1,815" while the network has stalled looks exactly
+    like a bar about to move. The accession in flight and the transfer speed
+    are what tell those apart, so they go on the progress event -- and not
+    into `status.txt`, which is a fixed five-field contract with every
+    project folder the Streamlit app wrote.
+    """
+    created = await make_project(client, project_dir)
+    gate = {"go": False}
+
+    def work(progress_callback, stop_file):
+        progress_callback("running", 431, 1815, 1,
+                          {"uniprot_id": "P0DQD2", "speed_kbs": 12.5})
+        while not gate["go"]:
+            time.sleep(0.01)
+        return True
+
+    app.state.jobs.bind_loop(asyncio.get_running_loop())
+    app.state.jobs.start(
+        created["id"], "upload", work,
+        log_path=project_dir / "step1.log",
+        status_path=project_dir / "status.txt",
+        stop_file=project_dir / "STOP")
+    try:
+        await asyncio.sleep(0.1)
+        body = (await client.get(
+            f"/api/projects/{created['id']}/steps/upload/state")).json()
+        assert body["source"] == "live"
+        assert body["progress"]["detail"] == {"uniprot_id": "P0DQD2",
+                                              "speed_kbs": 12.5}
+        assert body["progress"]["pct"] == pytest.approx(23.7, abs=0.1)
+        # The file on disk stays five fields.
+        line = (project_dir / "status.txt").read_text().strip()
+        assert "P0DQD2" not in line
+        assert len(line.split(":")) == 5
+    finally:
+        gate["go"] = True
+
+
 async def test_stopping_a_live_job_through_the_api(client, app, project_dir):
     created = await make_project(client, project_dir)
     step = project_dir / "netmhcpan"
