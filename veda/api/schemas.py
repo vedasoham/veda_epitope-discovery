@@ -637,6 +637,76 @@ class AntigenSummary(BaseModel):
     note: Optional[str] = None
 
 
+class ToolResultRow(BaseModel):
+    """One tool's main result file: where it is, how much of it there is.
+
+    Listed whether or not the tool has run. `rows` is null for a tool with
+    no result at all and 0 for one whose result file is empty, which are
+    different outcomes.
+    """
+    step: int
+    key: str
+    tool: str
+    found: bool = False
+    rows: Optional[int] = None
+    source: Optional[str] = None
+    size_kb: Optional[float] = None
+    note: Optional[str] = None
+    error: Optional[str] = None
+    canonical: str
+    collected: bool = False
+
+
+class CollectedState(BaseModel):
+    """What is in the project's `results/` folder now.
+
+    Read off the disk rather than remembered from the last collect, so a
+    refresh -- or a project collected a month ago -- still offers its
+    downloads.
+    """
+    n_files: int = 0
+    workbook: Optional[str] = None
+    archive: Optional[str] = None
+    modified: float
+
+
+class ResultsSummary(BaseModel):
+    n_tools: int
+    n_found: int
+    total_rows: int
+    total_kb: float
+    rows: list[ToolResultRow] = []
+    on_disk: Optional[CollectedState] = None
+
+
+class CollectedFile(BaseModel):
+    tool: str
+    name: str
+    rows: int
+
+
+class WorkbookSheet(BaseModel):
+    name: str
+    rows: int
+    truncated: bool = Field(
+        False,
+        description="True when the sheet hit Excel's 1,048,576-row cap and "
+                    "was cut. The CSV beside it is whole.")
+
+
+class SkippedResult(BaseModel):
+    tool: str
+    reason: str
+
+
+class CollectResult(BaseModel):
+    files: list[CollectedFile] = []
+    sheets: list[WorkbookSheet] = []
+    skipped: list[SkippedResult] = []
+    workbook: str
+    archive: Optional[str] = None
+
+
 class SafetyTool(BaseModel):
     """One safety predictor's result, as the intersection card reads it."""
     present: bool = False

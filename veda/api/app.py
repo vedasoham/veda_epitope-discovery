@@ -40,7 +40,8 @@ from fastapi.responses import JSONResponse
 
 from veda import __version__, config, projects
 from veda.api.deps import Registry
-from veda.api.routers import (catalogue, filters as filters_router, fs,
+from veda.api.routers import (catalogue, collect as collect_router,
+                              filters as filters_router, fs,
                               jobs as jobs_router,
                               projects as projects_router,
                               results as results_router, system)
@@ -145,7 +146,8 @@ def create_app(app_dir=None, dev_origins=DEV_ORIGINS) -> FastAPI:
     # its own route and not by jobs' /{step_key}/... patterns.
     for router in (system.router, fs.router, catalogue.router,
                    projects_router.router, results_router.router,
-                   filters_router.router, jobs_router.router):
+                   collect_router.router, filters_router.router,
+                   jobs_router.router):
         app.include_router(router, prefix=API_PREFIX)
 
     return app
