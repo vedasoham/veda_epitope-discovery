@@ -1,0 +1,191 @@
+/* VEDA design tokens.
+ *
+ * Part II §21.1 for the names, Part I §4 for the values. This file is the
+ * whole visual system: there is one stylesheet, not three, and nothing here
+ * exists to undo anything else here.
+ *
+ * That is the point of the rewrite's design half. The Streamlit app had
+ * three stylesheets loading in a fixed order, and roughly sixty lines of the
+ * third existed only to cancel the first two -- a folder-list opt-out, a
+ * tertiary-link opt-out, a danger-button opt-out, and an !important on
+ * almost every theme rule. None of that is ported. If a rule here needs an
+ * !important, the rule it is fighting is the bug.
+ */
+
+:root {
+  /* brand */
+  --veda-cyan: #00acc1;
+  --veda-teal: #00796b;
+  --veda-mid: #26a69a;
+  --veda-soft: #4db6ac;
+
+  /* text & structure */
+  --veda-ink: #0f3d3a;
+  --veda-text: #334155;
+  --veda-muted: #64748b;
+  --veda-line: #dbe7e5;
+  --veda-surface: #ffffff;
+  --veda-tint: #e6f6f7;
+
+  /* step status — the four states a sidebar row can be in */
+  --veda-status-done: #00897b;
+  --veda-status-active: #ef8c20;
+  --veda-status-pending: #94a3b8;
+  --veda-status-view: #0288a6;
+
+  /* semantic triples — foreground / background / border.
+   * Kept as triples because a status is never one colour: a pill needs text
+   * that reads on its own fill and a border that separates it from the card
+   * behind it. Picking those independently is how the Streamlit theme
+   * drifted into four different greys. */
+  --veda-ok-fg: #00695c;    --veda-ok-bg: #d7f2ec;    --veda-ok-line: #a9e0d5;
+  --veda-busy-fg: #9a5800;  --veda-busy-bg: #fdf0d8;  --veda-busy-line: #f3d9a6;
+  --veda-idle-fg: #51606f;  --veda-idle-bg: #eef2f5;  --veda-idle-line: #dbe3e9;
+  --veda-bad-fg: #9a2b2b;   --veda-bad-bg: #fdeaea;   --veda-bad-line: #f3c0c0;
+
+  /* attention / destructive */
+  --veda-attn-fg: #8a5a00;
+  --veda-attn-bg: #fdf7ec;
+  --veda-attn-line: #ecd3a2;
+  --veda-attn-rule: #d08c15;
+  --veda-attn-title: #7a4e00;
+  --veda-attn-code: #6d4500;
+  --veda-attn-code-bg: #f6e7cd;
+  --veda-danger-fg: #b02a2a;
+  --veda-danger-line: #f0c3c3;
+  --veda-danger-hover-bg: #fdf0f0;
+  --veda-danger-hover-line: #d98787;
+  --veda-danger-hover-fg: #8f2020;
+
+  /* threshold ramp — see lib/thresholds.ts, which owns the numbers */
+  --veda-warn-bar: #e0922a;
+  --veda-warn-text: #b4690e;
+  --veda-warn-bg: #fdf7ec;
+  --veda-hot-bar: #c23b3b;
+  --veda-hot-text: #b02a2a;
+  --veda-hot-bg: #fdf0f0;
+  --veda-gauge-track: #e4edec;
+  --veda-bar-track: #e8eff0;
+
+  /* shape & depth */
+  --veda-radius: 14px;
+  --veda-radius-tile: 10px;
+  --veda-radius-row: 9px;
+  --veda-radius-button: 9px;
+  --veda-radius-crumb: 7px;
+  --veda-radius-chip: 5px;
+  --veda-radius-pill: 999px;
+  --veda-radius-brand: 11px;
+  --veda-radius-step-icon: 13px;
+  --veda-shadow: 0 1px 2px rgb(15 61 58 / 0.06), 0 8px 24px -12px rgb(15 61 58 / 0.18);
+  --veda-shadow-lift: 0 2px 4px rgb(15 61 58 / 0.08), 0 18px 36px -16px rgb(15 61 58 / 0.28);
+  --veda-shadow-primary: 0 8px 18px -10px rgb(0 121 107 / 0.9);
+  --veda-shadow-primary-hover: 0 10px 22px -18px rgb(0 121 107 / 1);
+  --veda-shadow-banner: 0 8px 20px -10px rgb(0 121 107 / 0.5);
+  --veda-shadow-brand: 0 6px 14px -6px rgb(0 121 107 / 0.7);
+
+  /* gradients */
+  --veda-grad-primary: linear-gradient(135deg, #00acc1, #00796b);
+  --veda-grad-banner: linear-gradient(135deg, #00acc1 0%, #00796b 100%);
+  --veda-grad-fill: linear-gradient(90deg, #00acc1, #26a69a);
+  --veda-grad-sidebar: linear-gradient(180deg, #f3fbfb 0%, #ffffff 42%, #f7fcfc 100%);
+  --veda-grad-row-selected: linear-gradient(90deg, rgb(0 172 193 / 0.14), rgb(38 166 154 / 0.07));
+  --veda-grad-icon-well: linear-gradient(135deg, #e6f6f7, #ffffff);
+  --veda-grad-log: linear-gradient(180deg, #f7fcfc, #ffffff);
+
+  /* motion */
+  --veda-motion-row: 0.14s ease;
+  --veda-motion-gauge: 0.45s ease;
+
+  /* layout — Part I §4.7. These are shares of the window, not fixed pixels,
+   * which is why they are clamps: a fixed 180px banner pushed content below
+   * the fold on a laptop and a fixed 96px letterboxed a wide screen. */
+  --veda-gutter: clamp(0.7rem, 2.2%, 3.5rem);
+  --veda-banner-h: clamp(88px, 7.2vw, 172px);
+  --veda-logo-institute: clamp(46px, 4.8vw, 108px);
+  --veda-logo-lab: clamp(40px, 4.2vw, 96px);
+  --veda-card-min-h: clamp(148px, 20vh, 290px);
+  --veda-measure: 27rem;
+  --veda-sidebar-w: 268px;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html, body, #root { height: 100%; }
+
+body {
+  margin: 0;
+  /* The original stack, kept. It is what every screenshot in the paper was
+   * taken with, and changing it would reflow every figure caption. */
+  font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
+  font-size: 0.9rem;
+  line-height: 1.5;
+  color: var(--veda-text);
+  background: #fbfdfd;
+}
+
+/* Run counts and every resource value. Without this a gauge reading 9.9%
+ * and one reading 10.0% are different widths and the column jitters. */
+.veda-nums { font-variant-numeric: tabular-nums; }
+
+.veda-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.72rem;
+}
+
+.veda-eyebrow {
+  font-size: 0.605rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 1.3px;
+  color: var(--veda-muted);
+}
+
+.veda-section-header {
+  font-size: 0.98rem;
+  font-weight: 700;
+  color: var(--veda-ink);
+  letter-spacing: -0.1px;
+  padding-bottom: 5px;
+  border-bottom: 1px solid var(--veda-line);
+}
+
+.veda-page-title {
+  font-size: 1.42rem;
+  font-weight: 700;
+  color: var(--veda-ink);
+  margin: 0;
+}
+
+.veda-card {
+  background: var(--veda-surface);
+  border: 1px solid var(--veda-line);
+  border-radius: var(--veda-radius);
+  box-shadow: var(--veda-shadow);
+}
+
+.veda-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  border-radius: var(--veda-radius-pill);
+  padding: 0.15rem 0.55rem;
+  font-size: 0.64rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+
+.veda-focus:focus-visible {
+  outline: 2px solid var(--veda-cyan);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

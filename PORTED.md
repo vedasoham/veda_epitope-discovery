@@ -40,6 +40,7 @@ code in this tree for two phases.
 | `veda/services/runstatus.py` | The `status.txt` protocol was implemented inline in `main.py`'s `worker_status()`. It is a contract, so it is now a module with tests. |
 | `veda/services/jobs.py` | Part II §23. Did not exist; Streamlit used bare threads and a status file. |
 | `veda/api/**` | The whole HTTP layer. |
+| `web/**` | The React client. The Streamlit app had no client code to port: its markup was generated per rerun from Python, and the design tokens in `web/src/styles/theme.css` were lifted from the CSS strings `src/main.py` injected, not from a stylesheet. |
 
 ## A divergence from the spec worth knowing
 
@@ -47,3 +48,23 @@ Part II §23 writes the JobManager's path as `src/backend/services/jobs.py` —
 the blueprint assumed the API would be built inside the Streamlit repo and
 cut over in Phase 5. It is here instead, because the rebuild was given a
 tree of its own. Nothing else about the brief changed.
+
+
+## The design tokens are a port, even though no file moved
+
+`web/src/styles/theme.css` is the one place where something real crossed
+over without a file to copy. The Streamlit app's colours, gradients, shadows
+and radii lived in `st.markdown("<style>...")` strings scattered through
+`src/main.py` and `src/dashboard.py`. They are now named tokens in one file.
+
+Two things that came with them, because they are decisions and not styling:
+
+* **Per-metric gauge scales.** CPU temperature is drawn over 30–95 °C, not
+  0–100. On a 0–100 scale an idle CPU's bar never leaves the first third and
+  the gauge reads as broken. `web/src/lib/thresholds.ts`.
+* **Per-metric thresholds.** 70/90 for CPU, but 50/75 for VEDA's own share
+  of memory — a process using half the machine's RAM is already worth
+  knowing about. Part II §21.2.
+
+Neither is in any API payload. The server reads sensors; the client decides
+what counts as hot.

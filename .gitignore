@@ -70,6 +70,11 @@ mirror.conf
 
 # --- Runtime state ---------------------------------------------------------
 # Job state, logs and the SQLite index are per-machine and are rebuilt.
+#
+# .veda_projects.json is the project registry: names, folders and timestamps
+# for whatever this machine has worked on. It is per-machine by definition,
+# and committing one would publish the layout of somebody's filesystem.
+.veda_projects.json
 logs/
 *.log
 *.sqlite
