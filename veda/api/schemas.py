@@ -341,7 +341,13 @@ class StepDetail(StepInfo):
     inputs: list[str] = Field(
         [],
         description="The step's own inputs that exist, best first.")
-    chosen_input: str
+    chosen_input: Optional[str] = Field(
+        None,
+        description="The input this step would be given, or null when there "
+                    "is none: step 1 before anything is uploaded, and the "
+                    "two view steps, which read what the others wrote. Null "
+                    "rather than an empty string, because an empty string "
+                    "reads as a path and a client would render it as one.")
     chosen_input_exists: bool
     files: list[StepFile] = []
     length_report: Optional[dict[str, int]] = Field(

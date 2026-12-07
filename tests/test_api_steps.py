@@ -503,6 +503,30 @@ async def test_the_length_badge_follows_the_window_slider(
     assert at_fifteen["input_file"] == "safe_peptides.fasta"
 
 
+async def test_a_step_with_no_input_still_has_a_detail_document(
+        client, project_dir):
+    """Found by Phase 4's exit gate, which is the only reason it was found.
+
+    `chosen_input` was declared `str` while the router sends None for a
+    step with nothing to work from -- so FastAPI refused its own response
+    and both view pages answered 500 forever, with the client showing
+    "Loading the step..." and no error. Three different steps reach that
+    line: step 1 before an upload, and steps 13 and 14, which have no
+    inputs at all.
+
+    Null and not "": an empty string reads as a path and a client would
+    render it as one.
+    """
+    created = await make_project(client, project_dir)
+    base = f"/api/projects/{created['id']}/steps"
+
+    for key in ("upload", "results", "figures"):
+        r = await client.get(f"{base}/{key}")
+        assert r.status_code == 200, (key, r.text)
+        assert r.json()["chosen_input"] is None
+        assert r.json()["chosen_input_exists"] is False
+
+
 async def test_the_detail_names_the_parameter_that_is_the_minimum_length(
         client, project_dir):
     """Without this the badge cannot know what to watch.

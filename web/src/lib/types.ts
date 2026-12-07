@@ -196,7 +196,9 @@ export interface StepDetail extends StepInfo {
   params: ParamSpec[];
   project_id: string;
   inputs: string[];
-  chosen_input: string;
+  /** Null when the step has no input: step 1 before an upload, and the two
+   *  view steps. Not "", which would render as a path. */
+  chosen_input: string | null;
   chosen_input_exists: boolean;
   files: StepFile[];
   length_report: LengthReport | null;
