@@ -857,6 +857,39 @@ Decide the default palette (§28.2).</td></tr>
 
 <p>The blueprint's eleven, plus six that come out of the work since.</p>
 
+<p><strong>Audited item by item against the rebuilt code, 2026-12-07.</strong> Thirteen of the
+seventeen were met. The four that were not shared a shape, and it is the shape this architecture
+invites: the mechanism written, documented and correct, with nothing calling it. All four were
+things that lived in Streamlit's render loop, which the rebuild does not have, so they had no
+obvious new home and quietly got none. Fixed in <code>5007d7e</code>, with 21 tests, each checked
+by disabling the fix and watching it fail.</p>
+
+<ul class="chk">
+<li><strong>Provenance never completed.</strong> <code>record_run_finish</code> had no call site at
+all, so every entry in <code>project_data.json</code> read <code>state: "running"</code> with empty
+outputs for ever. Worse than an absent record — it does not omit the outcome, it asserts the wrong
+one. Now called from <code>jobs.py</code>'s <code>finally</code>, on success only. The outputs come
+from a thunk the router supplies, so <code>jobs.py</code> still knows nothing about steps. That
+thunk is also the first reader <code>step.tally</code>'s fourth element has ever had — the registry
+documents it as “provenance key” and five steps declare one.</li>
+<li><strong>No <code>cloud_submit</code> in the data log.</strong> <code>veda_log.data_event</code>'s
+own docstring says the DeepTMHMM cloud submission goes there; nothing sent it. The single path in
+the pipeline that moves sequence data off this machine left no trace. Now logged in
+<code>pipeline.run_deeptmhmm</code>, which both modes pass through so it cannot be bypassed, with
+<code>local_run</code> on the other branch — otherwise a missing <code>cloud_submit</code> could
+mean “ran locally” or “the logging is broken”, and a record that cannot separate those is not one.</li>
+<li><strong>No lock heartbeat.</strong> The server refreshes on acquire and expires a lock after
+<code>LOCK_STALE_SECONDS</code> (180); the client claimed once and never again. After three minutes
+a second tab could take a project with a tool running in it — the one thing the lock exists to
+prevent. Now refreshed every 45 s: four tries inside the window.</li>
+<li><strong>No release when a tab closed</strong>, only when the user clicked out. Now on
+<code>pagehide</code>, which <code>unload</code> no longer reliably gives. <em>Not</em> via
+<code>sendBeacon()</code>, which this document asked for: a beacon cannot set a header, the release
+is authorised by <code>X-VEDA-Session-Id</code>, and the server would rightly ignore it. It would
+look like it worked and do nothing. <code>fetch</code> with <code>keepalive</code> sends the header
+and outlives the page.</li>
+</ul>
+
 <h4>From the blueprint — all still required</h4>
 <ul class="chk">
 <li>NetMHCpan 4.2f 33-char <code>TMPDIR</code> limit — keep <code>TMPDIR=/tmp</code> in the worker's subprocess env, never a
