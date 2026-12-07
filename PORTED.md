@@ -23,6 +23,65 @@ other.
 
 Source commit: `6f13b78` (Phase 0 complete).
 
+## Phase 3's port: the tool layer
+
+| Ported file | From `veda_git` | Changed in the port |
+|---|---|---|
+| `veda/parsers.py` | `src/backend/parsers.py` | **nothing — byte-identical** |
+| `veda/pipeline.py` | `src/backend/pipeline.py` | `import config` → `from . import config` |
+| `veda/proteins.py` | `src/backend/proteins.py` | the `try: import config` fallback became a plain import |
+| `veda/seq2logo_runner.py` | `src/backend/seq2logo_runner.py` | dropped a `sys.path` hack for the old layout |
+| `veda/tmhmm_runner.py` | `src/backend/tmhmm_runner.py` | **nothing** |
+| `veda/services/uploads.py` | same path under `src/backend/` | **nothing** |
+| `veda/services/fasta.py` | same | **nothing** |
+| `veda/services/filtering.py` | same | **nothing** |
+| `veda/services/tabular.py` | same | **nothing** |
+| `veda/services/mhc_runner.py` | same | **nothing** |
+| `veda/workers/` (12 files) | `src/backend/workers/` | `import config` and `from backend.…` repointed; `tmhmm_worker.py` and `tmhmm_local_worker.py` **byte-identical** |
+
+Source commit: `6f13b78`.
+
+**The port is verifiably imports-only.** Eight of the twenty-three files are
+byte-identical to the old tree; in the rest, every changed line is an import.
+That is checked rather than asserted — see the diff script in the Phase 3
+commit message. No logic was rewritten during the copy, because a port that
+also refactors cannot be verified as a port.
+
+### Two things the port had to change outside the imports
+
+**`config.WORKERS_DIR`.** The old tree had `BASE_DIR = src/` with the backend
+a subpackage at `src/backend/`. Here the package is flat: what was
+`src/backend/x.py` is `veda/x.py`. `WORKERS_DIR` was `BACKEND_DIR /
+"workers"` and silently resolved to a folder that does not exist. It matters
+because that path is used to build a command line for a *different
+interpreter*, so a wrong value does not fail at import — it fails minutes
+later as a DeepTMHMM worker that will not start.
+
+**`workers/__init__.py`.** The old tree had none; `backend/workers/` was an
+implicit namespace package. Written here, with the note on why workers run in
+a process group of their own.
+
+### Not ported, deliberately
+
+`src/backend/manager.py` (`PipelineManager`). It is the Streamlit analogue of
+`services/jobs.py`: a detached process, a PID file, a log file, and a status
+read back by sniffing the log for a success string. `services/jobs.py`,
+`services/cancel.py` and `services/runstatus.py` own all of that here, and
+`pipeline.run_deeptmhmm` already superseded its one live method. It is an
+unused import in the old tree too.
+
+`src/backend/generate_stats.py`. Nothing references it, in either tree.
+
+### Steps 8–12's tool layer came over early
+
+`pipeline.py` has `run_algpred`, `run_toxinpred`, `run_il2pred`, `run_il4pred`
+and `run_ifnepitope`, and their five workers came with them. Their *panels*
+are still Phase 4 — they are absent from `veda/steps.py`, so the API answers
+404 for them rather than offering a step that cannot run. The tool layer came
+early because splitting `pipeline.py` down the middle would have been the
+riskier move: a second pass over the same file is a second chance to change
+behaviour by accident.
+
 Nothing else was touched. No logic was rewritten during the copy, on purpose:
 a port that also refactors cannot be verified as a port.
 

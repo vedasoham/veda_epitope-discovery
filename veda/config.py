@@ -18,14 +18,23 @@ if sys.version_info[:2] < (3, 8):
 # 1. DIRECTORY STRUCTURE
 # =============================================================================
 
-# BASE_DIR is the directory where config.py lives (your 'src' folder)
+# BASE_DIR is the directory config.py lives in: the veda package.
+#
+# RELAYERED IN THE PORT. In the Streamlit tree this was src/, with the
+# backend a subpackage at src/backend/ and the UI modules beside it. Here
+# there is no UI to sit beside, so the package is flat: what was
+# src/backend/x.py is veda/x.py. The two paths below are the only ones that
+# cared, and they cared for a reason -- WORKERS_DIR is used to build a
+# command line for a *different interpreter*, so a wrong value here does not
+# fail at import. It fails minutes later as a worker that will not start.
 BASE_DIR = Path(__file__).parent.resolve()
 
-# PROJECT_ROOT is one level up from src
+# PROJECT_ROOT is one level up: the repository root.
 PROJECT_ROOT = BASE_DIR.parent
 
 # --- UI Resources ---
-# This points to src/app, where your css folder lives
+# Kept because the installer and doctor still read it. The React client's
+# built files go to web/dist/, not here.
 APP_DIR = BASE_DIR / "app" 
 
 # --- Data Storage ---
@@ -34,8 +43,8 @@ PROJECTS_DIR = DATA_DIR / "projects"
 RESULTS_DIR = DATA_DIR / "results"
 
 # --- Backend Code ---
-BACKEND_DIR = BASE_DIR / "backend"
-WORKERS_DIR = BACKEND_DIR / "workers"
+BACKEND_DIR = BASE_DIR
+WORKERS_DIR = BASE_DIR / "workers"
 
 # =============================================================================
 # 2. TOOL ENVIRONMENTS ("The Specialists")

@@ -15,6 +15,12 @@ dependencies = [
     "pydantic>=2.9",
     "psutil>=7",
     "pandas>=2",
+    # Step 1 reads FragPipe workbooks and fetches sequences from UniProt.
+    "openpyxl>=3.1",
+    "requests>=2.32",
+    # SeqIO, for the FASTA the tools are handed. The pipeline writes FASTA by
+    # hand in the hot paths; this is for the places that need a real parser.
+    "biopython>=1.84",
 ]
 
 [project.optional-dependencies]

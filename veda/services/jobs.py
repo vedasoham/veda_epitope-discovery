@@ -53,7 +53,21 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
+from .. import config, veda_log
 from . import cancel, fsinfo, runstatus
+
+#: Keyword arguments that are plumbing rather than parameters, and so are
+#: not worth recording as provenance. Carried over verbatim from the
+#: Streamlit launcher: recording a file handle or a callback as a run
+#: parameter made the metadata unreadable.
+RUN_PARAM_NOISE = {"stop_file", "log_file", "progress_callback",
+                   "sudo_password", "output_dir",
+                   "peptide_file", "fasta_path", "fasta_file"}
+
+
+def _recordable(kwargs):
+    """The run's parameters, with the plumbing left out."""
+    return {k: v for k, v in kwargs.items() if k not in RUN_PARAM_NOISE}
 
 
 class JobConflict(RuntimeError):
@@ -91,6 +105,11 @@ class JobHandle:
     #: UI needs this state: a Run button that re-enables while the tool is
     #: still dying invites a second run into the same folder.
     stopping: bool = False
+    #: What veda_log calls this run. The worker function's name, so a log
+    #: line can be traced back to the code that produced it.
+    log_name: str = ""
+    #: The project folder, for provenance. None means do not record.
+    project_dir: Optional[Path] = None
 
     @property
     def key(self):
@@ -155,7 +174,8 @@ class JobManager:
     # --- starting ----------------------------------------------------------
 
     def start(self, project_id, step_key, fn, *, log_path, status_path,
-              stop_file, **kwargs):
+              stop_file, project_dir=None, record_as=None, record_inputs=None,
+              **kwargs):
         """Run `fn` in the background and return its handle.
 
         `fn` is called with `progress_callback=` and `stop_file=` added to
@@ -163,10 +183,36 @@ class JobManager:
         speaks, so a step that was written for the Streamlit app needs no
         adapter.
 
+        THE AUDIT TRAIL, which is why this takes `project_dir` at all.
+
+        Every step goes through here, so this is the one place that can
+        guarantee three things for all twelve. Two of them were learned the
+        hard way in the Streamlit app:
+
+        * **veda_log gets every outcome, including the crash path.** A step
+          that failed used to print its traceback to the server's stdout and
+          nowhere else, so "failed" was all anybody could recover from disk.
+
+        * **Provenance is written at launch, not at render.** It used to be
+          written by the code that *draws* a finished step, which runs on
+          every page draw with only the widgets' current values to hand.
+          Merely opening a step's page rewrote its record: a NetMHCpan run
+          over 2,915 alleles was recorded as using none, because a freshly
+          loaded multiselect is empty. Written here, the inputs and
+          parameters are the ones actually handed to the worker.
+
+        * **The filesystem cache is invalidated.** Starting a run is this
+          server changing the folder, so the cache goes rather than being
+          waited out.
+
+        `record_as` is the step's key in project_data.json; pass None to
+        record nothing, which is right for a dry run or a retry of a merge.
+
         Raises `JobConflict` if this step is already running in this project.
         """
         log_path, status_path = Path(log_path), Path(status_path)
         stop_file = Path(stop_file)
+        project_dir = Path(project_dir) if project_dir else None
 
         with self._lock:
             existing = self._jobs.get((project_id, step_key))
@@ -176,7 +222,8 @@ class JobManager:
                 job_id=uuid.uuid4().hex[:12],
                 project_id=project_id, step_key=step_key,
                 log_path=log_path, status_path=status_path,
-                stop_file=stop_file)
+                stop_file=stop_file, project_dir=project_dir,
+                log_name=getattr(fn, "__name__", str(fn)))
             self._jobs[handle.key] = handle
             self._by_id[handle.job_id] = handle
 
@@ -187,6 +234,17 @@ class JobManager:
         runstatus.write(status_path, runstatus.running_line())
         handle.progress = {"phase": runstatus.RUNNING, "completed": None,
                            "total": None, "parts": None, "pct": None}
+
+        veda_log.step_start(handle.log_name, job_id=handle.job_id,
+                            project=project_id, step_key=step_key,
+                            params=_recordable(kwargs))
+        if record_as and project_dir is not None:
+            config.record_run_start(
+                project_dir, record_as,
+                inputs=record_inputs or {},
+                parameters=_recordable(kwargs))
+        # Starting a run changes the folder. See the docstring.
+        fsinfo.invalidate()
 
         thread = threading.Thread(
             target=self._run, args=(handle, fn, kwargs),
@@ -231,8 +289,23 @@ class JobManager:
         except Exception as exc:
             handle.status = runstatus.FAILED
             handle.error = f"{type(exc).__name__}: {exc}"
+            # Recorded, not merely raised into a dead thread. Without this
+            # line the only trace a crash leaves is the word "failed".
+            veda_log.exception("step", "crash", exc,
+                               step_key=handle.step_key,
+                               job_id=handle.job_id)
         finally:
             handle.elapsed = time.time() - handle.started_at
+            if handle.status == runstatus.STOPPED:
+                veda_log.step_stopped(handle.log_name, handle.elapsed,
+                                      step_key=handle.step_key,
+                                      job_id=handle.job_id)
+            else:
+                veda_log.step_end(
+                    handle.log_name, handle.status == runstatus.COMPLETED,
+                    handle.elapsed, step_key=handle.step_key,
+                    job_id=handle.job_id,
+                    reason=handle.error or None)
             if handle.status == runstatus.COMPLETED:
                 runstatus.write(handle.status_path,
                                 runstatus.completed_line(handle.elapsed))
