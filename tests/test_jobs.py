@@ -1,0 +1,417 @@
+"""Starting, stopping and recovering a job.
+
+The gate this has to pass is "a job started through jobs.py can be stopped
+and the tool actually dies", so the stop tests drive a real subprocess. A
+mock that records that terminate() was called proves nothing: the bug being
+guarded against was that the signal reached the wrong process.
+"""
+
+import asyncio
+import os
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from veda.services import cancel, runstatus
+from veda.services.jobs import JobConflict, JobManager
+
+
+@pytest.fixture
+def workdir(tmp_path):
+    d = tmp_path / "step"
+    d.mkdir()
+    return d
+
+
+@pytest.fixture
+def paths(workdir):
+    return {"log_path": workdir / "step.log",
+            "status_path": workdir / "status.txt",
+            "stop_file": workdir / "STOP"}
+
+
+def wait_until(predicate, timeout=5.0, poll=0.02):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(poll)
+    return False
+
+
+# --- the status protocol ----------------------------------------------------
+
+def test_a_running_line_carries_the_pid():
+    parsed = runstatus.parse(runstatus.running_line(4321))
+    assert parsed["phase"] == "running"
+    assert parsed["pid"] == 4321
+
+
+def test_the_richer_mhc_line_round_trips():
+    """running:<pid>:<done>:<total>:<parts> -- the two MHC steps' form."""
+    line = runstatus.running_line(7, 3, 10, 2)
+    assert line == "running:7:3:10:2"
+    parsed = runstatus.parse(line)
+    assert (parsed["done"], parsed["total"], parsed["parts"]) == (3, 10, 2)
+    assert runstatus.percent(parsed) == 30.0
+
+
+def test_completed_carries_the_elapsed_time():
+    parsed = runstatus.parse(runstatus.completed_line(12.3456))
+    assert parsed["phase"] == "completed"
+    assert parsed["elapsed"] == 12.35
+
+
+def test_an_unknown_line_is_reported_not_invented():
+    parsed = runstatus.parse("something nobody wrote on purpose")
+    assert parsed["phase"] == "something nobody wrote on purpose"
+    assert parsed["pid"] is None
+
+
+def test_a_missing_status_file_is_idle(tmp_path):
+    assert runstatus.read(tmp_path / "nope.txt")["phase"] == "idle"
+
+
+def test_percent_is_none_when_the_total_is_unknown():
+    """None and 0 are different: indeterminate bar vs a bar at the left."""
+    assert runstatus.percent(runstatus.parse("running:1")) is None
+    assert runstatus.percent(runstatus.parse("running:1:0:10")) == 0.0
+
+
+# --- healing an orphan -------------------------------------------------------
+
+def test_a_dead_pid_is_foreign():
+    assert runstatus.is_foreign(runstatus.parse("running:999999")) is True
+
+
+def test_our_own_pid_is_not_foreign():
+    assert runstatus.is_foreign(runstatus.parse(runstatus.running_line())) is False
+
+
+def test_a_pre_pid_status_file_cannot_be_trusted():
+    """A bare `running` cannot be attributed, so it cannot be believed."""
+    assert runstatus.is_foreign(runstatus.parse("running")) is True
+
+
+def test_a_finished_run_is_never_foreign():
+    assert runstatus.is_foreign(runstatus.parse("completed:1.0")) is False
+
+
+def test_healing_rewrites_an_orphan_to_stopped(tmp_path):
+    """Otherwise the step renders in-progress forever with no Run button."""
+    status = tmp_path / "status.txt"
+    status.write_text("running:999999:2:10:1")
+    assert runstatus.heal(status) is True
+    assert status.read_text() == "stopped"
+
+
+def test_healing_leaves_a_live_run_alone(tmp_path):
+    status = tmp_path / "status.txt"
+    line = runstatus.running_line()
+    status.write_text(line)
+    assert runstatus.heal(status) is False
+    assert status.read_text() == line
+
+
+# --- starting ----------------------------------------------------------------
+
+def test_a_job_runs_and_reports_completed(paths):
+    mgr = JobManager()
+    seen = []
+
+    def work(progress_callback, stop_file):
+        progress_callback("running", 1, 2, 1)
+        progress_callback("running", 2, 2, 1)
+        return True
+
+    handle = mgr.start("p1", "netmhcpan", work, **paths)
+    assert wait_until(lambda: handle.status == "completed")
+    assert runstatus.read(paths["status_path"])["phase"] == "completed"
+
+
+def test_progress_reaches_both_halves(paths):
+    """The file and the live bus. Neither replaces the other."""
+    mgr = JobManager()
+    gate = {"go": False}
+
+    def work(progress_callback, stop_file):
+        progress_callback("running", 3, 10, 2)
+        while not gate["go"]:
+            time.sleep(0.01)
+        return True
+
+    handle = mgr.start("p1", "netmhcpan", work, **paths)
+    assert wait_until(
+        lambda: runstatus.read(paths["status_path"])["done"] == 3)
+    assert handle.progress["pct"] == 30.0
+    gate["go"] = True
+    assert wait_until(lambda: handle.status == "completed")
+
+
+def test_a_second_launch_of_the_same_step_is_a_conflict(paths):
+    """Two runs writing into one folder corrupt each other's batch files."""
+    mgr = JobManager()
+    gate = {"go": False}
+
+    def work(progress_callback, stop_file):
+        while not gate["go"]:
+            time.sleep(0.01)
+        return True
+
+    mgr.start("p1", "netmhcpan", work, **paths)
+    with pytest.raises(JobConflict):
+        mgr.start("p1", "netmhcpan", work, **paths)
+    gate["go"] = True
+
+
+def test_a_different_step_in_the_same_project_runs_concurrently(
+        paths, workdir):
+    """Safe now that the os.environ race in the MHC runner is gone."""
+    mgr = JobManager()
+    gate = {"go": False}
+
+    def work(progress_callback, stop_file):
+        while not gate["go"]:
+            time.sleep(0.01)
+        return True
+
+    mgr.start("p1", "netmhcpan", work, **paths)
+    other = {"log_path": workdir / "b.log",
+             "status_path": workdir / "b_status.txt",
+             "stop_file": workdir / "B_STOP"}
+    handle = mgr.start("p1", "netmhciipan", work, **other)
+    assert handle is not None
+    gate["go"] = True
+
+
+def test_a_failing_job_reports_failed_not_completed(paths):
+    mgr = JobManager()
+
+    def work(progress_callback, stop_file):
+        return False
+
+    handle = mgr.start("p1", "step", work, **paths)
+    assert wait_until(lambda: handle.status == "failed")
+    assert runstatus.read(paths["status_path"])["phase"] == "failed"
+
+
+def test_an_exception_lands_on_the_handle_not_in_the_void(paths):
+    mgr = JobManager()
+
+    def work(progress_callback, stop_file):
+        raise ValueError("the tool was not where it said it would be")
+
+    handle = mgr.start("p1", "step", work, **paths)
+    assert wait_until(lambda: handle.status == "failed")
+    assert "the tool was not where it said it would be" in handle.error
+
+
+def test_a_stale_stop_marker_does_not_kill_the_next_run(paths):
+    """Otherwise Run appears to do nothing at all."""
+    paths["stop_file"].write_text("stop")
+    mgr = JobManager()
+    handle = mgr.start("p1", "step", lambda **kw: True, **paths)
+    assert wait_until(lambda: handle.status == "completed")
+
+
+# --- stopping, with a real process ------------------------------------------
+
+def process_state(pid):
+    """'running', 'zombie' or 'gone'.
+
+    `os.kill(pid, 0)` is not enough and the difference bit once already: a
+    killed child that nobody has waited on is a zombie, and a zombie answers
+    signal 0 exactly like a live process. A test that used os.kill would
+    report "the tool survived" for a tool that was already dead.
+    """
+    try:
+        with open(f"/proc/{pid}/stat") as handle:
+            fields = handle.read().rsplit(") ", 1)[1].split()
+        return "zombie" if fields[0] == "Z" else "running"
+    except (OSError, IndexError):
+        return "gone"
+
+
+def test_stopping_kills_the_process_group(paths):
+    """The gate: the tool actually dies, and so does what it spawned.
+
+    The worker deliberately does not kill anything. It registers its process
+    and waits. Killing is the manager's job, delegated to cancel.py -- that
+    is the division the whole module is built on, and a test where the
+    worker tidies up after itself would pass with the manager doing nothing.
+
+    A grandchild is used because that is the real shape: NetMHCpan is a tcsh
+    wrapper, Vaxign-ML a shell script running Docker, GibbsCluster a perl
+    script that forks. Signalling the direct child leaves the real work
+    running, which is why every tool subprocess is started detached and the
+    whole group is signalled.
+    """
+    mgr = JobManager()
+    seen = {}
+
+    spawn_grandchild = (
+        "import subprocess, sys, time;"
+        "p = subprocess.Popen([sys.executable, '-c',"
+        " 'import time; time.sleep(120)']);"
+        "print(p.pid, flush=True);"
+        "time.sleep(120)")
+
+    def work(progress_callback, stop_file):
+        proc = subprocess.Popen(
+            [sys.executable, "-c", spawn_grandchild],
+            stdout=subprocess.PIPE, text=True,
+            start_new_session=True)
+        seen["child"] = proc.pid
+        seen["grandchild"] = int(proc.stdout.readline().strip())
+        seen["proc"] = proc
+        handle.active_procs.add(proc)
+        # Wait for the marker and return. Nothing is signalled from here.
+        while not cancel.stopped(stop_file):
+            time.sleep(0.02)
+        return False
+
+    handle = mgr.start("p1", "step", work, **paths)
+    assert wait_until(lambda: "grandchild" in seen, timeout=10)
+    assert process_state(seen["grandchild"]) == "running"
+
+    assert mgr.stop("p1", "step") is True
+    assert wait_until(lambda: handle.status == "stopped", timeout=15)
+
+    assert wait_until(
+        lambda: process_state(seen["child"]) in ("gone", "zombie"),
+        timeout=15), "the tool itself outlived the stop"
+    assert wait_until(
+        lambda: process_state(seen["grandchild"]) in ("gone", "zombie"),
+        timeout=15), "the real work outlived the stop -- only the wrapper died"
+    assert runstatus.read(paths["status_path"])["phase"] == "stopped"
+
+
+def test_stop_marks_stopping_before_the_worker_notices(paths):
+    """A Run button that re-enables while the tool is dying invites a second
+    run into the same folder."""
+    mgr = JobManager()
+    seen_stopping = {}
+
+    def work(progress_callback, stop_file):
+        while not cancel.stopped(stop_file):
+            time.sleep(0.02)
+        seen_stopping["at_exit"] = handle.stopping
+        return False
+
+    handle = mgr.start("p1", "step", work, **paths)
+    time.sleep(0.05)
+    mgr.stop("p1", "step")
+    assert handle.stopping is True
+    assert wait_until(lambda: handle.status == "stopped")
+    assert seen_stopping["at_exit"] is True
+
+
+def test_stopping_nothing_is_false_not_an_error():
+    assert JobManager().stop("p1", "never-started") is False
+
+
+def test_stop_all_stops_everything(paths, workdir):
+    mgr = JobManager()
+
+    def work(progress_callback, stop_file):
+        while not cancel.stopped(stop_file):
+            time.sleep(0.02)
+        return False
+
+    mgr.start("p1", "a", work, **paths)
+    mgr.start("p1", "b", work, log_path=workdir / "b.log",
+              status_path=workdir / "b.txt", stop_file=workdir / "B")
+    assert len(mgr.stop_all()) == 2
+    assert wait_until(lambda: not mgr.active_jobs())
+
+
+# --- what a page is told -----------------------------------------------------
+
+def test_state_of_a_never_run_step_is_idle(paths):
+    state = JobManager().state_of("p1", "step", paths["status_path"])
+    assert state["status"] == "idle"
+    assert state["source"] == "file"
+
+
+def test_state_of_a_finished_run_comes_from_the_file(paths):
+    paths["status_path"].write_text(runstatus.completed_line(9.5))
+    state = JobManager().state_of("p1", "step", paths["status_path"])
+    assert state["status"] == "completed"
+    assert state["elapsed"] == 9.5
+
+
+def test_state_heals_an_orphan_and_says_so(paths):
+    paths["status_path"].write_text("running:999999:1:4:1")
+    state = JobManager().state_of("p1", "step", paths["status_path"])
+    assert state["status"] == "stopped"
+    assert state["source"] == "healed"
+
+
+def test_recover_heals_every_orphan_it_is_given(tmp_path):
+    files = []
+    for i in range(3):
+        d = tmp_path / f"step{i}"
+        d.mkdir()
+        f = d / "status.txt"
+        f.write_text("running:999999")
+        files.append(f)
+    live = tmp_path / "live.txt"
+    live.write_text(runstatus.running_line())
+
+    healed = JobManager().recover(files + [live])
+    assert len(healed) == 3
+    assert all(f.read_text() == "stopped" for f in files)
+    assert live.read_text() != "stopped"
+
+
+# --- subscribers --------------------------------------------------------------
+
+async def test_a_subscriber_receives_progress(paths):
+    mgr = JobManager()
+    mgr.bind_loop(asyncio.get_running_loop())
+    gate = {"go": False}
+
+    def work(progress_callback, stop_file):
+        while not gate["go"]:
+            time.sleep(0.01)
+        progress_callback("running", 1, 4, 1)
+        while gate["go"]:
+            time.sleep(0.01)
+        return True
+
+    mgr.start("p1", "step", work, **paths)
+    queue, unsubscribe = mgr.subscribe("p1", "step")
+    assert queue is not None
+    gate["go"] = True
+    payload = await asyncio.wait_for(queue.get(), timeout=5)
+    assert payload["project_id"] == "p1"
+    gate["go"] = False
+    unsubscribe()
+
+
+async def test_a_slow_subscriber_cannot_stall_a_run(paths):
+    """A suspended browser tab must not be able to stall a NetMHC run."""
+    mgr = JobManager()
+    mgr.bind_loop(asyncio.get_running_loop())
+    done = {"ok": False}
+
+    def work(progress_callback, stop_file):
+        for i in range(500):
+            progress_callback("running", i, 500, 1)
+        done["ok"] = True
+        return True
+
+    mgr.start("p1", "step", work, **paths)
+    queue, _ = mgr.subscribe("p1", "step", maxsize=2)
+    assert wait_until(lambda: done["ok"], timeout=10), \
+        "the worker blocked on a subscriber that stopped reading"
+
+
+def test_subscribing_to_nothing_is_none_not_an_error():
+    queue, unsubscribe = JobManager().subscribe("p1", "nothing")
+    assert queue is None
+    unsubscribe()

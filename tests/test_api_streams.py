@@ -1,0 +1,283 @@
+"""The live transports: SSE for a step, WebSocket for telemetry.
+
+These are the parts that cannot be proved by a unit test of the thing
+underneath, because what they are for is the wire. A JobManager that
+publishes correctly and an endpoint that never flushes look identical until
+somebody opens a browser.
+"""
+
+import asyncio
+import json
+import time
+
+import pytest
+from starlette.testclient import TestClient
+
+from veda.services import cancel, runstatus
+
+
+def sse_events(text):
+    """Parse an SSE body into [(event, data), ...].
+
+    Written out rather than pulled from a library on purpose: the framing is
+    part of the contract being tested, and a parser that shares code with
+    the producer would agree with it whatever it emitted.
+    """
+    out = []
+    event, data = None, []
+    for line in text.split("\n"):
+        line = line.rstrip("\r")
+        if line.startswith("event:"):
+            event = line[6:].strip()
+        elif line.startswith("data:"):
+            data.append(line[5:].strip())
+        elif not line:
+            if event or data:
+                out.append((event, "\n".join(data)))
+            event, data = None, []
+    if event or data:
+        out.append((event, "\n".join(data)))
+    return out
+
+
+async def make_project(client, directory, name="Streamed"):
+    r = await client.post("/api/projects",
+                          json={"name": name, "directory": str(directory)})
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+# --- step state ---------------------------------------------------------------
+
+async def test_a_step_that_never_ran_is_idle(client, project_dir):
+    created = await make_project(client, project_dir)
+    r = await client.get(
+        f"/api/projects/{created['id']}/steps/netmhcpan/state")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["status"] == "idle"
+    assert body["progress"]["pct"] is None
+
+
+async def test_state_reads_a_status_file_left_by_a_previous_server(
+        client, project_dir):
+    """The whole point of writing the file: a restart does not lose the run."""
+    created = await make_project(client, project_dir)
+    step = project_dir / "netmhcpan"
+    step.mkdir()
+    (step / "status.txt").write_text(runstatus.completed_line(42.5))
+
+    body = (await client.get(
+        f"/api/projects/{created['id']}/steps/netmhcpan/state")).json()
+    assert body["status"] == "completed"
+    assert body["elapsed"] == 42.5
+    assert body["source"] == "file"
+
+
+async def test_an_orphaned_run_is_healed_on_being_asked_about(
+        client, project_dir):
+    """Otherwise the step shows an in-progress view that can never finish."""
+    created = await make_project(client, project_dir)
+    step = project_dir / "netmhcpan"
+    step.mkdir()
+    (step / "status.txt").write_text("running:999999:3:10:2")
+
+    body = (await client.get(
+        f"/api/projects/{created['id']}/steps/netmhcpan/state")).json()
+    assert body["status"] == "stopped"
+    assert body["source"] == "healed"
+    assert (step / "status.txt").read_text() == "stopped"
+
+
+async def test_a_missing_project_gates_the_run_button_with_a_sentence(
+        client, tmp_path):
+    """The client shows the server's words, not its own paraphrase."""
+    directory = tmp_path / "gone" / "run"
+    directory.mkdir(parents=True)
+    (directory / "peptide.fasta").write_text(">S\nMKTAYIAKQR\n")
+    created = await make_project(client, directory)
+
+    import shutil
+    shutil.rmtree(tmp_path / "gone")
+
+    body = (await client.get(
+        f"/api/projects/{created['id']}/steps/netmhcpan/state")).json()
+    assert body["gate_reason"]
+    assert "Locate" in body["gate_reason"]
+
+
+async def test_a_runnable_step_has_no_gate_reason(client, project_dir):
+    created = await make_project(client, project_dir)
+    body = (await client.get(
+        f"/api/projects/{created['id']}/steps/netmhcpan/state")).json()
+    assert body["gate_reason"] is None
+
+
+async def test_stopping_a_step_that_is_not_running_is_not_an_error(
+        client, project_dir):
+    created = await make_project(client, project_dir)
+    r = await client.post(
+        f"/api/projects/{created['id']}/steps/netmhcpan/stop")
+    assert r.status_code == 200
+
+
+# --- the log drawer -----------------------------------------------------------
+
+async def test_the_log_is_served_for_a_finished_run(client, project_dir):
+    """The rule that matters: the log exists, so it is shown.
+
+    This is exactly when somebody who has just been told "the run failed,
+    check the logs" needs it. A drawer that empties when the job ends is
+    useless to them.
+    """
+    created = await make_project(client, project_dir)
+    step = project_dir / "netmhcpan"
+    step.mkdir()
+    (step / "netmhcpan.log").write_text(
+        "Starting batched NetMHCpan\nTotal batches: 3\n[OK] Finished\n")
+
+    r = await client.get(
+        f"/api/projects/{created['id']}/steps/netmhcpan/log",
+        params={"follow": False})
+    assert r.status_code == 200
+    lines = [d for e, d in sse_events(r.text) if e == "line"]
+    assert "Total batches: 3" in lines
+    assert "[OK] Finished" in lines
+
+
+async def test_the_log_of_a_step_that_never_ran_is_empty_not_a_404(
+        client, project_dir):
+    created = await make_project(client, project_dir)
+    r = await client.get(
+        f"/api/projects/{created['id']}/steps/netmhcpan/log",
+        params={"follow": False})
+    assert r.status_code == 200
+    assert [d for e, d in sse_events(r.text) if e == "line"] == []
+
+
+async def test_the_log_tails_the_end_not_the_beginning(client, project_dir):
+    """A NetMHC log runs to tens of megabytes and nobody reads line one."""
+    created = await make_project(client, project_dir)
+    step = project_dir / "netmhcpan"
+    step.mkdir()
+    body = "\n".join(f"line {i}" for i in range(5000))
+    (step / "netmhcpan.log").write_text(body)
+
+    r = await client.get(
+        f"/api/projects/{created['id']}/steps/netmhcpan/log",
+        params={"follow": False, "tail_bytes": 200})
+    lines = [d for e, d in sse_events(r.text) if e == "line"]
+    assert lines, "nothing came back"
+    assert "line 4999" in lines
+    assert "line 0" not in lines
+
+
+# --- step events --------------------------------------------------------------
+
+async def test_events_send_the_current_state_immediately(client, project_dir):
+    """A client subscribing mid-run must not sit blank until the next tick."""
+    created = await make_project(client, project_dir)
+    r = await client.get(
+        f"/api/projects/{created['id']}/steps/netmhcpan/events")
+    assert r.status_code == 200
+    events = sse_events(r.text)
+    assert events[0][0] == "state"
+    assert json.loads(events[0][1])["status"] == "idle"
+
+
+async def test_events_close_when_there_is_nothing_running(client, project_dir):
+    """Holding the connection open would read as a stall."""
+    created = await make_project(client, project_dir)
+    r = await asyncio.wait_for(
+        client.get(f"/api/projects/{created['id']}/steps/netmhcpan/events"),
+        timeout=5)
+    assert r.status_code == 200
+
+
+async def test_a_live_job_streams_progress(client, app, project_dir):
+    """The gate's "stream live telemetry", for a step."""
+    created = await make_project(client, project_dir)
+    step = project_dir / "netmhcpan"
+    step.mkdir()
+    gate = {"go": False}
+
+    def work(progress_callback, stop_file):
+        progress_callback("running", 1, 4, 1)
+        while not gate["go"]:
+            time.sleep(0.01)
+        return True
+
+    app.state.jobs.bind_loop(asyncio.get_running_loop())
+    app.state.jobs.start(
+        created["id"], "netmhcpan", work,
+        log_path=step / "netmhcpan.log",
+        status_path=step / "status.txt",
+        stop_file=step / "STOP")
+    try:
+        await asyncio.sleep(0.1)
+        body = (await client.get(
+            f"/api/projects/{created['id']}/steps/netmhcpan/state")).json()
+        assert body["source"] == "live"
+        assert body["status"] == "running"
+        assert body["progress"]["pct"] == 25.0
+    finally:
+        gate["go"] = True
+
+
+async def test_stopping_a_live_job_through_the_api(client, app, project_dir):
+    created = await make_project(client, project_dir)
+    step = project_dir / "netmhcpan"
+    step.mkdir()
+
+    def work(progress_callback, stop_file):
+        while not cancel.stopped(stop_file):
+            time.sleep(0.02)
+        return False
+
+    app.state.jobs.bind_loop(asyncio.get_running_loop())
+    app.state.jobs.start(
+        created["id"], "netmhcpan", work,
+        log_path=step / "netmhcpan.log",
+        status_path=step / "status.txt",
+        stop_file=step / "STOP")
+    await asyncio.sleep(0.1)
+
+    r = await client.post(
+        f"/api/projects/{created['id']}/steps/netmhcpan/stop")
+    assert r.status_code == 200
+    assert r.json()["stopping"] is True
+
+    for _ in range(200):
+        if (step / "status.txt").read_text() == "stopped":
+            break
+        await asyncio.sleep(0.02)
+    assert (step / "status.txt").read_text() == "stopped"
+
+
+# --- the telemetry socket -----------------------------------------------------
+
+def test_the_resource_socket_pushes_readings(app):
+    """Synchronous client: starlette's WebSocket test support is sync only."""
+    with TestClient(app) as client:
+        with client.websocket_connect(
+                "/api/ws/resources?interval=0.5") as ws:
+            first = ws.receive_json()
+            assert first["memory_total_bytes"] > 0
+            assert first["sampled_at"] > 0
+            second = ws.receive_json()
+            assert second["sampled_at"] >= first["sampled_at"]
+
+
+def test_the_resource_socket_reports_a_disk_when_given_a_path(app, tmp_path):
+    with TestClient(app) as client:
+        with client.websocket_connect(
+                f"/api/ws/resources?path={tmp_path}&interval=0.5") as ws:
+            reading = ws.receive_json()
+            assert reading["disk"]["total_bytes"] > 0
+
+
+def test_the_socket_carries_no_thresholds(app):
+    with TestClient(app) as client:
+        with client.websocket_connect("/api/ws/resources") as ws:
+            reading = ws.receive_json()
+            assert not any("warn" in k or "hot" in k for k in reading)
