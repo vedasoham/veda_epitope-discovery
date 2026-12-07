@@ -1,0 +1,205 @@
+"""Reading a finished GibbsCluster run.
+
+The fixtures are synthetic, but their *shape* is copied from a real run: a
+timestamped subdirectory, one `.ds.out` per group count, and rows of
+twenty-four whitespace-separated fields of which ten are literal labels.
+That last detail is the whole reason this module exists -- the Streamlit
+page counted twenty-four columns, found no match for its fourteen, and
+displayed `0 1 2 ... 23` with the header line as the first row of data.
+"""
+
+import pytest
+
+from veda.services import gibbs
+
+#: A real header line. Note `o of`, `ip IP`, `sS Self`: each label is
+#: printed next to the column it names, and `bgG` appears twice.
+HEADER = ("G Gn  Num           Sequence       Core o of ip  IP il  IL dp  DP "
+          "dl  DL Annotation sS   Self bgG bgG bgS bgScor cS cScore")
+
+
+def row(group, num, peptide, core, offset, self_score, bg, bg_score, c_score):
+    """One `.ds.out` line in the tool's real format, labels and all."""
+    return (f"G  {group}    {num}  {peptide:>17} {core:>10} o  {offset} "
+            f"ip -99 il -99 dp -99 dl -99    Peplist sS {self_score:6.3f} "
+            f"bgG   {bg} bgS {bg_score:6.3f} cS {c_score:6.3f}")
+
+
+ROWS = [
+    row(0, 0, "AQVSRAWNVL", "AQVSRAWNV", 0, 2.615, 2, 0.230, 2.431),
+    row(0, 1, "AVVSEDDFQHSSN", "VVSEDDFQH", 1, 13.210, 1, 8.296, 6.573),
+    row(1, 2, "DPSKIQLPEDE", "DPSKIQLPE", 0, 18.331, 2, 4.310, 14.883),
+]
+
+
+@pytest.fixture
+def run(tmp_path):
+    """A GibbsCluster output folder with five solutions and two logos."""
+    folder = tmp_path / "gibbscluster"
+    stamped = folder / "836591"
+    (stamped / "res").mkdir(parents=True)
+    (stamped / "logos").mkdir()
+    (stamped / "cores").mkdir()
+    for groups in (1, 2, 3, 4, 5, 10):
+        (stamped / "res" / f"gibbs.{groups}g.ds.out").write_text(
+            HEADER + "\n" + "\n".join(ROWS) + "\n")
+        # The single-solution files sit beside them and are not solutions.
+        (stamped / "res" / f"gibbs.{groups}g.out").write_text("ignored\n")
+    for cluster in (1, 2):
+        (stamped / "logos" / f"gibbs_group{cluster}-001.png").write_bytes(
+            b"\x89PNG\r\n\x1a\n" + bytes(40))
+    return folder
+
+
+# --- finding the run ----------------------------------------------------------
+
+def test_the_timestamped_subdirectory_is_where_the_output_is(run):
+    assert gibbs.run_root(run).name == "836591"
+
+
+def test_a_rerun_shows_the_run_the_user_just_did(run):
+    """Re-running leaves the old folder behind; newest wins.
+
+    Offering both would be more honest in the abstract and useless in
+    practice -- the user asked for one run and got two folders.
+    """
+    import os
+    import time
+    older = gibbs.run_root(run)
+    newer = run / "999999"
+    (newer / "res").mkdir(parents=True)
+    (newer / "res" / "gibbs.1g.ds.out").write_text(HEADER + "\n" + ROWS[0])
+    os.utime(older, (time.time() - 600, time.time() - 600))
+    assert gibbs.run_root(run).name == "999999"
+
+
+def test_a_folder_that_does_not_exist_is_not_an_error(tmp_path):
+    assert gibbs.run_root(tmp_path / "never_ran") is None
+    assert gibbs.solutions(tmp_path / "never_ran") == []
+    assert gibbs.logos(tmp_path / "never_ran") == []
+
+
+def test_a_partial_run_with_no_timestamp_folder_still_reads(tmp_path):
+    folder = tmp_path / "gibbscluster"
+    folder.mkdir()
+    (folder / "gibbs.1g.ds.out").write_text(HEADER + "\n" + ROWS[0] + "\n")
+    assert len(gibbs.solutions(folder)) == 1
+
+
+# --- the solutions ------------------------------------------------------------
+
+def test_every_solution_is_offered_not_just_the_optimal_one(run):
+    """Comparing the solutions is the work, so all of them are listed."""
+    assert [s["groups"] for s in gibbs.solutions(run)] == [1, 2, 3, 4, 5, 10]
+
+
+def test_ten_groups_sorts_after_two_not_before_it(run):
+    """`gibbs.10g` sorts before `gibbs.2g` as a string.
+
+    Sorted by the parsed group count, so the ten-cluster solution is last
+    in the list instead of second.
+    """
+    names = [s["name"] for s in gibbs.solutions(run)]
+    assert names.index("gibbs.10g.ds.out") > names.index("gibbs.2g.ds.out")
+
+
+def test_the_single_solution_files_are_not_mistaken_for_solutions(run):
+    assert all(s["name"].endswith(".ds.out") for s in gibbs.solutions(run))
+
+
+# --- the twenty-four fields that are fourteen --------------------------------
+
+def test_the_labels_are_dropped_and_the_documented_columns_are_left(run):
+    page = gibbs.solution_page(gibbs.solutions(run)[0]["path"])
+    assert page["columns"] == list(gibbs.DS_COLUMNS)
+
+
+def test_the_header_line_is_not_a_row_of_data(run):
+    """It is not commented, so `comment='#'` does not remove it.
+
+    The Streamlit page read it as the first row, which is why its tables
+    had one more row than the run had peptides.
+    """
+    page = gibbs.solution_page(gibbs.solutions(run)[0]["path"])
+    assert page["total"] == len(ROWS)
+    assert page["rows"][0]["Sequence"] == "AQVSRAWNVL"
+
+
+def test_the_numeric_columns_come_back_as_numbers(run):
+    row_one = gibbs.solution_page(gibbs.solutions(run)[0]["path"])["rows"][0]
+    assert row_one["cScore"] == pytest.approx(2.431)
+    assert row_one["Gn"] == 0
+    assert isinstance(row_one["Gn"], int)
+
+
+def test_a_constant_column_that_is_not_a_label_survives(run):
+    """`Annotation` is `Peplist` on every row and must not be dropped.
+
+    A label column is one whose header is also every one of its values --
+    `bgG` under a header of `bgG`. `Peplist` under `Annotation` is not.
+    """
+    row_one = gibbs.solution_page(gibbs.solutions(run)[0]["path"])["rows"][0]
+    assert row_one["Annotation"] == "Peplist"
+
+
+def test_a_file_without_a_header_is_named_by_count_instead(tmp_path):
+    """Thirteen columns is a run whose input carried no annotations."""
+    path = tmp_path / "gibbs.1g.ds.out"
+    path.write_text("# header commented out\n"
+                    "0 0 AQVSRAWNVL AQVSRAWNV 0 -99 -99 -99 -99 "
+                    "2.615 2 0.230 2.431\n")
+    frame = gibbs.read_solution(path)
+    assert list(frame.columns) == list(gibbs.DS_COLUMNS_NO_ANNOTATION)
+
+
+def test_an_unrecognised_shape_gets_positional_names_not_guessed_ones(tmp_path):
+    """A wrong header on a numeric column is worse than no header."""
+    path = tmp_path / "gibbs.1g.ds.out"
+    path.write_text("# no header\n1 2 3\n4 5 6\n")
+    assert list(gibbs.read_solution(path).columns) == ["col1", "col2", "col3"]
+
+
+def test_a_page_of_a_solution_reports_what_its_numbers_are_of(run):
+    page = gibbs.solution_page(gibbs.solutions(run)[0]["path"],
+                               offset=1, limit=1)
+    assert (page["total"], page["offset"], page["limit"]) == (3, 1, 1)
+    assert len(page["rows"]) == 1
+    assert page["rows"][0]["Num"] == 1
+
+
+# --- the logos ----------------------------------------------------------------
+
+def test_the_logos_already_on_disk_are_listed_with_their_cluster(run):
+    found = gibbs.logos(run)
+    assert [(i["cluster"], i["name"]) for i in found] == [
+        (1, "gibbs_group1-001.png"), (2, "gibbs_group2-001.png")]
+    assert all(i["size_bytes"] > 0 for i in found)
+
+
+def test_a_run_whose_logos_folder_is_empty_lists_nothing(run):
+    for png in (gibbs.run_root(run) / "logos").glob("*.png"):
+        png.unlink()
+    assert gibbs.logos(run) == []
+
+
+def test_one_logo_resolves_by_name(run):
+    path = gibbs.logo_path(run, "gibbs_group1-001.png")
+    assert path is not None and path.read_bytes().startswith(b"\x89PNG")
+
+
+def test_a_name_that_is_not_there_is_not_an_error_but_a_none(run):
+    assert gibbs.logo_path(run, "gibbs_group9-001.png") is None
+
+
+@pytest.mark.parametrize("name", [
+    "../../../etc/passwd",
+    "..%2f..%2fetc%2fpasswd",
+    "/etc/passwd",
+    "../836591_report.html",
+    "..",
+    "",
+])
+def test_a_name_cannot_climb_out_of_the_logos_folder(run, name):
+    """The name arrives in a URL, so it is reduced to a basename and the
+    result checked to be inside the folder before anything is opened."""
+    assert gibbs.logo_path(run, name) is None

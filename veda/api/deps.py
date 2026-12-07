@@ -106,6 +106,22 @@ JobsDep = Annotated[JobManager, Depends(get_jobs)]
 SessionDep = Annotated[str, Depends(get_session_id)]
 
 
+def get_cache_dir(request: Request) -> Path:
+    """Where a cache goes when it cannot go beside the data it describes.
+
+    Beside the registry file, because `projects.state_path` has already
+    answered the only hard question here -- which directory this install can
+    actually write to. Nothing in here needs backing up or migrating: every
+    file is rebuildable from the result file it is named after, and deleting
+    the whole directory costs one rebuild.
+    """
+    registry = request.app.state.registry
+    return projects.state_path(registry.app_dir).parent / ".veda-cache"
+
+
+CacheDep = Annotated[Path, Depends(get_cache_dir)]
+
+
 def project_record(project_id: str, registry: RegistryDep):
     """The project, or 404 with its id in the message."""
     return registry.record(project_id)

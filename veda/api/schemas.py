@@ -390,6 +390,129 @@ class Step1Options(BaseModel):
     species: list[SpeciesTag] = []
 
 
+class ResultFacet(BaseModel):
+    name: str
+    count: int
+
+
+class ResultFacets(BaseModel):
+    """What the table's filter controls should offer.
+
+    `NB` is this API's name for what the result file writes as an empty
+    level. The file is left alone -- it is the tool's output as Streamlit
+    wrote it -- but counting and filtering work the obvious way here.
+    """
+    levels: list[ResultFacet] = []
+    alleles: list[ResultFacet] = []
+    n_proteins: int = 0
+    n_peptides: int = 0
+
+
+class ResultPage(BaseModel):
+    """One page of a binding-prediction table.
+
+    `total` and `matched` are both given because a table reading
+    "1-100 of 3,670" beside a search box has to say what the 3,670 is of.
+    """
+    total: int
+    matched: int
+    offset: int
+    limit: int
+    columns: list[str] = []
+    rows: list[dict[str, Any]] = []
+    indexing: bool = Field(
+        False,
+        description="True when the index is still being built. The rows are "
+                    "empty and the client should ask again.")
+
+
+class MhcSummary(BaseModel):
+    """The four numbers at the top of an MHC step, and where they came from.
+
+    `source` matters: a precomputed stats file is exact, a scan of the
+    result JSON is exact but slow, and neither is available for a run that
+    produced nothing. Saying which one answered keeps a zero that means
+    "nothing bound" distinct from a zero that means "nothing read".
+    """
+    n_peptides: int = 0
+    n_alleles: int = 0
+    n_sb: int = 0
+    n_wb: int = 0
+    n_nb: int = 0
+    n_sb_events: Optional[int] = None
+    n_wb_events: Optional[int] = None
+    pct_sb: float = 0.0
+    pct_wb: float = 0.0
+    pct_nb: float = 0.0
+    n_batches: Optional[int] = None
+    n_parts: Optional[int] = None
+    elapsed_seconds: Optional[float] = None
+    source: Literal["stats-file", "scan", "none"] = "none"
+    cutoffs: dict[str, float] = Field(
+        {},
+        description="The %rank thresholds this tool's levels were assigned "
+                    "with. Class I is SB 0.5 / WB 2.0 and class II is "
+                    "SB 1.0 / WB 5.0; using one for the other silently "
+                    "demotes binders.")
+
+
+class Solution(BaseModel):
+    """One of GibbsCluster's clustering solutions.
+
+    `groups` is parsed out of the filename (`gibbs.3g.ds.out`) and is None
+    for a file that does not follow that pattern, which is reported rather
+    than hidden.
+    """
+    name: str
+    groups: Optional[int] = None
+
+
+class SolutionList(BaseModel):
+    """Every solution a run produced, fewest groups first.
+
+    All of them, not just the one the tool nominates as optimal: comparing
+    the solutions is the point of running it.
+    """
+    solutions: list[Solution] = []
+
+
+class SolutionTable(BaseModel):
+    """One solution's peptide table, a page at a time.
+
+    The columns are GibbsCluster 2.0's documented fourteen. A real `.ds.out`
+    row has twenty-four whitespace-separated fields, ten of which are
+    literal labels printed in front of the value they name; those are
+    dropped. A file with no header line is named by column count instead,
+    and if that does not match either, the columns come back as `col1`,
+    `col2`... -- a wrong header on a numeric column is worse than none.
+    """
+    name: str
+    groups: Optional[int] = None
+    total: int
+    offset: int
+    limit: int
+    columns: list[str] = []
+    rows: list[dict[str, Any]] = []
+
+
+class LogoImage(BaseModel):
+    name: str
+    cluster: Optional[int] = None
+    url: str
+    size_bytes: int
+
+
+class LogoGallery(BaseModel):
+    """GibbsCluster's sequence logos, which are already on disk.
+
+    Part II §24.4: the PNGs exist for every past run, so this endpoint is
+    pure gain with no pipeline change.
+    """
+    solution: Optional[str] = None
+    solutions: list[str] = []
+    images: list[LogoImage] = []
+
+
 class AlleleSpecies(BaseModel):
     name: str
     count: int

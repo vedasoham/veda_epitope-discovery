@@ -25,6 +25,9 @@ from veda import steps as step_registry
 from veda import veda_log
 from veda.api import schemas
 from veda.api.deps import JobsDep, ProjectDep, RegistryDep
+from veda.api.steppaths import paths as _paths
+from veda.api.steppaths import project_dir as _project_dir
+from veda.api.steppaths import step_or_404 as _step_or_404
 from veda.services import docker_probe, fasta, fsinfo, runstatus, uploads
 from veda.services import step1 as step1_svc
 from veda.services.jobs import JobConflict
@@ -35,46 +38,6 @@ router = APIRouter(prefix="/projects/{project_id}/steps", tags=["jobs"])
 #: slow enough that tailing a log on a mounted share is not a flood of
 #: network round trips.
 LOG_POLL = 0.5
-
-def _step_or_404(step_key):
-    step = step_registry.by_key(step_key)
-    if step is None:
-        raise HTTPException(
-            status.HTTP_404_NOT_FOUND,
-            detail=f"No step named {step_key!r}. This build has: "
-                   + ", ".join(s.key for s in step_registry.ALL))
-    return step
-
-
-def _project_dir(project):
-    return Path(project.get("directory", ""))
-
-
-def _paths(project, step_key):
-    """Where this step's files are.
-
-    From `veda.steps`, not guessed from the key. The layout is a contract
-    with every project folder the Streamlit app ever wrote -- the log is
-    `NetMHCpan.log`, not `netmhcpan.log`, and AlgPred's results sit two
-    folders deep with the same name twice -- so there is one place that
-    knows it.
-    """
-    directory = _project_dir(project)
-    step = step_registry.by_key(step_key)
-    if step is None:
-        # An unknown key still needs somewhere to look, because /state and
-        # /log are reached before anything validates the key. Guessing the
-        # old shape here is harmless: nothing will be there.
-        folder = directory / step_key
-        return {"folder": folder, "status": folder / "status.txt",
-                "stop": folder / "STOP", "log": folder / f"{step_key}.log"}
-    return {
-        "folder": step_registry.folder(step, directory),
-        "status": step_registry.status_path(step, directory),
-        "stop": step_registry.stop_path(step, directory),
-        "log": step_registry.log_path(step, directory),
-    }
-
 
 # --- step 1's two input routes ------------------------------------------------
 
