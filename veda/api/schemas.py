@@ -228,6 +228,12 @@ class JobProgress(BaseModel):
     total: Optional[int] = None
     parts: Optional[int] = None
     pct: Optional[float] = None
+    detail: Optional[dict[str, Any]] = Field(
+        None,
+        description="Live-only extras that do not fit status.txt's fixed "
+                    "format, so they are not on disk and are absent for a "
+                    "run this server did not start. Step 1 sends "
+                    "current_id and speed_kbs here.")
 
 
 class JobState(BaseModel):
@@ -249,6 +255,159 @@ class JobState(BaseModel):
 
 class StartJobRequest(BaseModel):
     params: dict[str, Any] = {}
+    input: Optional[str] = Field(
+        None,
+        description="Which of the step's own inputs to use, as the relative "
+                    "name /steps/{key} offers. Null means the best one "
+                    "present. An arbitrary path is refused: this value "
+                    "arrives over HTTP.")
+    force: bool = Field(
+        False,
+        description="Delete this step's previous output before starting. "
+                    "The two MHC steps resume from completed batches by "
+                    "default, so this is their Start Fresh.")
+
+
+# --- steps --------------------------------------------------------------------
+
+class ParamSpec(BaseModel):
+    """One parameter of one step: enough to draw it and to check it.
+
+    Defaults are the Streamlit widgets' and are not arbitrary -- several
+    were chosen against measured tool behaviour -- so a client should offer
+    them rather than invent its own.
+    """
+    name: str
+    kind: Literal["slider", "int", "select", "bool", "text", "alleles"]
+    label: str
+    default: Any = None
+    minimum: Optional[float] = None
+    maximum: Optional[float] = None
+    step: Optional[float] = None
+    options: list[dict[str, Any]] = []
+    help: str = ""
+    secret: bool = Field(
+        False,
+        description="Never echoed back and never logged. The default of a "
+                    "secret parameter is always null.")
+
+
+class StepInfo(BaseModel):
+    """A step, independent of any project."""
+    key: str
+    label: str
+    tool: str
+    blurb: str
+    kind: Literal["upload", "mhc", "tool", "view"]
+    input_label: str
+    result_label: str
+    next_step: Optional[str] = None
+    min_len: Optional[int] = None
+    max_len: Optional[int] = None
+    length_note: Optional[str] = None
+    filters_input: bool = True
+    needs_container: bool = False
+    may_leave_machine: bool = Field(
+        False,
+        description="True for the one step that can send sequence data off "
+                    "this machine. The client must ask before it does.")
+    params: list[ParamSpec] = []
+
+
+class StepFile(BaseModel):
+    """One row of the File Status panel.
+
+    `exists` false is shown rather than hidden: a result row that appears
+    only on success cannot tell you that a run produced nothing.
+    """
+    label: str
+    path: str
+    name: str
+    exists: bool
+    size_bytes: Optional[int] = None
+    modified: Optional[str] = None
+
+
+class StepDetail(StepInfo):
+    """A step as it stands in one project."""
+    project_id: str
+    inputs: list[str] = Field(
+        [],
+        description="The step's own inputs that exist, best first.")
+    chosen_input: str
+    chosen_input_exists: bool
+    files: list[StepFile] = []
+    length_report: Optional[dict[str, int]] = Field(
+        None,
+        description="What this step's length filter would drop. Null for a "
+                    "step that does not filter.")
+    state: JobState
+    defaults: dict[str, Any] = {}
+
+
+class UploadResponse(BaseModel):
+    """Where an uploaded file landed."""
+    name: str
+    path: str
+    size_bytes: int
+    mode: Optional[str] = Field(
+        None,
+        description="Which step 1 route this file is for: fragpipe, fasta, "
+                    "or null if it is neither.")
+
+
+class SpeciesTag(BaseModel):
+    code: str
+    label: str
+
+
+class ProbeResponse(BaseModel):
+    """What step 1 can tell about a file without running anything.
+
+    `messages` are the validator's own sentences with their emoji markers
+    stripped. They are returned rather than reduced to `ok` because
+    "no Protein ID column" and "no peptides above the cutoff" are both
+    invalid and need different things done about them.
+    """
+    path: str
+    name: str
+    mode: Optional[str] = None
+    ok: bool = False
+    messages: list[str] = []
+    species: list[SpeciesTag] = []
+    counts: dict[str, int] = {}
+
+
+class Step1Options(BaseModel):
+    """What step 1 offers: the files it can see and the species it knows.
+
+    `species` is every tag found in the file, not the five VEDA has friendly
+    names for. A user whose export is entirely TRYPA needs to be told that,
+    not shown an empty list.
+    """
+    candidates: list[str] = []
+    suffixes: list[str] = []
+    species: list[SpeciesTag] = []
+
+
+class AlleleSpecies(BaseModel):
+    name: str
+    count: int
+
+
+class AlleleCatalogue(BaseModel):
+    """What a binding predictor can be asked for.
+
+    `total` and `offered` are separate on purpose. The class II table is
+    DR-only -- no DQ, no DP -- and an endpoint that reported only what it
+    offers would make that invisible. See Part II §24.2.
+    """
+    mhc_class: Literal["mhc1", "mhc2"]
+    species: list[AlleleSpecies] = []
+    alleles: list[str] = []
+    total: int
+    offered: int
+    gap_note: Optional[str] = None
 
 
 class ErrorResponse(BaseModel):

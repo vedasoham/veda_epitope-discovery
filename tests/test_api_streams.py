@@ -106,11 +106,21 @@ async def test_a_missing_project_gates_the_run_button_with_a_sentence(
     assert "Locate" in body["gate_reason"]
 
 
-async def test_a_runnable_step_has_no_gate_reason(client, project_dir):
+async def test_a_fresh_project_is_gated_on_its_missing_input(client, project_dir):
+    """The gate names the file, because that is the part a user can act on."""
     created = await make_project(client, project_dir)
     body = (await client.get(
         f"/api/projects/{created['id']}/steps/netmhcpan/state")).json()
-    assert body["gate_reason"] is None
+    assert "peptide.fasta is not in this project yet" in body["gate_reason"]
+
+
+async def test_the_gate_clears_once_the_input_is_there(client, project_dir):
+    created = await make_project(client, project_dir)
+    (project_dir / "peptide.fasta").write_text(">p1\nSIINFEKLGG\n")
+    # Still gated: an MHC step with no allele has nothing to score against.
+    body = (await client.get(
+        f"/api/projects/{created['id']}/steps/netmhcpan/state")).json()
+    assert body["gate_reason"] == "Choose at least one allele."
 
 
 async def test_stopping_a_step_that_is_not_running_is_not_an_error(
@@ -133,7 +143,7 @@ async def test_the_log_is_served_for_a_finished_run(client, project_dir):
     created = await make_project(client, project_dir)
     step = project_dir / "netmhcpan"
     step.mkdir()
-    (step / "netmhcpan.log").write_text(
+    (step / "NetMHCpan.log").write_text(
         "Starting batched NetMHCpan\nTotal batches: 3\n[OK] Finished\n")
 
     r = await client.get(
@@ -161,7 +171,7 @@ async def test_the_log_tails_the_end_not_the_beginning(client, project_dir):
     step = project_dir / "netmhcpan"
     step.mkdir()
     body = "\n".join(f"line {i}" for i in range(5000))
-    (step / "netmhcpan.log").write_text(body)
+    (step / "NetMHCpan.log").write_text(body)
 
     r = await client.get(
         f"/api/projects/{created['id']}/steps/netmhcpan/log",

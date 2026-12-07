@@ -233,7 +233,8 @@ class JobManager:
         status_path.parent.mkdir(parents=True, exist_ok=True)
         runstatus.write(status_path, runstatus.running_line())
         handle.progress = {"phase": runstatus.RUNNING, "completed": None,
-                           "total": None, "parts": None, "pct": None}
+                           "total": None, "parts": None, "pct": None,
+                           "detail": None}
 
         veda_log.step_start(handle.log_name, job_id=handle.job_id,
                             project=project_id, step_key=step_key,
@@ -253,12 +254,24 @@ class JobManager:
         self._publish(handle, {"event": "started"})
         return handle
 
-    def _progress(self, handle, phase, completed=None, total=None, parts=None):
-        """The callback handed to the worker. Writes both halves."""
+    def _progress(self, handle, phase, completed=None, total=None, parts=None,
+                  detail=None):
+        """The callback handed to the worker. Writes both halves.
+
+        `detail` is an optional dict that rides on the SSE event and **does
+        not** go into status.txt. That file's format is a contract with every
+        project folder the Streamlit app wrote -- `running:<pid>:<done>:
+        <total>:<parts>` -- so anything richer than those numbers has to
+        travel the live channel instead. Step 1 uses it for the accession it
+        is fetching and the network speed, which a user watching a
+        twenty-minute UniProt fetch needs and which nothing on disk should
+        try to remember.
+        """
         handle.status = phase if phase in runstatus.ACTIVE_PHASES else handle.status
         pct = runstatus.percent({"done": completed, "total": total})
         handle.progress = {"phase": phase, "completed": completed,
-                           "total": total, "parts": parts, "pct": pct}
+                           "total": total, "parts": parts, "pct": pct,
+                           "detail": dict(detail) if detail else None}
 
         if phase == runstatus.RUNNING:
             line = runstatus.running_line(None, completed, total, parts)
@@ -276,8 +289,8 @@ class JobManager:
         kwargs.setdefault("stop_file", handle.stop_file)
         kwargs.setdefault(
             "progress_callback",
-            lambda phase, completed, total, parts:
-                self._progress(handle, phase, completed, total, parts))
+            lambda phase, completed=None, total=None, parts=None, detail=None:
+                self._progress(handle, phase, completed, total, parts, detail))
         try:
             ok = fn(**kwargs)
             if handle.stopping or cancel.stopped(handle.stop_file):

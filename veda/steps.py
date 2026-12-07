@@ -42,7 +42,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from . import config, pipeline
-from .services import bindmount, fasta, mhc_runner
+from .services import bindmount, fasta, mhc_runner, step1
 from .workers import deeploc_worker, gibbscluster_worker, vaxign_worker
 
 # --- parameters ---------------------------------------------------------------
@@ -242,8 +242,26 @@ ALL = (
         blurb="Bring in proteins, pick keywords, and write the peptide file "
               "every later step reads.",
         kind="upload",
+        input_label="Select input file",
+        # Step 1's inputs are whatever has been put in the project folder,
+        # so they cannot be a fixed tuple like every other step's. See
+        # available_inputs().
+        choices=(),
+        runner=step1.run, fasta_arg="source_file",
         result_rel="peptide.fasta", result_label="Peptide FASTA",
+        log_rel="step1.log", subdir=".",
+        filter_input=False,
         next_step="2. NetMHCpan",
+        params=(
+            Param("mode", "select", "What kind of file", "fragpipe",
+                  options=(("fragpipe", "FragPipe export (TSV, XLSX, CSV)"),
+                           ("fasta", "Protein FASTA")),
+                  help="A FragPipe export needs its sequences fetched from "
+                       "UniProt. A protein FASTA already has them."),
+            Param("keywords", "alleles", "Species keywords", [],
+                  help="Rows whose identifiers mention one of these are "
+                       "kept. Leave empty to keep everything."),
+        ),
     ),
     Step(
         key="netmhcpan", label="2. NetMHCpan", tool="NetMHCpan",
@@ -373,7 +391,14 @@ def by_key(key):
 # --- paths --------------------------------------------------------------------
 
 def folder(step, project_dir):
-    """The step's working directory inside a project."""
+    """The step's working directory inside a project.
+
+    Step 1's is the project folder itself: `peptide.fasta` and
+    `master_proteins.fasta` sit at the top, where every later step looks for
+    them, and moving them would orphan every existing project.
+    """
+    if step.folder_name == ".":
+        return Path(project_dir)
     return Path(project_dir) / step.folder_name
 
 
@@ -409,27 +434,41 @@ def available_inputs(step, project_dir):
     Relative names, as the client offers them. The order is the registry's,
     which is the order of preference: a step offered `safe_peptides.fasta`
     should default to it rather than to whatever sorts first.
+
+    Step 1 is the exception and has to be: its input is whatever was
+    uploaded or dropped into the project folder, so there is no fixed list
+    to filter. It gets everything in the folder with a suffix it accepts.
     """
     project_dir = Path(project_dir)
+    if step.kind == "upload":
+        return step1.candidates(project_dir)
     return [rel for rel in step.choices if (project_dir / rel).exists()]
 
 
 def resolve_input(step, project_dir, chosen=None):
-    """The input to use. `chosen` must be one of the step's own choices.
+    """The input to use, or None when there is nothing to use.
 
-    Refusing an arbitrary path is the point: this value arrives over HTTP,
-    and a step that accepted any path would read and write wherever it was
-    pointed.
+    `chosen` must be one of the step's own choices. Refusing an arbitrary
+    path is the point: this value arrives over HTTP, and a step that
+    accepted any path would read and write wherever it was pointed.
+
+    None is returned only for step 1, which has no fallback: every other
+    step names the file it expects even when it is absent, and that name is
+    what its gate message is about. Step 1 has nothing to name until
+    something has been uploaded.
     """
     project_dir = Path(project_dir)
+    present = available_inputs(step, project_dir)
     if chosen is not None:
-        if chosen not in step.choices:
+        allowed = step.choices if step.kind != "upload" else tuple(present)
+        if chosen not in allowed:
             raise ValueError(
                 f"{chosen!r} is not one of {step.tool}'s inputs. "
-                f"Expected one of: {', '.join(step.choices)}")
+                f"Expected one of: {', '.join(allowed) or 'nothing yet'}")
         return project_dir / chosen
-    present = available_inputs(step, project_dir)
-    return project_dir / (present[0] if present else step.fallback)
+    if present:
+        return project_dir / present[0]
+    return project_dir / step.fallback if step.fallback else None
 
 
 # --- parameters ---------------------------------------------------------------
@@ -489,6 +528,10 @@ def gate_reason(step, project_dir, params=None, *, docker_ok=None,
         return None
 
     chosen = Path(input_path) if input_path else resolve_input(step, project_dir)
+    if chosen is None:
+        return ("Nothing to work from yet. Upload a FragPipe export or a "
+                "protein FASTA, or point this step at one already in the "
+                "project folder.")
     if not chosen.exists():
         return (f"{chosen.name} is not in this project yet. Run an earlier "
                 "step to produce it, or choose another file.")
@@ -537,6 +580,8 @@ def run_kwargs(step, project_dir, params, *, input_path=None):
     project_dir = Path(project_dir)
     work = folder(step, project_dir)
     chosen = Path(input_path) if input_path else resolve_input(step, project_dir)
+    if chosen is None:
+        raise ValueError(f"{step.tool} has no input to work from yet.")
     values = coerce(step, params)
 
     kwargs = {
@@ -559,6 +604,12 @@ def run_kwargs(step, project_dir, params, *, input_path=None):
             "batch_size": values["batch_size"],
         })
         return kwargs
+
+    if step.kind == "upload":
+        return {"source_file": chosen, "output_dir": project_dir,
+                "mode": values["mode"], "keywords": values["keywords"],
+                "log_file": kwargs["log_file"],
+                "stop_file": kwargs["stop_file"]}
 
     if step.key == "deeptmhmm":
         # pipeline.run_deeptmhmm derives its own output directory and takes

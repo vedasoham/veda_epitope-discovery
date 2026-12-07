@@ -12,15 +12,21 @@ that is still going -- and only the last of those gets live updates.
 """
 
 import asyncio
+import shutil
+from datetime import datetime
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException, Query, Request, status
+from fastapi import (APIRouter, File, HTTPException, Query, Request, status,
+                     UploadFile)
 from sse_starlette.sse import EventSourceResponse
 
 from veda import projects as registry_mod
+from veda import steps as step_registry
+from veda import veda_log
 from veda.api import schemas
 from veda.api.deps import JobsDep, ProjectDep, RegistryDep
-from veda.services import runstatus
+from veda.services import docker_probe, fasta, fsinfo, runstatus, uploads
+from veda.services import step1 as step1_svc
 from veda.services.jobs import JobConflict
 
 router = APIRouter(prefix="/projects/{project_id}/steps", tags=["jobs"])
@@ -30,21 +36,331 @@ router = APIRouter(prefix="/projects/{project_id}/steps", tags=["jobs"])
 #: network round trips.
 LOG_POLL = 0.5
 
-#: A step that has produced nothing yet still gets a folder, because the
-#: status file has to live somewhere the next request can find it.
-def _step_dir(project, step_key):
-    directory = Path(project.get("directory", ""))
-    return directory / step_key
+def _step_or_404(step_key):
+    step = step_registry.by_key(step_key)
+    if step is None:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND,
+            detail=f"No step named {step_key!r}. This build has: "
+                   + ", ".join(s.key for s in step_registry.ALL))
+    return step
+
+
+def _project_dir(project):
+    return Path(project.get("directory", ""))
 
 
 def _paths(project, step_key):
-    folder = _step_dir(project, step_key)
+    """Where this step's files are.
+
+    From `veda.steps`, not guessed from the key. The layout is a contract
+    with every project folder the Streamlit app ever wrote -- the log is
+    `NetMHCpan.log`, not `netmhcpan.log`, and AlgPred's results sit two
+    folders deep with the same name twice -- so there is one place that
+    knows it.
+    """
+    directory = _project_dir(project)
+    step = step_registry.by_key(step_key)
+    if step is None:
+        # An unknown key still needs somewhere to look, because /state and
+        # /log are reached before anything validates the key. Guessing the
+        # old shape here is harmless: nothing will be there.
+        folder = directory / step_key
+        return {"folder": folder, "status": folder / "status.txt",
+                "stop": folder / "STOP", "log": folder / f"{step_key}.log"}
     return {
-        "folder": folder,
-        "status": folder / "status.txt",
-        "stop": folder / "STOP",
-        "log": folder / f"{step_key}.log",
+        "folder": step_registry.folder(step, directory),
+        "status": step_registry.status_path(step, directory),
+        "stop": step_registry.stop_path(step, directory),
+        "log": step_registry.log_path(step, directory),
     }
+
+
+# --- step 1's two input routes ------------------------------------------------
+
+@router.get("/upload/options", response_model=schemas.Step1Options)
+def step1_options(project: ProjectDep):
+    """What step 1 can take, and what is already in the folder.
+
+    The second route -- a file already in the project folder -- is not
+    redundant with uploading. The file is often already where the project
+    lives, because it was put there deliberately or because the project
+    folder is a mount on another machine. A browser cannot choose where its
+    own file dialog opens; that is the browser's rule, not something an app
+    can change.
+    """
+    directory = _project_dir(project)
+    return {
+        "candidates": step1_svc.candidates(directory),
+        "suffixes": list(step1_svc.accepted_suffixes()),
+        "species": [{"code": c, "label": l}
+                    for c, l in step1_svc.species_choices()],
+    }
+
+
+@router.get("/upload/probe", response_model=schemas.ProbeResponse)
+def step1_probe(project: ProjectDep, file: str = Query(...),
+                keywords: list[str] = Query([])):
+    """Look at a file and say what is in it. Writes nothing.
+
+    This is what fills the panel before anything runs, so it has to be safe
+    to call on every keystroke of the species picker.
+    """
+    directory = _project_dir(project)
+    # Stricter than `uploads.safe_path`, on purpose, and the two differ for
+    # a reason. An upload's name comes from a human's filesystem and is
+    # *reduced* to its basename, which is what Streamlit did and what keeps
+    # a project folder readable by both. This name comes from a list this
+    # server just handed out, so anything containing a separator is a client
+    # bug -- and answering "passwd is not in this project folder" would
+    # imply the request had been a reasonable one.
+    if file != Path(file).name or file in ("", ".", ".."):
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            detail=f"{file!r} is not a plain file name.")
+    target = uploads.safe_path(directory, file)
+    if target is None:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            detail=f"{file!r} is not a plain file name.")
+    if not target.exists():
+        # A plain name that is not there. Distinct from `ok: false`, which
+        # means the file was read and found unusable.
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND,
+            detail=f"{target.name} is not in this project folder.")
+    return step1_svc.probe(target, keywords)
+
+
+@router.post("/upload/file", response_model=schemas.UploadResponse,
+             status_code=status.HTTP_201_CREATED)
+async def step1_upload(project: ProjectDep,
+                       upload: UploadFile = File(...)):
+    """Take a file into the project folder.
+
+    Two things this does that the framework does not. The name is reduced to
+    a basename and checked to be inside the project folder first --
+    `UploadFile.filename` is a string from the request body and FastAPI does
+    not sanitise it at all, so "../../../../tmp/x.fasta" and
+    "/etc/cron.d/x.fasta" both arrive intact. And the bytes are streamed to
+    disk in 1 MiB pieces rather than read into memory, because a FragPipe
+    export is routinely hundreds of megabytes and occasionally more.
+    """
+    directory = _project_dir(project)
+    if not directory.is_dir():
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            detail="This project's folder is missing. Use Locate to point it "
+                   "at where the data is now.")
+
+    target = uploads.safe_path(directory, upload.filename)
+    if target is None:
+        veda_log.warn("data", "upload_rejected", reason="unsafe filename",
+                      name=str(upload.filename))
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            detail=f"Rejected: {upload.filename!r} is not a plain file name.")
+
+    if step1_svc.detect_mode(target) is None:
+        # Refused here rather than at Run. A file saved and then found
+        # unusable leaves the user with something in their project folder
+        # that nothing will ever read.
+        raise HTTPException(
+            status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail=f"{target.name} is neither a FragPipe export nor a "
+                   "protein FASTA. Step 1 takes: "
+                   + ", ".join(step1_svc.accepted_suffixes()))
+
+    written = await asyncio.to_thread(
+        uploads.write_stream, upload.file, target)
+    veda_log.data_event("upload", dest=str(target),
+                        original_name=str(upload.filename), bytes=written)
+    fsinfo.invalidate()
+    return {"name": target.name, "path": str(target),
+            "size_bytes": written, "mode": step1_svc.detect_mode(target)}
+
+
+@router.get("/{step_key}", response_model=schemas.StepDetail)
+def step_detail(project: ProjectDep, step_key: str, jobs: JobsDep,
+                input: str | None = Query(None)):
+    """Everything a client needs to draw this step in this project.
+
+    One request rather than five. A step panel needs the step's shape, which
+    inputs are present, which one it will use, what is on disk, what the
+    length filter would drop, and what the step is doing -- and a panel
+    assembled from five round trips shows a different mix of stale and fresh
+    on every load.
+    """
+    step = _step_or_404(step_key)
+    directory = _project_dir(project)
+    paths = _paths(project, step_key)
+
+    try:
+        chosen = step_registry.resolve_input(step, directory, input)
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
+    state = jobs.state_of(project["id"], step_key, paths["status"])
+    state["gate_reason"] = _gate_reason(project, step_key,
+                                        step_registry.defaults(step),
+                                        input_path=chosen)
+
+    report = None
+    if (step.filter_input and (step.min_len or step.max_len)
+            and chosen is not None and chosen.exists()):
+        report = fasta.length_report(chosen, min_len=step.min_len,
+                                     max_len=step.max_len)
+
+    detail = step.describe()
+    detail.update({
+        "project_id": project["id"],
+        "inputs": step_registry.available_inputs(step, directory),
+        # Null, not "", when step 1 has nothing yet. An empty string reads
+        # as a path and a client would render it as one.
+        "chosen_input": str(chosen) if chosen else None,
+        "chosen_input_exists": bool(chosen and chosen.exists()),
+        "files": _files(step, directory, chosen, paths),
+        "length_report": report,
+        "state": state,
+        "defaults": step_registry.defaults(step),
+    })
+    return detail
+
+
+def _files(step, directory, chosen, paths):
+    """The File Status rows, present or not.
+
+    A row is listed whether or not the file is there. A result row that
+    appears only on success cannot tell you that a run produced nothing,
+    which is a different thing from a run that did not happen.
+    """
+    rows = []
+    if chosen is not None:
+        rows.append(
+            (step.input_label.replace("Select input", "Input").strip(), chosen))
+    for label, rel in step.extra_files:
+        rows.append((label, directory / rel))
+    rows.append(("Output folder", paths["folder"]))
+    try:
+        rows.append((step.result_label,
+                     step_registry.result_path(step, directory, chosen)))
+    except ValueError:
+        # Vaxign-ML's result is named after its input, so there is no path
+        # to show until one is chosen.
+        pass
+    rows.append(("Log", paths["log"]))
+
+    out = []
+    for label, path in rows:
+        try:
+            stat = path.stat()
+        except OSError:
+            stat = None
+        out.append({
+            "label": label,
+            "path": str(path),
+            "name": path.name,
+            "exists": stat is not None,
+            "size_bytes": stat.st_size if stat else None,
+            "modified": (datetime.fromtimestamp(stat.st_mtime).isoformat()
+                         if stat else None),
+        })
+    return out
+
+
+@router.post("/{step_key}/run", response_model=schemas.JobState,
+             status_code=status.HTTP_202_ACCEPTED)
+def run_step(project: ProjectDep, step_key: str, jobs: JobsDep,
+             body: schemas.StartJobRequest = schemas.StartJobRequest()):
+    """Start the step.
+
+    THE GATE IS CHECKED HERE TOO, not only in the client. The client
+    disables Run with `gate_reason`, but a disabled button is a courtesy and
+    not a control: this endpoint is reachable with curl, from a tab left
+    open since before the share was unmounted, and from a second client that
+    never asked. So the same `steps.gate_reason` runs again against the
+    state on disk now, and a refusal comes back as 422 with the sentence
+    rather than as a run that fails four minutes later.
+
+    409 means this step is already running in this project. That is a
+    conflict and not an error: the right response is to watch the run that
+    is going, which is why the message names it.
+    """
+    step = _step_or_404(step_key)
+    directory = _project_dir(project)
+
+    if step.runner is None:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            detail=f"{step.label} does not run a tool. It has no Run button.")
+
+    try:
+        chosen = step_registry.resolve_input(step, directory, body.input)
+        params = step_registry.coerce(step, body.params)
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
+    # Gated before run_kwargs, which needs an input to exist. The gate's
+    # sentence is the better answer to "there is nothing to run on".
+    blocked = _gate_reason(project, step_key, params, input_path=chosen)
+    if blocked:
+        # 422, by number: Starlette has deprecated one spelling of
+        # the constant and not settled on the next.
+        raise HTTPException(422, detail=blocked)
+
+    try:
+        kwargs = step_registry.run_kwargs(step, directory, body.params,
+                                          input_path=chosen)
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
+    work = step_registry.folder(step, directory)
+    if body.force:
+        # Start Fresh. Only the step's own folder, and only on an explicit
+        # ask: the two MHC steps resume from completed batches by default,
+        # and a run that silently discarded an hour of finished batches
+        # would be the worst kind of helpful.
+        #
+        # THE GUARD BELOW IS NOT DEFENSIVE PROGRAMMING. Step 1's working
+        # directory *is* the project directory -- peptide.fasta and
+        # master_proteins.fasta sit at the top where every later step looks
+        # for them. So `force` on step 1 reaches this line with `work`
+        # pointing at the whole project, and an rmtree would take the
+        # project folder, every finished run in it, and whatever else the
+        # user keeps there.
+        if work.resolve() == directory.resolve():
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST,
+                detail=f"{step.label} writes into the project folder itself, "
+                       "so there is no output of its own to clear. Delete "
+                       "peptide.fasta by hand if you mean to start over.")
+        if work.exists():
+            shutil.rmtree(work)
+    work.mkdir(parents=True, exist_ok=True)
+
+    # `run_kwargs` puts stop_file in with the runner's arguments, because
+    # that is where the runner wants it. `jobs.start` takes it as its own
+    # keyword and re-injects it, so passing both is two values for one name.
+    # The job manager's copy wins either way; they are the same path.
+    kwargs.pop("stop_file", None)
+
+    try:
+        jobs.start(
+            project["id"], step_key, step.runner,
+            log_path=step_registry.log_path(step, directory),
+            status_path=step_registry.status_path(step, directory),
+            stop_file=step_registry.stop_path(step, directory),
+            project_dir=directory,
+            record_as=step.key,
+            record_inputs={"input_file": str(chosen)},
+            **kwargs)
+    except JobConflict as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail=str(exc))
+
+    state = jobs.state_of(project["id"], step_key,
+                          step_registry.status_path(step, directory))
+    state["gate_reason"] = None
+    return state
 
 
 @router.get("/{step_key}/state", response_model=schemas.JobState)
@@ -61,23 +377,43 @@ def step_state(project: ProjectDep, step_key: str, jobs: JobsDep):
     return state
 
 
-def _gate_reason(project, step_key):
+def _gate_reason(project, step_key, params=None, input_path=None):
     """Why Run is disabled, in the sentence the user is shown.
 
-    Only the reasons that are knowable without running anything live here.
-    The per-tool gates -- no consent, no Docker image, nothing in the
-    length range -- arrive with their steps in Phases 3 and 4; this is the
-    hook they attach to, and it already handles the two that apply to every
-    step.
+    Two layers. The project-wide reasons are here, because they apply to
+    every step and a missing folder is not any one step's problem. The
+    per-tool reasons -- no consent, no Docker, an unmountable folder,
+    nothing in the length range, no input -- are `steps.gate_reason`, so
+    the sentence that disables the button is the same object the server
+    would refuse the run with.
+
+    Order: the project-wide ones first. A user whose share is unmounted does
+    not need to be told which allele to pick.
     """
     if registry_mod.moved_away(project):
         return ("This project's folder is missing. Use Locate to point it "
                 "at where the data is now.")
-    directory = Path(project.get("directory", ""))
+    directory = _project_dir(project)
     warning = registry_mod.space_warning(directory)
     if warning:
         return warning
-    return None
+
+    step = step_registry.by_key(step_key)
+    if step is None:
+        return None
+    try:
+        return step_registry.gate_reason(
+            step, directory, params,
+            docker_ok=_docker_ok() if step.needs_container else None,
+            input_path=input_path)
+    except ValueError as exc:
+        return str(exc)
+
+
+def _docker_ok():
+    """Whether the daemon answers. Cached for 30 s by docker_probe."""
+    probe = docker_probe.daemon_reachable()
+    return bool(getattr(probe, "ok", probe))
 
 
 @router.post("/{step_key}/stop", response_model=schemas.JobState)

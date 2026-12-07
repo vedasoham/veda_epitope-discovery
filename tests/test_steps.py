@@ -200,8 +200,23 @@ def test_a_colon_in_the_path_stops_a_containerised_step(tmp_path):
     assert "too many colons" in reason
 
 
-def test_a_step_with_nothing_to_run_is_never_gated(tmp_path):
+def test_step_one_with_nothing_uploaded_says_so(tmp_path):
+    """It cannot name a missing file the way the others can: there is none."""
+    reason = steps.gate_reason(steps.by_key("upload"), tmp_path)
+    assert "Nothing to work from yet" in reason
+    assert "already in the project folder" in reason
+
+
+def test_step_one_is_satisfied_by_a_file_in_the_folder(tmp_path):
+    (tmp_path / "export.tsv").write_text("Peptide Sequence\tProtein ID\n")
     assert steps.gate_reason(steps.by_key("upload"), tmp_path) is None
+
+
+def test_a_step_with_no_runner_is_never_gated(tmp_path):
+    """Steps 13 and 14 will be like this: they read results, they do not run."""
+    viewer = steps.Step(key="results", label="13. Results", tool="Results",
+                        blurb="", kind="view")
+    assert steps.gate_reason(viewer, tmp_path) is None
 
 
 # --- assembling a run ---------------------------------------------------------
@@ -225,6 +240,7 @@ def test_every_runner_is_given_the_stop_file(tmp_path):
     """Six of the seven never received it, so Stop wrote a file nobody read."""
     write_fasta(tmp_path / "peptide.fasta", [("a", "AAAAAAAAA")])
     write_fasta(tmp_path / "master_proteins.fasta", [("b", "CCCCCCCCCCCC")])
+    (tmp_path / "export.tsv").write_text("Peptide Sequence\tProtein ID\n")
     for step in steps.RUNNABLE:
         kwargs = steps.run_kwargs(
             step, tmp_path,
@@ -257,6 +273,7 @@ def test_the_runner_signature_matches_what_run_kwargs_builds(tmp_path):
     import inspect
     write_fasta(tmp_path / "peptide.fasta", [("a", "AAAAAAAAA")])
     write_fasta(tmp_path / "master_proteins.fasta", [("b", "CCCCCCCCCCCC")])
+    (tmp_path / "export.tsv").write_text("Peptide Sequence\tProtein ID\n")
     for step in steps.RUNNABLE:
         kwargs = steps.run_kwargs(
             step, tmp_path,

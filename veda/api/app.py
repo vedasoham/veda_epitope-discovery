@@ -40,7 +40,8 @@ from fastapi.responses import JSONResponse
 
 from veda import __version__, config, projects
 from veda.api.deps import Registry
-from veda.api.routers import fs, jobs as jobs_router, projects as projects_router, system
+from veda.api.routers import (catalogue, fs, jobs as jobs_router,
+                              projects as projects_router, system)
 from veda.services.jobs import JobConflict, JobManager
 
 log = logging.getLogger("veda.api")
@@ -138,8 +139,8 @@ def create_app(app_dir=None, dev_origins=DEV_ORIGINS) -> FastAPI:
         """
         return JSONResponse(status_code=409, content={"detail": str(exc)})
 
-    for router in (system.router, fs.router, projects_router.router,
-                   jobs_router.router):
+    for router in (system.router, fs.router, catalogue.router,
+                   projects_router.router, jobs_router.router):
         app.include_router(router, prefix=API_PREFIX)
 
     return app
