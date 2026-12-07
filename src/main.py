@@ -12,8 +12,6 @@ import socket
 import sys
 import subprocess
 import math
-from concurrent.futures import ThreadPoolExecutor
-import psutil
 import datetime
 import traceback
 import csv
@@ -31,7 +29,8 @@ from backend import parsers
 from backend import results as tool_results
 from backend import veda_log
 from backend.services import (bindmount, cancel, docker_probe, fasta,
-                              filtering, fsinfo, tabular, telemetry, uploads)
+                              filtering, fsinfo, mhc_runner, tabular,
+                              telemetry, uploads)
 from backend.workers import vaxign_worker, deeploc_worker, gibbscluster_worker
 import dashboard
 import ui
@@ -172,109 +171,6 @@ def render_resource_monitor(path=None):
         else:
             _draw_resource_metrics(path)
 
-@st.cache_data(show_spinner=False)
-def _get_cached_mhc_stats(json_path_str):
-    """Cached helper to prevent reloading massive JSON files. Aggressively utilizes up to 80% RAM for max speed."""
-    json_path = Path(json_path_str)
-    res_dir = json_path.parent
-    
-    unique_peptides, alleles, sb_peps, wb_peps = set(), set(), set(), set()
-    sb_evts, wb_evts = 0, 0
-    import gc
-    import psutil
-    from concurrent.futures import ThreadPoolExecutor
-
-    # Strategy 1: Fast Parallel extraction from intermediate batch files
-    batch_files = sorted(list(res_dir.glob("batch_*.json")))
-    if batch_files and len(batch_files) > 1:
-        valid_files = [jf for jf in batch_files if jf.name != "netmhc_results.json"]
-        
-        def _parse_file(jf):
-            lp, ls, lw, la = set(), set(), set(), set()
-            e_sb, e_wb = 0, 0
-            try:
-                with open(jf, 'r') as f_in: data = json.load(f_in)
-                if isinstance(data, list):
-                    for item in data:
-                        pep, alll, lvl = item.get('peptide'), item.get('allele'), item.get('level')
-                        if pep:
-                            lp.add(pep)
-                            if lvl == 'SB': 
-                                ls.add(pep)
-                                e_sb += 1
-                            elif lvl == 'WB': 
-                                lw.add(pep)
-                                e_wb += 1
-                        if alll: la.add(alll)
-            except Exception: pass
-            return lp, ls, lw, la, e_sb, e_wb
-
-        # Max out ThreadPool to aggressively utilize RAM and multiple CPUs
-        threads = min(32, (os.cpu_count() or 4) * 2)
-        with ThreadPoolExecutor(max_workers=threads) as executor:
-            for res in executor.map(_parse_file, valid_files):
-                unique_peptides.update(res[0])
-                sb_peps.update(res[1])
-                wb_peps.update(res[2])
-                alleles.update(res[3])
-                sb_evts += res[4]
-                wb_evts += res[5]
-                
-                # Stay within 80% RAM boundary dynamically
-                if psutil.virtual_memory().percent > 80.0: gc.collect()
-                
-        return len(unique_peptides), len(alleles), len(sb_peps), len(wb_peps - sb_peps), len(unique_peptides - (sb_peps | wb_peps)), sb_evts, wb_evts
-
-    # Strategy 2: Bulk load the massive netmhc_results.json if memory allows
-    try:
-        if not json_path.exists(): return None
-        file_size = json_path.stat().st_size
-        mem = psutil.virtual_memory()
-        
-        # Less conservative check: Dicts take ~5x file size. Let it run up to 80% RAM.
-        if (file_size * 5) < (mem.total * 0.8 - mem.used):
-            with open(json_path, 'r') as f:
-                data = json.load(f)
-                if isinstance(data, list):
-                    for item in data:
-                        pep, alll, lvl = item.get('peptide'), item.get('allele'), item.get('level')
-                        if pep:
-                            unique_peptides.add(pep)
-                            if lvl == 'SB': 
-                                sb_peps.add(pep)
-                                sb_evts += 1
-                            elif lvl == 'WB': 
-                                wb_peps.add(pep)
-                                wb_evts += 1
-                        if alll: alleles.add(alll)
-                del data
-                gc.collect()
-        else:
-            # Chunked line-by-line fallback if absolutely necessary
-            with open(json_path, 'r') as f:
-                for i, line in enumerate(f):
-                    if i % 100000 == 0 and psutil.virtual_memory().percent > 80.0: gc.collect()
-                    
-                    line = line.strip()
-                    if line in ("[", "]", ""): continue
-                    if line.endswith(","): line = line[:-1]
-                    try:
-                        item = json.loads(line)
-                        pep, alll, lvl = item.get('peptide'), item.get('allele'), item.get('level')
-                        if pep:
-                            unique_peptides.add(pep)
-                            if lvl == 'SB': 
-                                sb_peps.add(pep)
-                                sb_evts += 1
-                            elif lvl == 'WB': 
-                                wb_peps.add(pep)
-                                wb_evts += 1
-                        if alll: alleles.add(alll)
-                    except json.JSONDecodeError: continue
-    except (FileNotFoundError, Exception): return None
-            
-    return len(unique_peptides), len(alleles), len(sb_peps), len(wb_peps - sb_peps), len(unique_peptides - (sb_peps | wb_peps)), sb_evts, wb_evts
-
 def display_netmhc_stats(tool_name, json_path, res_dir):
     """Calculates and displays statistics for NetMHC runs."""
     stats_json_path = res_dir / "netmhc_stats.json"
@@ -307,7 +203,7 @@ def display_netmhc_stats(tool_name, json_path, res_dir):
     # --- PRIORITY 2: Fallback to reading the full JSON (if stats file is missing/corrupt) ---
     if not stats_loaded:
         if not json_path.exists(): return
-        cached_stats = _get_cached_mhc_stats(str(json_path))
+        cached_stats = mhc_runner.cached_stats(json_path)
         if not cached_stats: return
         n_peptides, n_alleles, n_sb, n_wb, n_nb, n_sb_events, n_wb_events = cached_stats
 
@@ -1019,10 +915,6 @@ def worker_status(status_file):
                       found=content)
         return note_status(status_file, "stale"), False
     return note_status(status_file, content), False
-
-def split_fasta_batches(input_fasta, output_dir, batch_size=90):
-    return fasta.split_batches(input_fasta, output_dir, batch_size=batch_size)
-
 
 def filter_fasta_by_length(input_path, output_dir, min_len=None, max_len=None):
     """Page-level wrapper over services.fasta.filter_by_length."""
@@ -1877,262 +1769,38 @@ TOOL_STEPS = {spec.label: spec for spec in (
 
 
 def run_batched_mhc(tool_name, input_fasta, output_dir, alleles, species="human", batch_size=90, threads=4, length=9):
-    """Runs MHC prediction in batches to save RAM."""
-    start_t = time.time()
-    # This used to set NMHOME, NETMHCpan/NETMHCIIpan, OMP_NUM_THREADS,
-    # MKL_NUM_THREADS and TMPDIR on os.environ -- process-wide state in a
-    # function that two steps can be inside at once. Running class I and
-    # class II together left whichever started second pointing both tools at
-    # its own NMHOME, so the other one read the wrong data directory.
-    #
-    # None of it was needed: netmhc_worker.run() builds its own env for each
-    # subprocess, deriving NMHOME and the tool variables from the tool path
-    # it is given, forcing TMPDIR, and pinning OMP/MKL to 1 per process
-    # because the parallelism here is one process per allele chunk. The
-    # threads argument reaches the worker as max_jobs, below.
-    batches = split_fasta_batches(input_fasta, output_dir, batch_size)
-    log_file = output_dir / f"{tool_name}.log"
+    """Run NetMHCpan/NetMHCIIpan in batches. See services.mhc_runner.
+
+    The loop itself lives in the service, so a request handler can start one
+    without Streamlit. What stays here is the on-disk status protocol, which
+    is this app's own: `running:<pid>` carries the PID of the server that
+    started the run, so that a status file left behind by a server which has
+    since gone away reads as stale rather than as a run still in progress.
+    See worker_status(), which does the reading.
+    """
+    output_dir = Path(output_dir)
     status_file = output_dir / "status.txt"
-    stop_file = output_dir / "STOP"
-    total_batches = len(batches)
 
-    # Chunk alleles to prevent command line overflow (limit ~20 per call)
-    ALLELE_LIMIT = 20
-    allele_chunks = [alleles[i:i + ALLELE_LIMIT] for i in range(0, len(alleles), ALLELE_LIMIT)]
-    if not allele_chunks: allele_chunks = [[]]
-    
-    with open(status_file, "w") as f: f.write(f"running:{os.getpid()}:0:{total_batches}:{len(allele_chunks)}")
-    
-    with open(log_file, "w") as f:
-        f.write(f"Starting batched {tool_name} (Batch Size: {batch_size}, Threads: {threads})\n")
-        f.write(f"Total batches: {len(batches)}\n")
-        f.write(f"Allele chunks: {len(allele_chunks)} (Total alleles: {len(alleles)})\n")
+    def on_progress(phase, completed, total, parts):
+        if phase == "running":
+            line = f"running:{os.getpid()}:{completed}:{total}:{parts}"
+        elif phase == "finalizing":
+            line = f"finalizing:{os.getpid()}:{completed}:{total}"
+        else:
+            line = phase          # "stopped" / "completed"
+        try:
+            status_file.write_text(line)
+        except OSError:
+            # A status file that cannot be written is a mounted project that
+            # has gone away. The run is still worth finishing; the page will
+            # fall back to its idle view.
+            pass
 
-    tool_key = "netmhciipan" if "ii" in tool_name.lower() else "netmhcpan"
+    return mhc_runner.run_batched(
+        tool_name, input_fasta, output_dir, alleles, species=species,
+        batch_size=batch_size, threads=threads, length=length,
+        progress_callback=on_progress)
 
-    def give_up(where):
-        """Record that the user stopped the run, here.
-
-        Called from every point the loop can be interrupted. It used to be
-        inline at the top of the batch loop only, which meant Stop was
-        noticed no sooner than the end of the batch it was pressed during --
-        minutes, for a wide allele selection. The tool itself is killed by
-        netmhc_worker, which now watches the same file.
-        """
-        with open(log_file, "a") as f:
-            f.write(f"\n!!! Process Stopped by User at {where}\n")
-        with open(status_file, "w") as f: f.write("stopped")
-        try: stop_file.unlink()
-        except OSError: pass
-        return False
-
-    for i, b_file in enumerate(batches):
-        if stop_file.exists():
-            return give_up(f"Batch {i+1}")
-
-        # Iterate over allele chunks
-        for chunk_idx, allele_chunk in enumerate(allele_chunks):
-            # Checked per chunk as well as per batch: one batch is a whole
-            # pass over every selected allele, so this is the difference
-            # between Stop taking a second and taking several minutes.
-            if stop_file.exists():
-                return give_up(f"Batch {i+1}, part {chunk_idx+1}")
-            part_suffix = f" [Part {chunk_idx+1}/{len(allele_chunks)}]" if len(allele_chunks) > 1 else ""
-            
-            current_fasta = b_file
-            is_temp_file = False
-            
-            if len(allele_chunks) > 1:
-                # Define the part filename
-                current_fasta = b_file.parent / f"{b_file.stem}_part{chunk_idx}{b_file.suffix}"
-
-            # --- RESUME LOGIC: Check if output exists ---
-            check_stem = current_fasta.stem
-            expected_json = output_dir / f"{check_stem}.json"
-
-            if expected_json.exists():
-                with open(log_file, "a") as f: 
-                    f.write(f"[SKIP] Batch {i+1}{part_suffix}: Results exist ({expected_json.name}).\n")
-                # Update status so progress bar reflects this batch is 'done'
-                with open(status_file, "w") as f: f.write(f"running:{os.getpid()}:{i+1}:{total_batches}:{len(allele_chunks)}")
-                continue
-            # --------------------------------------------
-
-            if len(allele_chunks) > 1:
-                # Create the temporary part file only if we are actually running
-                if not current_fasta.exists():
-                    shutil.copy(b_file, current_fasta)
-                is_temp_file = True
-
-            try:
-                success = pipeline.run_mhc(fasta_file=current_fasta, tool=tool_key, species=species, alleles=allele_chunk, max_jobs=threads, log_file=log_file, length=length, stop_file=stop_file)
-                if not success:
-                    with open(log_file, "a") as f: 
-                        f.write(f"!!! Batch {i+1}{part_suffix} Failed: NetMHC tool returned an error or empty output.\n")
-            except Exception as e:
-                err_msg = str(e)
-                with open(log_file, "a") as f: 
-                    f.write(f"!!! Batch {i+1}{part_suffix} Failed: {err_msg}\n")
-                    
-                    # Enhanced Error Diagnostics
-                    if "interpreter shutdown" in err_msg:
-                        f.write("\n[DIAGNOSIS] Interpreter shutdown\n")
-                        f.write("The background worker thread was terminated. This usually occurs if the application restarts while a job is initializing.\n")
-                        f.write("-> ACTION: Please restart the run. If persistent, try reducing threads.\n")
-                        # Mark as stopped so UI doesn't hang
-                        with open(status_file, "w") as sf: sf.write("stopped")
-                        return False
-                    elif "No match" in err_msg or "not found" in err_msg:
-                        f.write("\n[DIAGNOSIS] Binary not found\n")
-                        f.write(f"The system could not locate the executable for {tool_name}.\n")
-                        f.write("-> ACTION: Verify the paths in 'src/config.py' match your installation.\n")
-                    elif "Permission denied" in err_msg:
-                        f.write("\n[DIAGNOSIS] Permission denied\n")
-                        f.write("The tool binary is not executable.\n")
-                        f.write(f"-> ACTION: Run 'chmod +x' on the {tool_name} binary.\n")
-                    else:
-                        f.write(f"\n[DIAGNOSIS] Unknown error: {err_msg}\n")
-            finally:
-                if is_temp_file and current_fasta.exists():
-                    current_fasta.unlink()
-        
-        if stop_file.exists():
-            return give_up(f"Batch {i+1}")
-
-        # Update status with progress
-        with open(status_file, "w") as f: f.write(f"running:{os.getpid()}:{i+1}:{total_batches}:{len(allele_chunks)}")
-        
-        import gc
-        gc.collect()
-        # Interruptible: a plain sleep(1) per batch is a second of the Stop
-        # delay for no reason.
-        cancel.sleep(1, stop_file=stop_file)
-
-    # Concatenate Results, Generate Stats, and Cleanup
-    with open(log_file, "a") as f: f.write("\nFinalizing results...\n")
-    
-    glob_pattern = "batch_*_part*.json"
-    json_files = sorted(list(output_dir.glob(glob_pattern)))
-    if not json_files:
-        glob_pattern = "batch_*.json"
-        json_files = sorted(list(output_dir.glob(glob_pattern)))
-
-    if not json_files:
-        with open(log_file, "a") as f: f.write("[FAILED] No valid JSON results were generated. All batches failed.\n")
-        with open(status_file, "w") as f: f.write("stopped")
-        return False
-
-    if json_files:
-        final_json_path = output_dir / "netmhc_results.json"
-        stats_json_path = output_dir / "netmhc_stats.json"
-        
-        unique_peptides, alleles, sb_peps, wb_peps = set(), set(), set(), set()
-        total_json_files = len(json_files)
-
-        # 1. Parallel Stats Extraction (High RAM & CPU Utilization)
-        def _extract_stats(file_path):
-            lp, ls, lw, la = set(), set(), set(), set()
-            e_sb, e_wb = 0, 0
-            try:
-                with open(file_path, 'r') as f_in:
-                    data = json.load(f_in)
-                if isinstance(data, list):
-                    for item in data:
-                        p, a, l = item.get('peptide'), item.get('allele'), item.get('level')
-                        if p:
-                            lp.add(p)
-                            if l == 'SB': 
-                                ls.add(p)
-                                e_sb += 1
-                            elif l == 'WB': 
-                                lw.add(p)
-                                e_wb += 1
-                        if a: la.add(a)
-            except Exception: pass
-            return lp, ls, lw, la, e_sb, e_wb
-
-        with open(log_file, "a") as f: f.write("Extracting statistics in parallel...\n")
-        total_sb_events, total_wb_events = 0, 0
-        with ThreadPoolExecutor(max_workers=min(32, threads * 2)) as executor:
-            futures = [executor.submit(_extract_stats, jf) for jf in json_files]
-            for idx, future in enumerate(futures):
-                if idx % 10 == 0:
-                    with open(status_file, "w") as f: f.write(f"finalizing:{os.getpid()}:{idx}:{total_json_files}")
-                
-                res = future.result()
-                unique_peptides.update(res[0])
-                sb_peps.update(res[1])
-                wb_peps.update(res[2])
-                alleles.update(res[3])
-                total_sb_events += res[4]
-                total_wb_events += res[5]
-                
-                if psutil.virtual_memory().percent > 80.0:
-                    import gc; gc.collect()
-
-        with open(status_file, "w") as f: f.write(f"finalizing:{os.getpid()}:{total_json_files}:{total_json_files}")
-
-        n_peptides = len(unique_peptides)
-        stats_data = {
-            "n_peptides": n_peptides, "n_alleles": len(alleles), "n_sb": len(sb_peps),
-            "n_wb": len(wb_peps - sb_peps), "n_nb": n_peptides - len(sb_peps | wb_peps),
-            "n_sb_events": total_sb_events, "n_wb_events": total_wb_events,
-            "n_batches": total_batches, "n_parts": len(allele_chunks)
-        }
-        with open(stats_json_path, "w") as f_stats:
-            json.dump(stats_data, f_stats, indent=4)
-        with open(log_file, "a") as f: f.write(f"[OK] Stats summary saved to {stats_json_path.name}\n")
-
-        # 2. Fast I/O String Concatenation
-        with open(log_file, "a") as f: f.write("Concatenating files natively...\n")
-        with open(final_json_path, "w") as f_out:
-            f_out.write("[\n")
-            is_first_item = True
-            for jf in json_files:
-                try:
-                    with open(jf, 'r') as f_in:
-                        content = f_in.read().strip()
-                    if content.startswith("["): content = content[1:]
-                    if content.endswith("]"): content = content[:-1]
-                    content = content.strip()
-                    if not content: continue
-                    
-                    if not is_first_item:
-                        f_out.write(",\n")
-                    f_out.write(content)
-                    is_first_item = False
-                except Exception as e:
-                    with open(log_file, "a") as f: f.write(f"  - Warning: Could not concatenate {jf.name}: {e}\n")
-            f_out.write("\n]\n")
-
-        # Combine TXT files natively as well
-        final_txt_path = output_dir / "netmhc_out.txt"
-        txt_files = [jf.with_suffix('.txt') for jf in json_files if jf.with_suffix('.txt').exists()]
-        if txt_files:
-            with open(final_txt_path, "w") as f_txt_out:
-                for tf in txt_files:
-                    try:
-                        with open(tf, 'r') as f_in:
-                            f_txt_out.write(f_in.read())
-                            f_txt_out.write("\n")
-                    except Exception as e:
-                        with open(log_file, "a") as f: f.write(f"  - Warning: Could not concatenate {tf.name}: {e}\n")
-
-        # 3. Cleanup of intermediate files
-        with open(log_file, "a") as f: f.write("Cleaning up intermediate files...\n")
-        files_to_keep = {f"{tool_name}.log", "status.txt", "netmhc_results.json", "netmhc_stats.json", "netmhc_out.txt"}
-        for item in output_dir.iterdir():
-            if item.is_file() and item.name not in files_to_keep:
-                try: item.unlink()
-                except OSError as e:
-                    with open(log_file, "a") as f: f.write(f"  - Warning: Could not delete {item.name}: {e}\n")
-        with open(log_file, "a") as f: f.write("Cleanup complete.\n")
-
-    elapsed_total = time.time() - start_t
-    with open(log_file, "a") as f: f.write(f"\n[OK] Finished in {elapsed_total:.2f}s\n")
-    with open(log_file, "a") as f: f.write("Batch processing complete.\n")
-    with open(status_file, "w") as f: f.write("completed")
-    return True
 
 def build_peptide_protein_index(wanted=None):
     """Project-scoped wrapper around proteins.build_peptide_protein_index.
