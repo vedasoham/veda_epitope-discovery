@@ -66,6 +66,10 @@ def run(fasta_path, output_dir, threshold=0.3, model=2, log_file=None,
             cwd=str(config.ALGPRED_DIR), 
             capture_output=True,
             text=True,
+            # Not the inherited environment: these models are pickled against
+            # one scikit-learn and ~/.local can hold another. See
+            # config.tool_env.
+            env=config.tool_env(config.TOOL_PYTHON),
         )
 
         # Stopped, rather than finished or failed. Said before anything is

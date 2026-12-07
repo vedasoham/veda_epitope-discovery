@@ -36,9 +36,11 @@ def run(peptide_file, output_dir, clusters=5, motif_len=9, trash_cluster=True, j
     output_dir.mkdir(parents=True, exist_ok=True)
     
     # Prepare Environment
-    # The tool requires the 'GIBBS' environment variable to find its libraries
-    env = os.environ.copy()
-    env["GIBBS"] = str(config.GIBBSCLUSTER_DIR)
+    # The tool requires the 'GIBBS' environment variable to find its
+    # libraries. PERL5LIB is the one that matters in the other direction --
+    # this is a Perl script, and an inherited Anaconda PERL5LIB makes the
+    # system perl load Anaconda's modules. config.tool_env removes it.
+    env = config.tool_env(GIBBS=str(config.GIBBSCLUSTER_DIR))
     
     # Build Command
     # perl GibbsCluster-2.0e_SA.pl -f peptides.txt -g 1-5 -l 9 -R outdir

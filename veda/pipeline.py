@@ -184,10 +184,11 @@ def run_deeptmhmm(fasta_file: Path, stop_file: Path = None, timeout: int = None,
            "--fasta", str(fasta_file), "--outdir", str(output_dir),
            "--machine", machine]
 
-    # Drop PYTHONPATH: the UI environment's site-packages on the child's path
-    # would shadow veda-tmhmm's own biolib.
-    env = os.environ.copy()
-    env.pop("PYTHONPATH", None)
+    # PYTHONPATH is why this needs a built environment rather than the
+    # inherited one: the UI environment's site-packages on the child's path
+    # would shadow veda-tmhmm's own biolib. config.tool_env drops it, with
+    # the rest of the launcher's scrub list, and adds PYTHONNOUSERSITE.
+    env = config.tool_env(interpreter)
 
     _log(log_file, f"Executing: {' '.join(cmd)}")
 

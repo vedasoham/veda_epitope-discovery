@@ -52,9 +52,10 @@ def run(peptide_file, output_dir, clusters, motif_len, stop_file=None, log_file=
     ]
 
     # Prepare Environment
-    # The tool requires the 'GIBBS' environment variable to find its libraries
-    env = os.environ.copy()
-    env["GIBBS"] = str(config.GIBBSCLUSTER_DIR)
+    # The tool requires the 'GIBBS' environment variable to find its
+    # libraries; config.tool_env takes PERL5LIB away, which is what keeps
+    # this Perl script on the system perl's own modules.
+    env = config.tool_env(GIBBS=str(config.GIBBSCLUSTER_DIR))
 
     try:
         log(f"🚀 Executing: {' '.join(cmd)}")

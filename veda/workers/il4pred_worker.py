@@ -119,9 +119,9 @@ def run(fasta_path, output_dir, threshold=0.5, host=1, job=1, log_file=None,
 
     # il4pred2.py spawns a bare "python3" for feature generation, so the
     # interpreter's own bin/ has to come first on PATH. config.IL4PRED_PYTHON
-    # explains what breaks otherwise.
-    env = os.environ.copy()
-    env["PATH"] = f"{interpreter.parent}{os.pathsep}{env.get('PATH', '')}"
+    # explains what breaks otherwise; config.tool_env does the PATH prepend,
+    # and the import isolation that keeps sklearn out of ~/.local.
+    env = config.tool_env(interpreter)
 
     try:
         log(f"🚀 Executing: {' '.join(cmd)}", log_file)

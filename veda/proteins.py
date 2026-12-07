@@ -528,8 +528,11 @@ class Experiment:
         ]
         
         try:
-            # Run the sidecar script
-            result = subprocess.run(cmd, capture_output=True, text=True)
+            # Run the sidecar script. config.tool_env drops PYTHONPATH, which
+            # would otherwise let this interpreter's site-packages shadow
+            # veda-tmhmm's own biolib.
+            result = subprocess.run(cmd, capture_output=True, text=True,
+                                    env=config.tool_env(config.TMHMM_PYTHON))
             
             if result.returncode != 0:
                 self.log_msg(f"Sidecar Error Output: {result.stderr}")

@@ -120,6 +120,10 @@ except Exception as e:
             cwd=str(config.IL2PRED_DIR), 
             capture_output=True,
             text=True,
+            # Not the inherited environment: these models are pickled against
+            # one scikit-learn and ~/.local can hold another. See
+            # config.tool_env.
+            env=config.tool_env(config.IL2PRED_PYTHON),
         )
 
         # Stopped, rather than finished or failed. Said before anything is

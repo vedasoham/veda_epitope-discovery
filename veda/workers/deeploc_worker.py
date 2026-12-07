@@ -5,6 +5,7 @@ from pathlib import Path
 import datetime
 import time
 
+from .. import config
 from ..services import cancel
 
 def run(fasta_path, output_dir, model="Fast", plot=False, log_file=None,
@@ -30,8 +31,9 @@ def run(fasta_path, output_dir, model="Fast", plot=False, log_file=None,
     
     output_dir.mkdir(parents=True, exist_ok=True)
 
+    # config.DEEPLOC_BIN, not the bare name: see config._deeploc_fallback.
     cmd = [
-        "deeploc2",
+        str(config.DEEPLOC_BIN),
         "-f", str(fasta_path),
         "-o", str(output_dir),
         "-m", model
@@ -42,7 +44,7 @@ def run(fasta_path, output_dir, model="Fast", plot=False, log_file=None,
     try:
         log(f"🚀 Executing: {' '.join(cmd)}")
         result = cancel.run(cmd, stop_file=stop_file, capture_output=True,
-                            text=True)
+                            text=True, env=config.tool_env(config.UI_PYTHON))
 
         if result.cancelled:
             log("\U0001f6d1 DeepLoc2 stopped by user.")

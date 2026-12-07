@@ -252,7 +252,9 @@ def run_seq2logo(gibbscluster_base_dir, output_subdir="logos"):
                 
                 try:
                     print(f"      ⏳ Running Seq2Logo...")
-                    result = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+                    result = subprocess.run(
+                        cmd, capture_output=True, text=True, timeout=300,
+                        env=config.tool_env(seq2logo_python))
                     
                     if result.returncode == 0:
                         # Multi-page input numbers beyond -001, so glob.

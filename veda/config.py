@@ -73,9 +73,18 @@ WORKERS_DIR = BASE_DIR / "workers"
 # Regenerate the file with:  ./install.sh --only configure
 # Inspect it with:          veda paths
 
+#: $VEDA_HOME comes before ~/.veda so a side-by-side install is read
+#: correctly. The installer supports one by design -- VEDA_HOME=~/.veda-test
+#: builds its own environments and a `veda-test` command, deliberately not
+#: clobbering a working install -- and the launcher exports VEDA_HOME. Until
+#: this line it was not enough: the trial command started, and then this
+#: module read the REAL install's veda_paths.json and ran every tool out of
+#: the environments the trial was meant to leave alone.
 _PATHS_FILE_CANDIDATES = [
     Path(os.environ["VEDA_PATHS"]) if os.environ.get("VEDA_PATHS") else None,
     PROJECT_ROOT / "veda_paths.json",
+    (Path(os.environ["VEDA_HOME"]) / "veda_paths.json"
+     if os.environ.get("VEDA_HOME") else None),
     Path.home() / ".veda" / "veda_paths.json",
 ]
 
@@ -179,17 +188,134 @@ IFNEPITOPE_PYTHON = _resolve_python("ifn", "iel_final", fallback=TOOL_PYTHON)
 # (installer env: veda-il2 -- see installer/envs/veda-il2.yml)
 IL2PRED_PYTHON = _resolve_python("il2", "il2pred", fallback=TOOL_PYTHON)
 
-# [UI Environment] the interpreter running Streamlit. Recorded for the
+# [UI Environment] the interpreter running the API server. Recorded for the
 # doctor and for workers that need to re-enter the UI env.
 UI_PYTHON = _resolve_python("ui", "arpita_pipeline")
 
 # Helper binaries located by the installer.
 BLASTP_BIN = _resolve_bin("blastp", str(Path(TOOL_PYTHON).parent / "blastp"))
 MAKEBLASTDB_BIN = _resolve_bin("makeblastdb", str(Path(TOOL_PYTHON).parent / "makeblastdb"))
-DEEPLOC_BIN = _resolve_bin("deeploc2", "deeploc2")
+
+
+def _deeploc_fallback():
+    """Where DeepLoc2's console script is when the installer did not say.
+
+    On this machine veda_paths.json records ``"deeploc2": ""`` even though
+    the script exists at ``$VEDA_HOME/mamba/envs/veda-ui/bin/deeploc2`` --
+    the configure stage probes with a PATH lookup, and DeepLoc2 is installed
+    into the UI environment after that probe runs. The bare name then works
+    only when something has already put veda-ui/bin on PATH, which the
+    launcher does and a development server does not. That is the whole of
+    why step 5 "could not be run here" in Phase 3.
+
+    So: look beside the UI interpreter, which is where pip put it, and keep
+    the bare name as the last resort rather than the only one.
+    """
+    beside = Path(UI_PYTHON).parent / "deeploc2"
+    return str(beside) if beside.exists() else "deeploc2"
+
+
+DEEPLOC_BIN = _resolve_bin("deeploc2", _deeploc_fallback())
 
 # Scratch space for the DTU tools, which write large temporary files.
 TOOL_TMPDIR = Path(VEDA_PATHS.get("tmpdir") or (VEDA_HOME / "tmp"))
+
+
+#: Environment variables that must not reach a tool subprocess.
+#:
+#: This is the same list the launcher unsets for the whole process tree
+#: (``VEDA_SCRUB_VARS``, defined once in the installer's probe stage and
+#: expanded into the generated launcher). It is repeated here, rather than
+#: imported, because the server and the installer are separate deliverables
+#: and neither may reach into the other at runtime -- but the two lists have
+#: to agree, so a change to one is a change to both.
+#:
+#: Why each is hostile, in one line each:
+#:
+#:   PYTHONPATH            prepended to sys.path ahead of the environment --
+#:                         the most common way an env imports someone else's
+#:                         packages. veda-tmhmm's biolib is the live case.
+#:   PYTHONHOME            relocates the stdlib; a wrong value breaks startup.
+#:   PYTHONSTARTUP         runs arbitrary code in interactive interpreters.
+#:   PYTHONUSERBASE        moves the --user tree PYTHONNOUSERSITE ignores.
+#:   PYTHONWARNINGS        can turn a warning into an error inside a worker.
+#:   CONDA_*, _CE_*        several tools read CONDA_PREFIX as "the active
+#:                         environment" and resolve siblings relative to it.
+#:   PERL5LIB              GibbsCluster and MERCI are Perl. An Anaconda
+#:                         PERL5LIB makes the system perl load Anaconda's
+#:                         modules.
+#:   PERL_MM_OPT/PERL_MB_OPT  force install prefixes onto Perl builds.
+#:   SSL_CERT_FILE, SSL_CERT_DIR, REQUESTS_CA_BUNDLE, CURL_CA_BUNDLE
+#:                         if these point into Anaconda's cacert.pem, every
+#:                         HTTPS call from a worker depends on Anaconda
+#:                         staying where it is. Each env ships its own
+#:                         certifi; let it use it.
+#:   PIP_USER, PIP_TARGET, PIP_PREFIX, PIP_REQUIRE_VIRTUALENV
+#:                         redirect or refuse installs. DeepTMHMM's local
+#:                         mode and biolib both pip-install at run time.
+#:
+#: LD_LIBRARY_PATH is deliberately absent: the launcher filters it rather
+#: than unsetting it, because a user may legitimately need entries in it,
+#: and filtering needs to know the install's own prefixes.
+SCRUB_VARS = (
+    "PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "PYTHONUSERBASE",
+    "PYTHONWARNINGS",
+    "CONDA_PREFIX", "CONDA_DEFAULT_ENV", "CONDA_SHLVL",
+    "CONDA_PROMPT_MODIFIER", "CONDA_PYTHON_EXE", "CONDA_EXE",
+    "_CE_CONDA", "_CE_M",
+    "PERL5LIB", "PERL_MM_OPT", "PERL_MB_OPT",
+    "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE",
+    "PIP_USER", "PIP_TARGET", "PIP_PREFIX", "PIP_REQUIRE_VIRTUALENV",
+)
+
+
+def tool_env(interpreter=None, **extra):
+    """The environment a tool subprocess must be started with.
+
+    MEASURED, not defensive. A conda environment still reads
+    ``~/.local/lib/pythonX.Y/site-packages``, and that directory comes BEFORE
+    the environment's own site-packages on ``sys.path``. On the machine this
+    was written on, ``~/.local`` holds 659 packages -- including scikit-learn
+    1.7.2, numpy 1.26.4, biopython 1.84 and joblib -- so without the guard
+    below:
+
+        $ $VEDA_HOME/mamba/envs/veda-ifn/bin/python -c "import sklearn; ..."
+        1.7.2   ~/.local/lib/python3.10/site-packages/sklearn/__init__.py
+        $ PYTHONNOUSERSITE=1 ... same command
+        1.2.2   .../envs/veda-ifn/lib/python3.10/site-packages/sklearn
+
+    The environment is pinned to 1.2.x for a reason: IFNEpitope2's forests
+    record ``_sklearn_version`` 0.24.1 and scikit-learn 1.3 changed the
+    decision-tree node struct, so 1.7.2 cannot unpickle them at all --
+    "node array from the pickle has an incompatible dtype". The tool runs,
+    writes nothing, and reports a one-line error.
+
+    The launcher exports ``PYTHONNOUSERSITE=1`` for the whole process tree,
+    so an installed VEDA is already correct. This function is what makes a
+    development server correct too -- ``uvicorn`` started by hand inherits a
+    plain shell environment, and every tool it spawns then resolves imports
+    out of ``~/.local``. That is not a crash in the general case: it is the
+    same tool running against different library versions, which is the worst
+    shape a bug can take in a pipeline whose output is a result.
+
+    ``SCRUB_VARS`` go the same way and for the same reason.
+
+    ``interpreter`` puts that interpreter's own ``bin/`` first on PATH.
+    Several of the Raghava-lab scripts spawn a bare ``python3`` for feature
+    generation instead of reusing ``sys.executable`` (il4pred2.py does it
+    explicitly), and the same PATH is where they find ``blastp``.
+
+    ``extra`` is applied last, so a caller can still set TMPDIR, NMHOME or
+    GIBBS -- and can deliberately put back something this function removed.
+    """
+    env = os.environ.copy()
+    for name in SCRUB_VARS:
+        env.pop(name, None)
+    env["PYTHONNOUSERSITE"] = "1"
+    if interpreter:
+        env["PATH"] = f"{Path(interpreter).parent}{os.pathsep}{env.get('PATH', '')}"
+    env.update(extra)
+    return env
 
 
 def _resolve_tools_root():

@@ -9,6 +9,7 @@ import time
 import math
 import re
 
+from .. import config
 from ..services import cancel
 
 def run(fasta_path, output_dir, alleles="HLA-A02:01", length=9, tool_path=None, tool_home=None, max_jobs=1, log_file=None, stop_file=None):
@@ -74,7 +75,7 @@ def run(fasta_path, output_dir, alleles="HLA-A02:01", length=9, tool_path=None, 
     out_file = output_dir / f"{Path(fasta_path).stem}.txt"
     
     # Prepare Environment (Set NMHOME so the tool finds its data)
-    env = os.environ.copy()
+    env = config.tool_env()
     # NetMHCpan 4.2f builds its scratch paths in a 33-character buffer, and
     # glibc's _FORTIFY_SOURCE aborts the run outright when a longer one is
     # written into it. /tmp is short; an inherited TMPDIR under a project
