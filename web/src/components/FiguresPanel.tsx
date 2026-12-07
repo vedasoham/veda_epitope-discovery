@@ -368,8 +368,18 @@ export function FiguresPanel({ projectId }: { projectId: string }) {
         // intrinsic size and `1fr` lets it push the column past the
         // viewport, which is how a two-column grid ends up with a
         // horizontal scrollbar across the whole page.
+        //
+        // 50rem, not the 26rem this started at, because 26rem (416px) gave
+        // two columns from about 850px of main width and a figure is 800
+        // CSS pixels wide. Every tile was then narrower than the figure in
+        // it, and the right-hand edge -- axis title, last category label --
+        // was cut off in all ten, at every window size anybody uses. A
+        // screenshot is what found it; the page looks fine until you read
+        // the axis. So: two columns when there is room for two whole
+        // figures, one otherwise, and FigurePlot scrolls for the rest
+        // (figure 4 is 1000px wide and still will on a narrow screen).
         gridTemplateColumns: columns === 2
-          ? "repeat(auto-fit, minmax(min(26rem, 100%), 1fr))"
+          ? "repeat(auto-fit, minmax(min(50rem, 100%), 1fr))"
           : "minmax(0, 1fr)",
       }}>
         {shown.map((panel) => (

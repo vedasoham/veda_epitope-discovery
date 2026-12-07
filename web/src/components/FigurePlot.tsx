@@ -51,7 +51,15 @@ export function FigurePlot({ spec, name, onElement }: {
   }, []);
 
   return (
-    <div style={{ display: "grid", gap: 4 }}>
+    // overflowX, which was missing: the figure below is 800 CSS pixels wide
+    // and a tile in the two-column grid is about 640 at a 1600px window, so
+    // without this the right-hand edge of every figure is cut off -- axis
+    // titles, the last category label, the legend -- with no way to reach
+    // it. "The wrapper scrolls instead" was always the intent; this is the
+    // line that makes it true. Found by looking at a screenshot, which is
+    // the only way it could have been found: the figures are correct, the
+    // exports are correct, and the page is simply narrower than the figure.
+    <div style={{ display: "grid", gap: 4, overflowX: "auto" }}>
       <div
         ref={(el) => {
           ref.current = el;

@@ -349,4 +349,20 @@ describe("the bundle", () => {
     expect(spec.data[0].y).toEqual(["A", "B"]);
     expect(spec.data[0].x).toEqual([0.2, 0.9]);
   });
+
+  it("lets a figure wider than its tile be scrolled to, not cut off", async () => {
+    // A figure is 800 CSS pixels wide because that is the size the export
+    // is computed from; a tile in the two-column grid is about 640 at a
+    // 1600px window. Without an overflow on the wrapper the right-hand
+    // edge -- axis title, last category, legend -- is simply gone, and
+    // jsdom has no layout, so this is the only place the rule can be held.
+    table({ [`GET ${BASE}`]: () => figureBundle() });
+    render(<FiguresPanel projectId="p1" />);
+    await waitFor(() => expect(drawn.length).toBeGreaterThan(0));
+
+    const plot = document.querySelector("[data-figure]");
+    expect(plot).not.toBeNull();
+    const wrapper = plot!.parentElement!;
+    expect(wrapper.style.overflowX).toBe("auto");
+  });
 });

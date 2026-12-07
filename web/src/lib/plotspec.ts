@@ -80,8 +80,20 @@ function labels(values: number[], position: FigureOptions["label_position"]) {
 }
 
 function axis(title: string, grid: boolean, extra: object = {}) {
-  return { title: { text: title }, showgrid: grid, gridcolor: GRID_COLOR,
-           ...extra };
+  return {
+    title: { text: title }, showgrid: grid, gridcolor: GRID_COLOR,
+    // Plotly's default left margin is 80px and its axes do not grow to fit
+    // their tick labels unless told to. Three of the ten figures put long
+    // strings on the category axis -- peptide sequences, UniProt
+    // accessions, "Input Peptides" / "IFN-γ Inducers" -- and every one of
+    // them was being cut mid-word, in the EXPORT as much as on screen:
+    // figure 10 read "put Peptides" and "N-γ Inducers". automargin makes
+    // the plotting area give the labels the room they need; the figure's
+    // overall size, which is what the 600 DPI export is computed from, does
+    // not change.
+    automargin: true,
+    ...extra,
+  };
 }
 
 /**
