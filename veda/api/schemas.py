@@ -304,6 +304,13 @@ class StepInfo(BaseModel):
     next_step: Optional[str] = None
     min_len: Optional[int] = None
     max_len: Optional[int] = None
+    min_len_param: Optional[str] = Field(
+        None,
+        description="The parameter that *is* this step's minimum length, "
+                    "when one does. IFNEpitope's scan window is also the "
+                    "shortest peptide it will score, so a client that wants "
+                    "to show what the filter keeps has to watch that "
+                    "parameter rather than min_len.")
     length_note: Optional[str] = None
     filters_input: bool = True
     needs_container: bool = False

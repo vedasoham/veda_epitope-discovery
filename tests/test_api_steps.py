@@ -503,6 +503,26 @@ async def test_the_length_badge_follows_the_window_slider(
     assert at_fifteen["input_file"] == "safe_peptides.fasta"
 
 
+async def test_the_detail_names_the_parameter_that_is_the_minimum_length(
+        client, project_dir):
+    """Without this the badge cannot know what to watch.
+
+    IL4Pred's 9-22 window is fixed, so `min_len`/`max_len` are enough. But
+    IFNEpitope's minimum is whichever value its scan window holds, and a
+    client told only `min_len: 8` would show a badge that never moved.
+    """
+    created = await make_project(client, project_dir)
+    base = f"/api/projects/{created['id']}/steps"
+
+    il4 = (await client.get(f"{base}/il4pred")).json()
+    assert (il4["min_len"], il4["max_len"]) == (9, 22)
+    assert il4["min_len_param"] is None
+
+    ifn = (await client.get(f"{base}/ifnepitope")).json()
+    assert ifn["min_len_param"] == "window"
+    assert any(p["name"] == "window" for p in ifn["params"])
+
+
 async def test_the_badge_for_a_step_that_does_not_filter_says_so(
         client, project_dir):
     created = await make_project(client, project_dir)

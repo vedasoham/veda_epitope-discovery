@@ -22,10 +22,11 @@
 import { useMemo, useState } from "react";
 
 import { ApiError, api } from "../lib/api";
-import { bytes, count } from "../lib/format";
+import { bytes } from "../lib/format";
 import type { JobState, ParamSpec, StepDetail } from "../lib/types";
 import { AlleleField } from "./AlleleField";
 import { Icons } from "./Icon";
+import { LengthBadge } from "./LengthBadge";
 import { ParamField } from "./ParamField";
 
 const RUNNING = new Set(["running", "finalizing"]);
@@ -105,6 +106,21 @@ export function StepRunner({
   const sent = () => Object.fromEntries(
     shown.map((spec) => [spec.name, params[spec.name]]));
 
+  // Does this step write a filtered copy of its input? The registry says so
+  // in three fields rather than one boolean, because they are three
+  // different facts: a fixed floor, a fixed ceiling, and a parameter that
+  // *is* the floor.
+  const filtersLength = detail.filters_input
+    && (detail.min_len !== null || detail.max_len !== null
+        || detail.min_len_param !== null);
+
+  // Only when that parameter is one the panel is actually showing. IFNEpitope
+  // hides its window outside scan mode and the run does not send it, so the
+  // server pins it back to its default -- and a badge that went on reporting
+  // a window of 20 would be describing a filter nobody was going to apply.
+  const minParam = shown.find((spec) => spec.name === detail.min_len_param);
+  const minOverride = minParam ? Number(params[minParam.name]) : null;
+
   const run = async () => {
     setBusy(true);
     setError(null);
@@ -164,23 +180,18 @@ export function StepRunner({
         </p>
       )}
 
-      {/* The length report, which is the one place a user finds out that
-          their peptides are the wrong size for this tool before it runs. */}
-      {detail.length_report && (
-        <p style={{
-          margin: 0, fontSize: "0.76rem", color: "var(--veda-muted)",
-          maxWidth: "var(--veda-measure)",
-        }}>
-          <strong style={{ color: "var(--veda-text)" }}>
-            {count(detail.length_report.usable)}
-          </strong>{" "}
-          of {count(detail.length_report.total)} are usable
-          {detail.length_report.too_short > 0 &&
-            `, ${count(detail.length_report.too_short)} too short`}
-          {detail.length_report.too_long > 0 &&
-            `, ${count(detail.length_report.too_long)} too long`}
-          {detail.length_note && `. ${detail.length_note}.`}
-        </p>
+      {/* The one place a user finds out that their peptides are the wrong
+          size for this tool *before* it runs, rather than from an empty
+          results table afterwards. Live, because the input select and
+          IFNEpitope's window slider both change the answer. */}
+      {filtersLength && (
+        <LengthBadge
+          projectId={detail.project_id}
+          stepKey={detail.key}
+          input={input}
+          minLen={minOverride}
+          note={detail.length_note}
+        />
       )}
 
       {/* --- the parameters --- */}

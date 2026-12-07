@@ -114,6 +114,7 @@ export function stepDetail(over: Partial<StepDetail> = {}): StepDetail {
     result_label: "Result JSON",
     min_len: 8,
     max_len: null,
+    min_len_param: null,
     length_note: "NetMHCpan needs at least 8 amino acids",
     filters_input: true,
     params: [],

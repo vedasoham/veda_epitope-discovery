@@ -109,13 +109,58 @@ describe("the input", () => {
     expect(screen.getByText(/Nothing to work from yet/)).toBeTruthy();
   });
 
-  it("reports how many sequences are the wrong length before running", () => {
+  it("reports how many sequences are the wrong length before running",
+     async () => {
+    routes({
+      "GET /api/projects/p1/steps/netmhcpan/length": () => ({
+        input_file: "peptide.fasta", min_len: 8, max_len: null,
+        total: 1857, kept: 1815, too_short: 42, too_long: 0,
+      }),
+    });
+    const detail = stepDetail();
+    show(<StepRunner detail={detail} state={detail.state} onChanged={() => {}} />);
+    expect(await screen.findByText(/1,815/)).toBeTruthy();
+    expect(screen.getByText(/42 too short/)).toBeTruthy();
+    expect(screen.getByText("≥ 8 aa")).toBeTruthy();
+  });
+
+  it("asks again with the window when that parameter is the minimum",
+     async () => {
+    // IL4Pred drops a whole file over one 23-mer and IFNEpitope cannot score
+    // a peptide shorter than its scan window, so the number on screen has to
+    // follow the slider rather than the step's declared floor.
+    const { fetchMock } = routes({
+      "GET /api/projects/p1/steps/ifnepitope/length": ({ url }) => ({
+        input_file: "safe_peptides.fasta",
+        min_len: Number(url.searchParams.get("min_len") ?? 8),
+        max_len: null, total: 20,
+        kept: url.searchParams.get("min_len") === "15" ? 4 : 20,
+        too_short: url.searchParams.get("min_len") === "15" ? 16 : 0,
+        too_long: 0,
+      }),
+    });
     const detail = stepDetail({
-      length_report: { usable: 1815, too_short: 42, too_long: 0, total: 1857 },
+      key: "ifnepitope", label: "12. IFNEpitope", tool: "IFNEpitope",
+      kind: "tool", min_len: null, min_len_param: "window",
+      inputs: ["inputs/safe_peptides.fasta"],
+      chosen_input: "inputs/safe_peptides.fasta",
+      defaults: { window: 8 },
+      params: [param({
+        name: "window", kind: "slider", label: "Window length",
+        default: 8, minimum: 8, maximum: 20, step: 1,
+      })],
     });
     show(<StepRunner detail={detail} state={detail.state} onChanged={() => {}} />);
-    expect(screen.getByText(/1,815/)).toBeTruthy();
-    expect(screen.getByText(/42 too short/)).toBeTruthy();
+    expect(await screen.findByText("20")).toBeTruthy();
+
+    fireEvent.change(screen.getByRole("slider"), { target: { value: "15" } });
+    await waitFor(() => expect(screen.getByText("4")).toBeTruthy());
+    expect(screen.getByText(/16 too short/)).toBeTruthy();
+    const asked = fetchMock.mock.calls.map((c) => String(c[0]));
+    expect(asked.at(-1)).toContain("min_len=15");
+    // And the input it is pointed at, so a badge cannot describe one file
+    // while the run reads another.
+    expect(asked.at(-1)).toContain("input=inputs%2Fsafe_peptides.fasta");
   });
 });
 

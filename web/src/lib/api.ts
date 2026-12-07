@@ -36,14 +36,21 @@ export class ApiError extends Error {
   }
 }
 
+/** Drop the headers a caller explicitly cleared. See `api.upload`. */
+function strip(headers: Record<string, unknown>) {
+  return Object.fromEntries(
+    Object.entries(headers).filter(([, v]) => v !== undefined),
+  ) as Record<string, string>;
+}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const response = await fetch(`${API_BASE}${path}`, {
     ...init,
-    headers: {
+    headers: strip({
       "Content-Type": "application/json",
       "X-VEDA-Session-Id": sessionId(),
-      ...(init.headers ?? {}),
-    },
+      ...(init.headers as Record<string, unknown> ?? {}),
+    }),
   });
 
   if (!response.ok) {
@@ -74,7 +81,36 @@ export const api = {
   patch: <T>(path: string, body?: unknown) =>
     request<T>(path, { method: "PATCH", body: JSON.stringify(body ?? {}) }),
   del: <T>(path: string) => request<T>(path, { method: "DELETE" }),
+
+  /**
+   * A multipart POST, for handing the server a file the browser made.
+   *
+   * `Content-Type` is deleted rather than left out: `request` sets
+   * application/json for everything else, and a multipart body sent under
+   * that header arrives with no boundary and parses as nothing. Passing
+   * undefined makes fetch omit the header, which is what lets the browser
+   * write its own.
+   */
+  upload: <T>(path: string, form: FormData) =>
+    request<T>(path, {
+      method: "POST", body: form,
+      headers: { "Content-Type": undefined as unknown as string },
+    }),
 };
+
+/**
+ * The URL of something the server streams back, for an `<a download>`.
+ *
+ * Downloads deliberately do not go through `request`. A fetch would buffer
+ * the whole workbook in the tab before the user saw a file -- which is the
+ * RAM cost Streamlit's `download_button` paid on every rerun -- while an
+ * anchor lets the browser stream a FileResponse straight to disk. These
+ * routes need no session header: a project is identified by its id in the
+ * path, and the header only ever decided who holds the lock.
+ */
+export function fileUrl(path: string) {
+  return `${API_BASE}${path}`;
+}
 
 /** ws:// or wss:// against this origin, carrying the same query. */
 export function socketUrl(path: string, params: Record<string, string> = {}) {

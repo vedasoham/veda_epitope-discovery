@@ -187,6 +187,10 @@ export interface StepDetail extends StepInfo {
   result_label: string;
   min_len: number | null;
   max_len: number | null;
+  /** The parameter that *is* the minimum, when one is: IFNEpitope's scan
+   *  window is also the shortest peptide it will score. A badge has to
+   *  watch this parameter, not `min_len`. */
+  min_len_param: string | null;
   length_note: string | null;
   filters_input: boolean;
   params: ParamSpec[];
@@ -381,4 +385,161 @@ export interface AlleleCatalogue {
    *  what it offers would hide that. */
   offered: number;
   gap_note: string | null;
+}
+
+// --- the length filter ------------------------------------------------------
+
+export interface LengthFilter {
+  input_file: string;
+  min_len: number | null;
+  max_len: number | null;
+  total: number;
+  kept: number;
+  too_short: number;
+  too_long: number;
+}
+
+// --- the safety intersection ------------------------------------------------
+
+export interface SafetyTool {
+  present: boolean;
+  total: number;
+  safe: number;
+  path: string;
+  error: string | null;
+}
+
+export interface SafetySummary {
+  algpred: SafetyTool;
+  toxinpred: SafetyTool;
+  both: number;
+  ready: boolean;
+  peptide_source: string | null;
+  protein_source: string | null;
+  existing: { path: string; n_peptides: number; modified: number } | null;
+}
+
+export interface SafetyWritten {
+  path: string;
+  n: number;
+  source: string;
+}
+
+export interface SafetyResult {
+  peptides: SafetyWritten;
+  proteins: SafetyWritten | null;
+  unresolved: string[];
+}
+
+// --- step 13: collected results ---------------------------------------------
+
+export interface ToolResultRow {
+  step: number;
+  key: string;
+  tool: string;
+  found: boolean;
+  /** Null for a tool with no result; 0 for one whose file is empty. */
+  rows: number | null;
+  source: string | null;
+  size_kb: number | null;
+  note: string | null;
+  error: string | null;
+  canonical: string;
+  collected: boolean;
+}
+
+export interface CollectedState {
+  n_files: number;
+  workbook: string | null;
+  archive: string | null;
+  modified: number;
+}
+
+export interface ResultsSummary {
+  n_tools: number;
+  n_found: number;
+  total_rows: number;
+  total_kb: number;
+  rows: ToolResultRow[];
+  on_disk: CollectedState | null;
+}
+
+export interface CollectResult {
+  files: { tool: string; name: string; rows: number }[];
+  sheets: { name: string; rows: number; truncated: boolean }[];
+  skipped: { tool: string; reason: string }[];
+  workbook: string;
+  archive: string | null;
+}
+
+// --- step 14: the ten figures -----------------------------------------------
+
+export type FigureFormat = "png" | "svg" | "html";
+
+export interface FigureExport {
+  dpi: number;
+  /** dpi / base_dpi. Sent together so a filename and a file cannot claim
+   *  different numbers, which is what Streamlit's `_600dpi` at scale 3 did. */
+  scale: number;
+  base_dpi: number;
+  theme: string;
+  font_family: string;
+  formats: FigureFormat[];
+  palettes: Record<string, string[]>;
+}
+
+/** The customizer's state for one figure. Everything here is applied in the
+ *  browser: changing any of it redraws from records already in memory. */
+export interface FigureOptions {
+  title: string;
+  x_title: string;
+  y_title: string;
+  font_size: number;
+  bar_width: number;
+  width: number;
+  height: number;
+  x_grid: boolean;
+  y_grid: boolean;
+  label_position: "inside" | "outside" | "none";
+  legend: boolean;
+  broken_y: boolean;
+  palette: string;
+  colors: string[];
+  max_bars: number | null;
+}
+
+export interface FigurePanel {
+  slug: string;
+  number: number;
+  name: string;
+  category_field: string;
+  value_field: string;
+  orientation: "v" | "h";
+  sort_by: string | null;
+  filenames: Record<FigureFormat, string>;
+  defaults: FigureOptions;
+  records: Record<string, unknown>[];
+  /** False when the tool behind this figure has not run. A zero from a tool
+   *  that ran means something; a zero from one that did not must not be
+   *  drawn as though it did. */
+  has_data: boolean;
+  saved: string[];
+}
+
+export interface FigureBundle {
+  counts: Record<string, number | null>;
+  alleles: string[];
+  export: FigureExport;
+  figures: FigurePanel[];
+}
+
+export interface SavedFigure {
+  name: string;
+  size_bytes: number;
+  modified: number;
+}
+
+export interface SavedFigures {
+  directory: string;
+  files: SavedFigure[];
 }
