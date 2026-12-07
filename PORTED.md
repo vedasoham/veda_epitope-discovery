@@ -37,6 +37,7 @@ Source commit: `6f13b78` (Phase 0 complete).
 | `veda/services/filtering.py` | same | one sort, see below |
 | `veda/services/tabular.py` | same | **nothing** |
 | `veda/services/mhc_runner.py` | same | **nothing** |
+| `veda/services/figures.py` | same | `import config` repointed (Phase 4) |
 | `veda/workers/` (12 files) | `src/backend/workers/` | `import config` and `from backend.…` repointed; `tmhmm_worker.py` and `tmhmm_local_worker.py` **byte-identical** |
 
 Source commit: `6f13b78`.
@@ -138,10 +139,16 @@ a port that also refactors cannot be verified as a port.
 
 ## Not yet ported
 
-`services/figures.py`, and nothing else. Phase 3 brought the rest over — see
-the table above. Figures come with the report builder in Phase 4; its MHC
-cutoffs are duplicated in `services/mhcsummary.py`, and both say where the
-numbers come from so the two cannot quietly disagree.
+Nothing. `services/figures.py` was the last one and came over in Phase 4;
+its MHC cutoffs are duplicated in `services/mhcsummary.py`, and both say
+where the numbers come from so the two cannot quietly disagree.
+
+`dashboard.py` is not in the table and never will be: it is Streamlit's
+figure *drawing* code, and the figures are drawn in the browser now. What
+it knew that is worth keeping — the ten figures' construction, the
+customizer's controls and their defaults — is reproduced in the client, and
+the reading of the numbers was already split out into `services/figures.py`
+during Phase 0 precisely so that this could happen.
 
 ## Written here, not ported
 
