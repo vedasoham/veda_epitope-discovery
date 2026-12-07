@@ -127,12 +127,47 @@ unused import in the old tree too.
 ### Steps 8–12's tool layer came over early
 
 `pipeline.py` has `run_algpred`, `run_toxinpred`, `run_il2pred`, `run_il4pred`
-and `run_ifnepitope`, and their five workers came with them. Their *panels*
-are still Phase 4 — they are absent from `veda/steps.py`, so the API answers
-404 for them rather than offering a step that cannot run. The tool layer came
-early because splitting `pipeline.py` down the middle would have been the
-riskier move: a second pass over the same file is a second chance to change
-behaviour by accident.
+and `run_ifnepitope`, and their five workers came with them. Their panels
+arrived in Phase 4; all fourteen steps are in `veda/steps.py` now. The tool
+layer came early because splitting `pipeline.py` down the middle would have
+been the riskier move: a second pass over the same file is a second chance
+to change behaviour by accident.
+
+**Two of the five cannot take a single sequence, and three can.** Part I
+lists this as open against all five — "these tools build 1-D arrays and fail
+scikit-learn's 2-D validation" — so each was run on a one-peptide FASTA and
+on a three-peptide one to find out which:
+
+| | one peptide | |
+| --- | --- | --- |
+| AlgPred 2.0 | fails | `ValueError: Expected 2D array, got 1D array` |
+| ToxinPred 2.0 | fails | no output file, nothing in the log past its banner |
+| IL2Pred | works | a correct one-row result in 0.55 s |
+| IL4Pred | works | likewise |
+| IFNEpitope | fails | and fails at three too — see below |
+
+`Step.min_sequences` is 2 for the first two and unset for the rest, so the
+gate refuses exactly the runs that cannot succeed. A guard over all five, as
+the open item was written, would have refused two runs that work.
+
+**IFNEpitope cannot run on this machine at all, for an unrelated reason.**
+Its pickled random forest was written by a scikit-learn older than 1.3 and
+the installed one refuses to load it:
+
+```
+node array from the pickle has an incompatible dtype:
+- expected: [... 'weighted_n_node_samples', 'missing_go_to_left'], 'formats': [... 'u1']
+- got     : [... ('weighted_n_node_samples', '<f8')]
+```
+
+`missing_go_to_left` is the field scikit-learn 1.3 added to its tree nodes.
+This has nothing to do with VEDA's code and affects **both trees equally** —
+the same `IFNEPITOPE_PYTHON` environment runs the tool for each. The lab
+project on this machine has IFNEpitope results from before the environment
+moved, so this is a regression in the installed environment rather than
+something that never worked. It needs either the tool's models regenerated
+or its env pinned below scikit-learn 1.3, which is a decision about the
+installed tools, not about this code.
 
 Nothing else was touched. No logic was rewritten during the copy, on purpose:
 a port that also refactors cannot be verified as a port.

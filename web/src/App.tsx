@@ -15,9 +15,9 @@ import { Sidebar } from "./components/Sidebar";
  * machine, and a link to one would be a link that only works here. State
  * in a variable says that honestly; a path in the address bar would not.
  *
- * The step panels themselves are Phase 3. What this holds is the frame they
- * will hang in: the sidebar reading real step states from the server, the
- * project's name and folder, and the way back to the list.
+ * What this holds is the frame the step panels hang in: the sidebar reading
+ * real step states from the server, the project's name and folder, and the
+ * way back to the list. `pages/Step.tsx` decides what one step looks like.
  */
 
 type Route = { page: "home" } | { page: "project"; project: ProjectSummary };

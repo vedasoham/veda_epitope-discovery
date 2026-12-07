@@ -322,12 +322,47 @@ was meant to draw had ever existed, which is why §24.4's gallery could call the
 1,768 of 1,815 rows moved, every value identical. Both are written up in
 <code>PORTED.md</code>.</td></tr>
 
-<tr><td><strong>P4</strong><br>Steps 8–14</td><td><span class="pill no">not started</span></td>
-<td>The five Raghava predictors (one shared layout — the <code>ToolStep</code> abstraction ports almost
+<tr><td><strong>P4</strong><br>Steps 8–14</td><td><span class="pill done">built; gate met</span></td>
+<td><s>The five Raghava predictors (one shared layout — the <code>ToolStep</code> abstraction ports almost
 directly); safety intersection; Step 13 collector with streaming downloads; Step 14 two-column
-figure grid + slide-over customizer</td>
-<td>All 10 figures render in a 2-column grid, restyle client-side with no server round trip, export
-600 DPI PNG/SVG/HTML, and save into <code>&lt;project&gt;/figures/</code>.</td></tr>
+figure grid + slide-over customizer</s> <span class="pill done">done</span></td>
+<td><strong>Passed 2026-12-07, all five clauses.</strong> Driven through Chrome over the DevTools
+Protocol against the real lab project — 6 GB of real tool output, read in place through a
+directory of symlinks so nothing was copied and nothing was written back. 564 Python tests, 124
+client tests, 58 HTTP endpoints over 53 paths.
+<br><br>
+<strong>All ten figures.</strong> Ten tiles, ten Plotly SVGs, bars in every one — 2, 18, 4, 45, 14,
+20, 3, 3, 3 and 7 of them. The grid computed to two columns over five rows at 1213 px, and 1-Col
+collapsed it to one.
+<br><br>
+<strong>Restyled with no round trip.</strong> Switching the palette in the slide-over recoloured
+every bar — <code>rgb(251,180,174) rgb(179,205,227)</code> to <code>rgb(0,121,107)
+rgb(0,172,193)</code> — with <strong>zero</strong> requests on the wire, measured by CDP's own
+network events rather than by inspection. Two vitest tests pin the same claim on a per-category
+override, including that the numbers do not move.
+<br><br>
+<strong>600 DPI, and this time the filename is true.</strong> Ten PNGs at 4800×3600 (figure 4 at
+6000×3600, being 1000 px wide) — 8×6 and 10×6 inches at 600 DPI, as the <code>_600dpi</code> in the
+name claims. The Streamlit app wrote that name while rasterising at <code>PUB_SCALE = 3</code>, so
+every PNG this pipeline ever exported was 300. SVG is real vector, <code>width="4800"</code> over a
+800×600 viewBox. HTML is now self-contained at 1.19 MB with no external script: it was checked by
+loading it in a browser with the network <em>switched off</em>, where a CDN-linked file draws
+nothing and this one drew its bars. All 30 files landed in <code>&lt;project&gt;/figures/</code>,
+named by the server.
+<br><br>
+<strong>One bug, found only by running it.</strong> <code>chosen_input</code> was declared
+<code>str</code> while the router sends null for a step with no input, so FastAPI refused its own
+response and <em>both</em> view pages answered 500 — the client sat on “Loading the step…” with
+nothing to show, because a 500 carrying a validation body is not a sentence it can render. Neither
+564 Python tests nor 124 client tests had asked either view page for its detail document. That is
+what the gate is for.
+<br><br>
+<strong>Two decisions closed.</strong> §28.2: Option A, the pastels stay the default, with the VEDA
+ramp offered as a preset — six design tokens plus a light teal and a dark amber, and §28.2's
+“checked for colour-blind safety and greyscale print” is now a test rather than a claim: closest
+pair 5.8/6.9/12.2 under deuteranopia, protanopia and tritanopia against Pastel1's 2.7/1.8/6.0, and
+a smallest luminance step of 0.035 against 0.008. §28.6: every threshold carried over unchanged,
+with the open research question named in a comment rather than silently decided.</td></tr>
 
 <tr><td><strong>P5</strong><br>Cutover</td><td><span class="pill no">not started</span></td>
 <td>Build <code>web/dist/</code>; update <code>veda-ui.pip.txt</code>, <code>launcher.sh</code>, <code>verify.sh</code>,
@@ -762,7 +797,7 @@ NetMHC trace) and multi-protein list aggregation.</li>
 unload via <code>sendBeacon()</code>, non-blocking clash badge. <code>LOCK_STALE_SECONDS = 180</code>.</li>
 <li>Memory-safe large datasets — paginate the &gt;40 MB NetMHC JSON server-side; stream
 Excel/ZIP/CSV via <code>FileResponse</code>.</li>
-<li>Single-sequence Raghava guard — warn when an input FASTA has one peptide.</li>
+<li><s>Single-sequence Raghava guard — warn when an input FASTA has one peptide.</s> <span class="pill done">done, for the two tools it is true of</span> Measured in Phase 4: AlgPred and ToxinPred fail on one peptide, IL2Pred and IL4Pred do not. <code>Step.min_sequences</code>, refused by the gate with the tool's name in the sentence.</li>
 <li>Retire <code>src/main.py</code> once parity is reached; do not maintain two UIs indefinitely.</li>
 </ul>
 
