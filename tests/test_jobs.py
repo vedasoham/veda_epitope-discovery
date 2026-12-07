@@ -211,6 +211,58 @@ def test_an_exception_lands_on_the_handle_not_in_the_void(paths):
     assert "the tool was not where it said it would be" in handle.error
 
 
+def test_the_status_file_is_settled_before_anything_is_logged(paths,
+                                                              monkeypatch):
+    """The file outlives the process and the handle does not, so the file
+    is written first. This used to be the other way round: the handle went
+    to `failed`, the log took a traceback and an end line, and only then
+    did the file stop saying `running`. A client polling the file inside
+    that window saw a finished job still claiming to run."""
+    from veda.services import jobs as jobs_module
+
+    seen = []
+    real = jobs_module.veda_log.step_end
+
+    def spy(*args, **kwargs):
+        # What the file says at the moment the first log line is emitted.
+        seen.append(runstatus.read(paths["status_path"])["phase"])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(jobs_module.veda_log, "step_end", spy)
+    mgr = JobManager()
+
+    def work(progress_callback, stop_file):
+        return False
+
+    handle = mgr.start("p1", "step", work, **paths)
+    assert wait_until(lambda: handle.status == "failed")
+    assert seen == ["failed"]
+
+
+@pytest.mark.filterwarnings(
+    # The worker thread does die of it -- that is the premise, not a
+    # surprise. This test is about what the file says afterwards.
+    "ignore::pytest.PytestUnhandledThreadExceptionWarning")
+def test_a_baseexception_leaves_a_true_line_not_running(paths):
+    """`except Exception` does not catch KeyboardInterrupt or SystemExit.
+    The thread dies either way; what matters is that the file does not keep
+    saying `running` with a pid behind it that is gone."""
+    mgr = JobManager()
+
+    def work(progress_callback, stop_file):
+        raise KeyboardInterrupt
+
+    mgr.start("p1", "step", work, **paths)
+    assert wait_until(
+        lambda: runstatus.read(paths["status_path"])["phase"] == "failed")
+    # The file settles before the thread finishes unwinding, so wait for the
+    # thread too: the warning this test filters is reported against whatever
+    # test is running when the thread actually dies.
+    for thread in threading.enumerate():
+        if thread.name.startswith("veda-job-step-"):
+            thread.join(5)
+
+
 def test_a_stale_stop_marker_does_not_kill_the_next_run(paths):
     """Otherwise Run appears to do nothing at all."""
     paths["stop_file"].write_text("stop")

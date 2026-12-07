@@ -285,45 +285,72 @@ class JobManager:
         self._publish(handle, {"event": "progress"})
 
     def _run(self, handle, fn, kwargs):
-        """The worker thread. Everything it can raise ends up on the handle."""
+        """The worker thread. Everything it can raise ends up on the handle.
+
+        THE FILE SETTLES BEFORE THE HANDLE
+        ----------------------------------
+        The terminal line reaches `status.txt` *before* `handle.status` is
+        moved off `running`, and before anything is logged. The order is
+        load-bearing: the file is the part that outlives this process and
+        the handle is not, so the handle must never claim a job is finished
+        while the file still says it is running. Clients poll the file.
+
+        It used to run the other way. The handle was set to `failed`, a
+        traceback and an end line went to the log, and only then did the
+        file stop saying `running` -- a window a millisecond or two wide,
+        held open by log I/O, in which the two disagreed. It surfaced as a
+        10% flake in the test that pins them together; the same window on
+        a real run is a client that reads `running:<pid>` for a step that
+        has already failed, and, if the process dies inside it, a status
+        file left saying `running` with a dead pid in it.
+        """
         kwargs.setdefault("stop_file", handle.stop_file)
         kwargs.setdefault(
             "progress_callback",
             lambda phase, completed=None, total=None, parts=None, detail=None:
                 self._progress(handle, phase, completed, total, parts, detail))
+        # Bound before the try: a BaseException -- KeyboardInterrupt, a
+        # SystemExit from inside a tool wrapper -- is not caught below, and
+        # `finally` still has to write something true. "failed" is true;
+        # leaving the file on `running` forever, which is what writing
+        # `handle.status` did, is not.
+        final = runstatus.FAILED
+        crash = None
         try:
             ok = fn(**kwargs)
             if handle.stopping or cancel.stopped(handle.stop_file):
-                handle.status = runstatus.STOPPED
+                final = runstatus.STOPPED
             elif ok is False:
-                handle.status = runstatus.FAILED
+                final = runstatus.FAILED
             else:
-                handle.status = runstatus.COMPLETED
+                final = runstatus.COMPLETED
         except Exception as exc:
-            handle.status = runstatus.FAILED
+            final = runstatus.FAILED
             handle.error = f"{type(exc).__name__}: {exc}"
+            crash = exc
+        finally:
+            elapsed = time.time() - handle.started_at
+            runstatus.write(handle.status_path,
+                            runstatus.completed_line(elapsed)
+                            if final == runstatus.COMPLETED else final)
+            handle.elapsed = elapsed
+            handle.status = final
             # Recorded, not merely raised into a dead thread. Without this
             # line the only trace a crash leaves is the word "failed".
-            veda_log.exception("step", "crash", exc,
-                               step_key=handle.step_key,
-                               job_id=handle.job_id)
-        finally:
-            handle.elapsed = time.time() - handle.started_at
-            if handle.status == runstatus.STOPPED:
-                veda_log.step_stopped(handle.log_name, handle.elapsed,
+            if crash is not None:
+                veda_log.exception("step", "crash", crash,
+                                   step_key=handle.step_key,
+                                   job_id=handle.job_id)
+            if final == runstatus.STOPPED:
+                veda_log.step_stopped(handle.log_name, elapsed,
                                       step_key=handle.step_key,
                                       job_id=handle.job_id)
             else:
                 veda_log.step_end(
-                    handle.log_name, handle.status == runstatus.COMPLETED,
-                    handle.elapsed, step_key=handle.step_key,
+                    handle.log_name, final == runstatus.COMPLETED,
+                    elapsed, step_key=handle.step_key,
                     job_id=handle.job_id,
                     reason=handle.error or None)
-            if handle.status == runstatus.COMPLETED:
-                runstatus.write(handle.status_path,
-                                runstatus.completed_line(handle.elapsed))
-            else:
-                runstatus.write(handle.status_path, handle.status)
             # Anything that changed a project folder has to invalidate the
             # filesystem cache, or a freshly finished run reads as unfinished
             # for up to ten seconds.
