@@ -637,6 +637,53 @@ class AntigenSummary(BaseModel):
     note: Optional[str] = None
 
 
+class SafetyTool(BaseModel):
+    """One safety predictor's result, as the intersection card reads it."""
+    present: bool = False
+    total: int = 0
+    safe: int = 0
+    path: str
+    error: Optional[str] = None
+
+
+class SafetyFile(BaseModel):
+    path: str
+    n_peptides: int
+    modified: float
+
+
+class SafetySummary(BaseModel):
+    """AlgPred and ToxinPred, and how far they agree.
+
+    `present` on each tool is separate from its counts on purpose: a tool
+    that ran and cleared nothing reports `present: true, safe: 0`, and one
+    that has not run reports `present: false`. The same zero means two
+    different things and only one of them is worth acting on.
+    """
+    algpred: SafetyTool
+    toxinpred: SafetyTool
+    both: int = 0
+    ready: bool = False
+    peptide_source: Optional[str] = None
+    protein_source: Optional[str] = None
+    existing: Optional[SafetyFile] = None
+
+
+class SafetyWritten(BaseModel):
+    path: str
+    n: int
+    source: str
+
+
+class SafetyResult(BaseModel):
+    peptides: SafetyWritten
+    proteins: Optional[SafetyWritten] = None
+    unresolved: list[str] = Field(
+        [],
+        description="Ids both tools cleared that no peptide FASTA has, which "
+                    "means the results and the FASTA are from different runs.")
+
+
 class ExtractRequest(BaseModel):
     protective: Optional[list[str]] = Field(
         None,

@@ -32,7 +32,7 @@ from veda import steps as step_registry
 from veda.api import schemas
 from veda.api.deps import ProjectDep
 from veda.api.steppaths import project_dir
-from veda.services import filtering, mhcfilter, vaxign
+from veda.services import filtering, mhcfilter, safety, vaxign
 
 router = APIRouter(prefix="/projects/{project_id}", tags=["filters"])
 
@@ -97,6 +97,42 @@ async def filter_summary(project: ProjectDep,
 
 
 # --- Vaxign-ML's shortlist ----------------------------------------------------
+
+
+# --- the safety intersection --------------------------------------------------
+#
+# Not a step either, and for the same reason as the two above: it writes the
+# file steps 10, 11 and 12 read. In Streamlit it was an expander on step
+# 10's page, so the only way to build `inputs/safe_peptides.fasta` was to
+# open that one page, and the only way to learn whether it was worth
+# building was to build it.
+
+
+@router.get("/filters/safety", response_model=schemas.SafetySummary)
+async def safety_summary(project: ProjectDep):
+    """AlgPred and ToxinPred, and how many peptides passed both."""
+    return schemas.SafetySummary(
+        **await asyncio.to_thread(safety.summary, project_dir(project)))
+
+
+@router.post("/filters/safety", response_model=schemas.SafetyResult)
+async def safety_build(project: ProjectDep):
+    """Write `inputs/safe_peptides.fasta`, and the proteins those came from.
+
+    422 carries the reason, and there are three of them -- no results yet,
+    an empty intersection, nothing to take sequences from -- because each is
+    a different thing for the user to do next. A 500 would collapse them
+    into "it broke".
+    """
+    try:
+        written = await asyncio.to_thread(safety.build, project_dir(project))
+    except ValueError as exc:
+        raise HTTPException(422, detail=str(exc))
+    except OSError as exc:
+        raise HTTPException(
+            status.HTTP_507_INSUFFICIENT_STORAGE,
+            detail=f"Could not write into inputs/: {exc.strerror or exc}")
+    return schemas.SafetyResult(**written)
 
 
 def _vaxign_paths(project):

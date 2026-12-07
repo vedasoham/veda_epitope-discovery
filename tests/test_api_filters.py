@@ -274,3 +274,134 @@ async def test_the_caller_can_name_the_protective_proteins_itself(
                               json={"protective": ["P2"]})).json()
     # P2's only peptide is a non-binder, so it is in no SB set.
     assert body["written"] is False
+
+
+# --- the safety intersection --------------------------------------------------
+
+def safety_results(root, algpred_rows, toxinpred_rows):
+    """The two result CSVs, with the column names each tool really writes."""
+    import csv as _csv
+
+    def write(path, header, rows):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "w", newline="") as handle:
+            writer = _csv.writer(handle)
+            writer.writerow(header)
+            writer.writerows(rows)
+
+    write(root / "algpred/algpred/algpred_results.csv",
+          ["Subject", "Prediction"], algpred_rows)
+    write(root / "toxinpred/toxinpred/toxinpred_results.csv",
+          ["ID", "Prediction"], toxinpred_rows)
+
+
+def peptides(root, records):
+    path = root / "inputs/vaxign_sb_peptides.fasta"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(f">{h}\n{s}\n" for h, s in records))
+
+
+async def test_the_card_reads_both_tools_without_writing_anything(
+        client, project_dir):
+    created = await make_project(client, project_dir)
+    peptides(project_dir, [("p1", "ACDEFGHIKL"), ("p2", "MNPQRSTVWY")])
+    safety_results(project_dir,
+                   [["p1", "Non-Allergen"], ["p2", "Non-Allergen"]],
+                   [["p1", "Non-Toxin"], ["p2", "Toxin"]])
+
+    body = (await client.get(
+        f"/api/projects/{created['id']}/filters/safety")).json()
+    assert body["algpred"]["safe"] == 2
+    assert body["toxinpred"]["safe"] == 1
+    assert body["both"] == 1
+    assert body["ready"] is True
+    assert body["existing"] is None
+    assert not (project_dir / "inputs/safe_peptides.fasta").exists()
+
+
+async def test_a_tool_that_cleared_nothing_still_reads_as_having_run(
+        client, project_dir):
+    created = await make_project(client, project_dir)
+    peptides(project_dir, [("p1", "ACDEFGHIKL")])
+    safety_results(project_dir, [["p1", "Allergen"]], [["p1", "Non-Toxin"]])
+
+    body = (await client.get(
+        f"/api/projects/{created['id']}/filters/safety")).json()
+    assert body["algpred"]["present"] is True
+    assert (body["algpred"]["safe"], body["both"]) == (0, 0)
+    assert body["ready"] is True
+
+
+async def test_building_writes_the_peptides_and_their_proteins(
+        client, project_dir):
+    created = await make_project(client, project_dir)
+    peptides(project_dir, [("p1", "ACDEFGHIKL"), ("p2", "MNPQRSTVWY")])
+    (project_dir / "inputs/SB_proteins.fasta").write_text(
+        ">prot1\nXXXACDEFGHIKLXXX\n>prot2\nZZZZZZZZZZ\n")
+    safety_results(project_dir,
+                   [["p1", "Non-Allergen"], ["p2", "Non-Allergen"]],
+                   [["p1", "Non-Toxin"], ["p2", "Toxin"]])
+
+    r = await client.post(f"/api/projects/{created['id']}/filters/safety")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["peptides"]["n"] == 1
+    assert body["peptides"]["source"] == "inputs/vaxign_sb_peptides.fasta"
+    assert body["proteins"]["n"] == 1
+    assert body["unresolved"] == []
+    assert (project_dir / "inputs/safe_peptides.fasta").read_text() == (
+        ">p1\nACDEFGHIKL\n")
+
+
+async def test_the_built_file_then_shows_up_in_the_card(client, project_dir):
+    created = await make_project(client, project_dir)
+    peptides(project_dir, [("p1", "ACDEFGHIKL")])
+    safety_results(project_dir, [["p1", "Non-Allergen"]], [["p1", "Non-Toxin"]])
+    await client.post(f"/api/projects/{created['id']}/filters/safety")
+
+    body = (await client.get(
+        f"/api/projects/{created['id']}/filters/safety")).json()
+    assert body["existing"]["n_peptides"] == 1
+    assert body["existing"]["path"] == "inputs/safe_peptides.fasta"
+
+
+async def test_the_three_refusals_are_422_with_three_different_reasons(
+        client, project_dir):
+    created = await make_project(client, project_dir)
+    url = f"/api/projects/{created['id']}/filters/safety"
+
+    # 1. Nothing has run.
+    r = await client.post(url)
+    assert r.status_code == 422
+    assert "step 8 and step 9" in r.json()["detail"]
+
+    # 2. Both ran; nothing passed both.
+    peptides(project_dir, [("p1", "ACDEFGHIKL")])
+    safety_results(project_dir, [["p1", "Allergen"]], [["p1", "Non-Toxin"]])
+    r = await client.post(url)
+    assert r.status_code == 422
+    assert "AlgPred cleared 0 of 1" in r.json()["detail"]
+
+    # 3. They agree, but there is no FASTA to resolve the ids against.
+    safety_results(project_dir, [["p1", "Non-Allergen"]],
+                   [["p1", "Non-Toxin"]])
+    (project_dir / "inputs/vaxign_sb_peptides.fasta").unlink()
+    r = await client.post(url)
+    assert r.status_code == 422
+    assert "inputs/vaxign_peptides.fasta" in r.json()["detail"]
+
+
+async def test_the_step_that_reads_this_file_offers_it_first(client,
+                                                            project_dir):
+    """Steps 10, 11 and 12 all list `inputs/safe_peptides.fasta` first, so
+    building it changes what they will run on without anyone choosing."""
+    created = await make_project(client, project_dir)
+    peptides(project_dir, [("p1", "ACDEFGHIKL")])
+    safety_results(project_dir, [["p1", "Non-Allergen"]], [["p1", "Non-Toxin"]])
+    await client.post(f"/api/projects/{created['id']}/filters/safety")
+
+    for key in ("il2pred", "il4pred", "ifnepitope"):
+        body = (await client.get(
+            f"/api/projects/{created['id']}/steps/{key}")).json()
+        assert body["inputs"][0] == "inputs/safe_peptides.fasta"
+        assert body["chosen_input"].endswith("inputs/safe_peptides.fasta")
