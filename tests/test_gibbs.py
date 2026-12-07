@@ -34,7 +34,13 @@ ROWS = [
 
 @pytest.fixture
 def run(tmp_path):
-    """A GibbsCluster output folder with five solutions and two logos."""
+    """A GibbsCluster output folder: six solutions, six real logos.
+
+    The logo names are the ones a real run leaves -- `gibbs.2g_group1`,
+    not `gibbs_group1`. The difference is the whole point of the gallery:
+    the first three solutions between them draw six logos whose cluster
+    numbers are 1, 1, 1, 2, 2, 3.
+    """
     folder = tmp_path / "gibbscluster"
     stamped = folder / "836591"
     (stamped / "res").mkdir(parents=True)
@@ -45,9 +51,10 @@ def run(tmp_path):
             HEADER + "\n" + "\n".join(ROWS) + "\n")
         # The single-solution files sit beside them and are not solutions.
         (stamped / "res" / f"gibbs.{groups}g.out").write_text("ignored\n")
-    for cluster in (1, 2):
-        (stamped / "logos" / f"gibbs_group{cluster}-001.png").write_bytes(
-            b"\x89PNG\r\n\x1a\n" + bytes(40))
+    for groups in (1, 2, 3):
+        for cluster in range(1, groups + 1):
+            png = stamped / "logos" / f"gibbs.{groups}g_group{cluster}-001.png"
+            png.write_bytes(b"\x89PNG\r\n\x1a\n" + bytes(40))
     return folder
 
 
@@ -169,11 +176,53 @@ def test_a_page_of_a_solution_reports_what_its_numbers_are_of(run):
 
 # --- the logos ----------------------------------------------------------------
 
-def test_the_logos_already_on_disk_are_listed_with_their_cluster(run):
+def test_the_logos_already_on_disk_are_listed_by_solution_then_cluster(run):
     found = gibbs.logos(run)
-    assert [(i["cluster"], i["name"]) for i in found] == [
-        (1, "gibbs_group1-001.png"), (2, "gibbs_group2-001.png")]
+    assert [(i["groups"], i["cluster"]) for i in found] == [
+        (1, 1), (2, 1), (2, 2), (3, 1), (3, 2), (3, 3)]
     assert all(i["size_bytes"] > 0 for i in found)
+
+
+def test_three_logos_called_cluster_one_are_told_apart_by_their_solution(run):
+    """The bug this guards: a gallery captioned from `cluster` alone shows
+    three tiles reading "Cluster 1", each a different motif."""
+    ones = [i for i in gibbs.logos(run) if i["cluster"] == 1]
+    assert len(ones) == 3
+    assert [i["solution"] for i in ones] == [
+        "gibbs.1g.ds.out", "gibbs.2g.ds.out", "gibbs.3g.ds.out"]
+
+
+def test_one_solutions_logos_are_the_gallery_the_page_asks_for(run):
+    found = gibbs.logos(run, groups=2)
+    assert [i["name"] for i in found] == ["gibbs.2g_group1-001.png",
+                                          "gibbs.2g_group2-001.png"]
+
+
+def test_a_solution_that_drew_no_logos_is_an_empty_gallery(run):
+    """The fixture's 4g, 5g and 10g solutions exist with no logos, which is
+    what a run interrupted partway through its formats looks like."""
+    assert gibbs.logos(run, groups=5) == []
+
+
+def test_a_logo_whose_name_has_no_solution_is_kept_not_dropped(run):
+    """GibbsCluster does not write this name, but a file in the folder is
+    not a reason to serve nothing: it keeps its cluster and sorts last."""
+    (gibbs.run_root(run) / "logos" / "gibbs_group4-001.png").write_bytes(
+        b"\x89PNG\r\n\x1a\n" + bytes(40))
+    found = gibbs.logos(run)
+    assert found[-1]["name"] == "gibbs_group4-001.png"
+    assert (found[-1]["groups"], found[-1]["cluster"],
+            found[-1]["solution"]) == (None, 4, None)
+
+
+def test_a_logo_whose_solution_file_is_gone_still_reports_its_numbers(run):
+    """A cleaned `res/` leaves the PNGs behind. They are still readable
+    pictures, so they are still served -- without a solution name."""
+    for out in (gibbs.run_root(run) / "res").glob("*.ds.out"):
+        out.unlink()
+    found = gibbs.logos(run, groups=2)
+    assert [(i["groups"], i["cluster"], i["solution"]) for i in found] == [
+        (2, 1, None), (2, 2, None)]
 
 
 def test_a_run_whose_logos_folder_is_empty_lists_nothing(run):
@@ -183,12 +232,12 @@ def test_a_run_whose_logos_folder_is_empty_lists_nothing(run):
 
 
 def test_one_logo_resolves_by_name(run):
-    path = gibbs.logo_path(run, "gibbs_group1-001.png")
+    path = gibbs.logo_path(run, "gibbs.2g_group1-001.png")
     assert path is not None and path.read_bytes().startswith(b"\x89PNG")
 
 
 def test_a_name_that_is_not_there_is_not_an_error_but_a_none(run):
-    assert gibbs.logo_path(run, "gibbs_group9-001.png") is None
+    assert gibbs.logo_path(run, "gibbs.9g_group9-001.png") is None
 
 
 @pytest.mark.parametrize("name", [

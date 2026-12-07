@@ -13,7 +13,7 @@
  *   * `written: false` from the SB extraction is an answer, not an error.
  */
 
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -206,8 +206,8 @@ describe("the clustering view", () => {
   });
 
   it("explains an empty logo folder instead of showing a broken image", async () => {
-    // Most runs so far have one: Seq2Logo was never wired up. A missing
-    // picture must not read as a failed run.
+    // Every run before the Seq2Logo path was fixed left one empty. A
+    // missing picture must not read as a failed run.
     routes({
       [`GET ${GIBBS}/solutions`]: () => ({
         solutions: [{ name: "gibbs.1g.ds.out", groups: 1 }],
@@ -226,16 +226,20 @@ describe("the clustering view", () => {
     expect(screen.queryByRole("img")).toBeNull();
   });
 
-  it("labels each logo with its cluster", async () => {
+  it("labels each logo with its cluster and its solution's size", async () => {
+    // "Cluster 1" alone names three different motifs in a run that tried
+    // one, two and three clusters.
     routes({
       [`GET ${GIBBS}/solutions`]: () => ({
         solutions: [{ name: "gibbs.2g.ds.out", groups: 2 }],
       }),
       [`GET ${GIBBS}/logos`]: () => ({
-        solution: null, solutions: ["gibbs.2g.ds.out"],
+        solution: "gibbs.2g.ds.out", solutions: ["gibbs.2g.ds.out"],
         images: [1, 2].map((c) => ({
-          name: `gibbs_group${c}-001.png`, cluster: c,
-          url: `${GIBBS}/logos/gibbs_group${c}-001.png`, size_bytes: 4096,
+          name: `gibbs.2g_group${c}-001.png`,
+          solution: "gibbs.2g.ds.out", groups: 2, cluster: c,
+          url: `${GIBBS}/logos/gibbs.2g_group${c}-001.png`,
+          size_bytes: 4096,
         })),
       }),
       [`GET ${GIBBS}/solutions/gibbs.2g.ds.out`]: () => ({
@@ -245,8 +249,37 @@ describe("the clustering view", () => {
     });
     render(<GibbsResults projectId="p1" stepKey="gibbscluster" />);
     await waitFor(() => expect(
-      screen.getByAltText("Sequence logo for cluster 1")).toBeTruthy());
-    expect(screen.getByAltText("Sequence logo for cluster 2")).toBeTruthy();
+      screen.getByAltText("Sequence logo for cluster 1 of 2")).toBeTruthy());
+    expect(screen.getByText("Cluster 1 of 2")).toBeTruthy();
+    expect(screen.getByText("Cluster 2 of 2")).toBeTruthy();
+  });
+
+  it("asks for the chosen solution's logos, not the whole folder", async () => {
+    const asked: string[] = [];
+    routes({
+      [`GET ${GIBBS}/solutions`]: () => ({
+        solutions: [{ name: "gibbs.1g.ds.out", groups: 1 },
+                    { name: "gibbs.3g.ds.out", groups: 3 }],
+      }),
+      [`GET ${GIBBS}/logos`]: ({ url }) => {
+        asked.push(url.searchParams.get("solution") ?? "");
+        return { solution: null, solutions: [], images: [] };
+      },
+      [`GET ${GIBBS}/solutions/gibbs.1g.ds.out`]: () => ({
+        name: "gibbs.1g.ds.out", groups: 1, total: 0, offset: 0, limit: 200,
+        columns: [], rows: [],
+      }),
+      [`GET ${GIBBS}/solutions/gibbs.3g.ds.out`]: () => ({
+        name: "gibbs.3g.ds.out", groups: 3, total: 0, offset: 0, limit: 200,
+        columns: [], rows: [],
+      }),
+    });
+    render(<GibbsResults projectId="p1" stepKey="gibbscluster" />);
+    await waitFor(() => expect(asked).toEqual(["gibbs.1g.ds.out"]));
+    const select = screen.getByLabelText("Clustering solution");
+    fireEvent.change(select, { target: { value: "gibbs.3g.ds.out" } });
+    await waitFor(() => expect(asked).toEqual(["gibbs.1g.ds.out",
+                                               "gibbs.3g.ds.out"]));
   });
 });
 

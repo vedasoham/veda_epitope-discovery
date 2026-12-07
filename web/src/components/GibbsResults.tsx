@@ -13,8 +13,16 @@
  * GibbsCluster draws a sequence logo per cluster and leaves the PNGs in its
  * output folder. The Streamlit app never showed them. Part II section 24.4:
  * they exist for every past run, so this costs nothing and changes no part
- * of the pipeline. A run whose `logos/` is empty -- which is most runs so
- * far -- gets a sentence saying so rather than a broken image.
+ * of the pipeline. A run whose `logos/` is empty gets a sentence saying so
+ * rather than a broken image.
+ *
+ * ONE SOLUTION'S LOGOS, NOT ALL OF THEM
+ * -------------------------------------
+ * Every solution numbers its clusters from one, so a run that tried one,
+ * two and three clusters leaves six logos whose cluster numbers are
+ * 1, 1, 1, 2, 2, 3. Showing them together is three tiles captioned
+ * "Cluster 1" meaning three different things, so the gallery follows the
+ * solution chosen above and the caption names both.
  *
  * THE TABLE'S COLUMNS
  * -------------------
@@ -57,13 +65,23 @@ export function GibbsResults({ projectId, stepKey }: {
       } catch (exc) {
         if (live) setError(exc instanceof ApiError ? exc.message : String(exc));
       }
+    })();
+    return () => { live = false; };
+  }, [base]);
+
+  // The logos belong to one solution, so they follow the chosen one.
+  useEffect(() => {
+    if (!chosen) return;
+    let live = true;
+    void (async () => {
       try {
-        const g = await api.get<LogoGallery>(`${base}/logos`);
+        const g = await api.get<LogoGallery>(
+          `${base}/logos?solution=${encodeURIComponent(chosen)}`);
         if (live) setGallery(g);
       } catch { /* the gallery is a bonus, not the page */ }
     })();
     return () => { live = false; };
-  }, [base]);
+  }, [base, chosen]);
 
   const load = useCallback(async () => {
     if (!chosen) return;
@@ -143,10 +161,10 @@ export function GibbsResults({ projectId, stepKey }: {
             margin: 0, fontSize: "0.76rem", color: "var(--veda-muted)",
             maxWidth: "var(--veda-measure)",
           }}>
-            This run left no logos on disk. GibbsCluster writes them into its
-            own <code className="veda-mono">logos/</code> folder when Seq2Logo
-            is available; nothing here needs rerunning if they are missing,
-            and they appear for every run that produced them.
+            This solution left no logos on disk. GibbsCluster writes them
+            into its own <code className="veda-mono">logos/</code> folder
+            when Seq2Logo is available; nothing here needs rerunning if they
+            are missing, and they appear for every run that produced them.
           </p>
         ) : (
           <div style={{
@@ -164,7 +182,8 @@ export function GibbsResults({ projectId, stepKey }: {
                   src={image.url}
                   alt={image.cluster === null
                     ? `Sequence logo ${image.name}`
-                    : `Sequence logo for cluster ${image.cluster}`}
+                    : `Sequence logo for cluster ${image.cluster}`
+                      + (image.groups ? ` of ${image.groups}` : "")}
                   loading="lazy"
                   style={{ width: "100%", height: "auto", display: "block" }}
                 />
@@ -172,7 +191,9 @@ export function GibbsResults({ projectId, stepKey }: {
                   fontSize: "0.72rem", color: "var(--veda-muted)",
                 }}>
                   {image.cluster === null
-                    ? image.name : `Cluster ${image.cluster}`}
+                    ? image.name
+                    : `Cluster ${image.cluster}`
+                      + (image.groups ? ` of ${image.groups}` : "")}
                 </figcaption>
               </figure>
             ))}

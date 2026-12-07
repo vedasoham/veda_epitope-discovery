@@ -56,16 +56,18 @@ def write_netmhc(project_dir, step_key="netmhcpan", records=SAMPLE):
     return folder
 
 
-def write_gibbs(project_dir, logos=(1, 2)):
+def write_gibbs(project_dir, logos=((1, 1), (2, 1), (2, 2))):
+    """A finished run. `logos` is (solution's group count, cluster) pairs,
+    spelled the way GibbsCluster spells them: `gibbs.2g_group1-001.png`."""
     stamped = project_dir / "gibbscluster" / "836591"
     (stamped / "res").mkdir(parents=True)
     (stamped / "logos").mkdir()
     for groups in (1, 2, 3):
         (stamped / "res" / f"gibbs.{groups}g.ds.out").write_text(
             HEADER + "\n" + DS_ROW + "\n")
-    for cluster in logos:
-        (stamped / "logos" / f"gibbs_group{cluster}-001.png").write_bytes(
-            b"\x89PNG\r\n\x1a\n" + bytes(40))
+    for groups, cluster in logos:
+        png = stamped / "logos" / f"gibbs.{groups}g_group{cluster}-001.png"
+        png.write_bytes(b"\x89PNG\r\n\x1a\n" + bytes(40))
     return stamped
 
 
@@ -321,10 +323,48 @@ async def test_the_logo_gallery_gives_a_url_per_cluster(client, project_dir):
     write_gibbs(project_dir)
     body = (await client.get(
         f"/api/projects/{project['id']}/steps/gibbscluster/logos")).json()
-    assert [i["cluster"] for i in body["images"]] == [1, 2]
-    assert body["images"][0]["url"].endswith("/logos/gibbs_group1-001.png")
+    assert [(i["groups"], i["cluster"]) for i in body["images"]] == [
+        (1, 1), (2, 1), (2, 2)]
+    assert body["images"][0]["url"].endswith(
+        "/logos/gibbs.1g_group1-001.png")
     assert body["solutions"] == ["gibbs.1g.ds.out", "gibbs.2g.ds.out",
                                  "gibbs.3g.ds.out"]
+
+
+async def test_every_logo_names_its_solution_the_way_the_api_does(
+        client, project_dir):
+    """Two of these three are "cluster 1". The solution is what separates
+    them, so it has to be the same string `/solutions` gave the page."""
+    project = await make_project(client, project_dir)
+    write_gibbs(project_dir)
+    body = (await client.get(
+        f"/api/projects/{project['id']}/steps/gibbscluster/logos")).json()
+    assert [i["solution"] for i in body["images"]] == [
+        "gibbs.1g.ds.out", "gibbs.2g.ds.out", "gibbs.2g.ds.out"]
+    assert set(i["solution"] for i in body["images"]) <= set(
+        body["solutions"])
+
+
+async def test_the_gallery_narrows_to_one_solution(client, project_dir):
+    project = await make_project(client, project_dir)
+    write_gibbs(project_dir)
+    body = (await client.get(
+        f"/api/projects/{project['id']}/steps/gibbscluster/logos",
+        params={"solution": "gibbs.2g.ds.out"})).json()
+    assert body["solution"] == "gibbs.2g.ds.out"
+    assert [i["cluster"] for i in body["images"]] == [1, 2]
+    assert len(body["solutions"]) == 3
+
+
+async def test_a_gallery_asked_for_a_solution_that_is_not_there_says_so(
+        client, project_dir):
+    project = await make_project(client, project_dir)
+    write_gibbs(project_dir)
+    r = await client.get(
+        f"/api/projects/{project['id']}/steps/gibbscluster/logos",
+        params={"solution": "gibbs.9g.ds.out"})
+    assert r.status_code == 404
+    assert "gibbs.1g.ds.out" in r.json()["detail"]
 
 
 async def test_the_url_in_the_gallery_actually_serves_the_png(

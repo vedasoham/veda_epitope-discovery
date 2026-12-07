@@ -253,15 +253,34 @@ async def gibbs_solution(project: ProjectDep, step_key: str, name: str,
 
 
 @router.get("/{step_key}/logos", response_model=schemas.LogoGallery)
-async def gibbs_logos(project: ProjectDep, project_id: str, step_key: str):
-    """The sequence logos GibbsCluster already drew."""
+async def gibbs_logos(project: ProjectDep, project_id: str, step_key: str,
+                      solution: str | None = Query(None)):
+    """The sequence logos GibbsCluster already drew.
+
+    `solution` narrows the gallery to one clustering solution, which is what
+    the page asks for: every solution numbers its clusters from one, so the
+    whole gallery of a three-solution run shows three logos called "cluster
+    1". Without it, every logo of every solution comes back, labelled.
+    """
     step, folder = _gibbs_folder(project, step_key)
-    images = await asyncio.to_thread(gibbs.logos, folder)
     found = await asyncio.to_thread(gibbs.solutions, folder)
+    names = [s["name"] for s in found]
+    groups = None
+    if solution is not None:
+        match = next((s for s in found if s["name"] == solution), None)
+        if match is None:
+            raise HTTPException(
+                status.HTTP_404_NOT_FOUND,
+                detail=f"No solution named {solution!r}. This run has: "
+                       + (", ".join(names) or "none"))
+        groups = match["groups"]
+    images = await asyncio.to_thread(gibbs.logos, folder, groups)
     base = f"/api/projects/{project_id}/steps/{step_key}/logos"
     return schemas.LogoGallery(
-        solutions=[s["name"] for s in found],
-        images=[schemas.LogoImage(name=i["name"], cluster=i["cluster"],
+        solution=solution,
+        solutions=names,
+        images=[schemas.LogoImage(name=i["name"], solution=i["solution"],
+                                  groups=i["groups"], cluster=i["cluster"],
                                   size_bytes=i["size_bytes"],
                                   url=f"{base}/{i['name']}")
                 for i in images])

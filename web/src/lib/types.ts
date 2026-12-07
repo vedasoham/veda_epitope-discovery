@@ -268,6 +268,9 @@ export interface SolutionTable {
 
 export interface LogoImage {
   name: string;
+  /** The solution it belongs to; `cluster` alone is ambiguous without it. */
+  solution: string | null;
+  groups: number | null;
   cluster: number | null;
   url: string;
   size_bytes: number;

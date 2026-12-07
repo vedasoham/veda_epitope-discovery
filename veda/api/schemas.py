@@ -496,7 +496,15 @@ class SolutionTable(BaseModel):
 
 
 class LogoImage(BaseModel):
+    """One sequence logo.
+
+    `cluster` alone does not identify it: every solution of a run numbers
+    its clusters from one, so a three-solution run has three "cluster 1"
+    logos. `solution` is what separates them.
+    """
     name: str
+    solution: Optional[str] = None
+    groups: Optional[int] = None
     cluster: Optional[int] = None
     url: str
     size_bytes: int

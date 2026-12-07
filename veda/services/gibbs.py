@@ -62,6 +62,7 @@ DS_COLUMNS = ("Gn", "Num", "Sequence", "Core", "of", "IP", "IL", "DP", "DL",
 DS_COLUMNS_NO_ANNOTATION = tuple(c for c in DS_COLUMNS if c != "Annotation")
 
 _GROUPS = re.compile(r"gibbs\.(\d+)g\.ds\.out$")
+_LOGO_NAME = re.compile(r"(gibbs\.(\d+)g)_group(\d+)")
 _LOGO_GROUP = re.compile(r"group(\d+)")
 
 
@@ -181,13 +182,44 @@ def solution_page(path, offset=0, limit=200):
     }
 
 
-def logos(folder):
-    """The sequence logos on disk, by cluster.
+def _logo_name(name):
+    """The solution and cluster one logo filename belongs to.
+
+    `gibbs.2g_group1-001.png` is cluster 1 of the two-cluster solution.
+    Seq2Logo appends its own `-001` per output format, which is where the
+    tail comes from. A name without the full shape still gives up its
+    cluster number if it has one, and a name that yields nothing is kept
+    and served under its own filename rather than dropped.
+    """
+    full = _LOGO_NAME.search(name)
+    if full is not None:
+        return full.group(1), int(full.group(2)), int(full.group(3))
+    group = _LOGO_GROUP.search(name)
+    return None, None, (int(group.group(1)) if group else None)
+
+
+def logos(folder, groups=None):
+    """The sequence logos on disk, by solution and then by cluster.
 
     Part II §24.4: these PNGs already exist for every past run, so serving
-    them costs nothing and changes no part of the pipeline. Seq2Logo appends
-    its own `-001` suffix per format, which is where the odd names come
-    from.
+    them costs nothing and changes no part of the pipeline.
+
+    THE CLUSTER NUMBER IS NOT A NAME
+    --------------------------------
+    One run draws a logo for every cluster of *every* solution it tried, so
+    a run that tried one, two and three clusters leaves six files. Their
+    cluster numbers are 1, 1, 1, 2, 2, 3 -- three different files all
+    called "cluster 1", and only the solution they belong to tells them
+    apart. So each logo carries its solution, and `groups=2` narrows the
+    gallery to the solution being looked at.
+
+    The group count parsed out of the filename is the key, not the name:
+    the solution is the file `gibbs.2g.ds.out` and the logo is the file
+    `gibbs.2g_group1-001.png`, two spellings of the same two clusters. Each
+    logo reports the solution under the name the rest of this module uses
+    for it, so a caller never has to know the second spelling. A logo whose
+    solution file is gone -- a cleaned `res/`, which happens -- reports
+    None and keeps its own numbers.
     """
     root = run_root(folder)
     if root is None:
@@ -195,15 +227,21 @@ def logos(folder):
     directory = root / "logos"
     if not directory.is_dir():
         return []
+    named = {s["groups"]: s["name"] for s in solutions(folder)}
     found = []
     for path in sorted(directory.glob("*.png")):
-        match = _LOGO_GROUP.search(path.name)
+        _, count, cluster = _logo_name(path.name)
+        if groups is not None and count != groups:
+            continue
         found.append({
             "name": path.name,
-            "cluster": int(match.group(1)) if match else None,
+            "solution": named.get(count),
+            "groups": count,
+            "cluster": cluster,
             "size_bytes": path.stat().st_size,
         })
-    return sorted(found, key=lambda i: (i["cluster"] is None,
+    return sorted(found, key=lambda i: (i["groups"] is None, i["groups"] or 0,
+                                        i["cluster"] is None,
                                         i["cluster"] or 0, i["name"]))
 
 
