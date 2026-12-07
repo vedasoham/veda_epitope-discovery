@@ -78,13 +78,25 @@ export class Refusal {
 
 type Handler = (ctx: { url: URL; body: any }) => unknown;
 
+/** A multipart body, kept as itself. See `parse` below. */
+function parse(body: unknown) {
+  if (body === undefined || body === null) return undefined;
+  // The figure grid POSTs a rendered PNG as FormData. Parsing that as JSON
+  // would throw, and a test that cannot see the upload cannot check that
+  // the browser is the thing doing the rendering.
+  if (typeof FormData !== "undefined" && body instanceof FormData) {
+    return body;
+  }
+  return JSON.parse(String(body));
+}
+
 export function routes(table: Record<string, Handler>) {
   const calls: { method: string; path: string; body: any }[] = [];
   const fetchMock = vi.fn(async (input: any, init: any = {}) => {
     const raw = String(input);
     const url = new URL(raw, "http://localhost");
     const method = (init.method ?? "GET").toUpperCase();
-    const body = init.body ? JSON.parse(init.body) : undefined;
+    const body = parse(init.body);
     const key = `${method} ${url.pathname}`;
     calls.push({ method, path: url.pathname, body });
     const handler = table[key];
