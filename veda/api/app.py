@@ -37,6 +37,7 @@ from pathlib import Path
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from veda import __version__, config, projects
 from veda.api.deps import Registry
@@ -99,13 +100,17 @@ async def lifespan(app: FastAPI):
                     len(stopped), [j.step_key for j in stopped])
 
 
-def create_app(app_dir=None, dev_origins=DEV_ORIGINS) -> FastAPI:
+def create_app(app_dir=None, dev_origins=DEV_ORIGINS,
+               web_dist=None) -> FastAPI:
     """Build the application. `app_dir` is for tests, which need their own.
 
     Defaulting `app_dir` to None resolves to the real `~/.veda` state file.
     A test that forgets to pass one does not fail -- it overwrites the
     user's actual project list. That has happened once already, which is why
     every test fixture passes it explicitly.
+
+    `web_dist` is the built client, defaulting to `config.WEB_DIST`. See
+    `_serve_client`.
     """
     app = FastAPI(
         title="VEDA",
@@ -151,7 +156,57 @@ def create_app(app_dir=None, dev_origins=DEV_ORIGINS) -> FastAPI:
                    filters_router.router, jobs_router.router):
         app.include_router(router, prefix=API_PREFIX)
 
+    # Last, because it answers for everything the API did not.
+    _serve_client(app, web_dist)
+
     return app
+
+
+def _serve_client(app, folder=None):
+    """Serve the built React client from this same origin.
+
+    WHY THE API SERVES THE PAGE AT ALL
+    ----------------------------------
+    The session id travels as a header and the project lock depends on it.
+    Two origins would mean CORS preflights on every request and a second set
+    of rules to keep in step, for no gain -- so Vite proxies `/api` in
+    development and this serves `dist/` in production. The client's API base
+    is the string "/api" in both, and there is no environment switch to get
+    wrong.
+
+    This is mounted after every router, so `/api/...` is matched by its own
+    route and a missing endpoint is still a JSON 404 rather than a page.
+
+    WHEN THERE IS NO BUNDLE
+    -----------------------
+    A source checkout has no `web/dist/` until somebody runs `npm run build`,
+    and in development the page comes from Vite instead. Either way the API
+    works; only the page is missing. So the root says which of the two to do,
+    rather than answering 404 -- a bare 404 at `/` on a server that is
+    running perfectly is the kind of thing that costs an afternoon.
+    """
+    folder = Path(folder or config.WEB_DIST)
+    index = folder / "index.html"
+
+    if not index.is_file():
+        log.info("No built client at %s; serving the API only.", folder)
+
+        @app.get("/", include_in_schema=False)
+        async def _no_client():
+            return JSONResponse(
+                status_code=503,
+                content={"detail":
+                         f"The API is running, but there is no built client "
+                         f"at {folder}. Run `npm run build` in web/, or "
+                         f"`npm run dev` and open the Vite URL, which "
+                         f"proxies this server."})
+        return
+
+    # html=True serves index.html for `/`. The client has no router -- see
+    # the note in App.tsx -- so there are no deep links to fall back for,
+    # and an unknown path is a genuine 404 rather than a page.
+    app.mount("/", StaticFiles(directory=folder, html=True), name="client")
+    log.info("Serving the client from %s", folder)
 
 
 app = create_app()

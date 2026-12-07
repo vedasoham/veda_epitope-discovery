@@ -37,6 +37,17 @@ PROJECT_ROOT = BASE_DIR.parent
 # built files go to web/dist/, not here.
 APP_DIR = BASE_DIR / "app" 
 
+# Where `npm run build` leaves the client. The API serves it in production,
+# which is what makes the client's API base the string "/api" in development
+# and in a packaged build alike -- there is no environment switch to get
+# wrong, because there is no second origin.
+#
+# VEDA_WEB_DIST overrides it. An installed copy of this package may sit in a
+# site-packages directory with no `web/` beside it, and the launcher knows
+# where the bundle went; this module should not have to guess.
+WEB_DIST = Path(os.environ.get("VEDA_WEB_DIST")
+                or PROJECT_ROOT / "web" / "dist")
+
 # --- Data Storage ---
 DATA_DIR = PROJECT_ROOT / "data"
 PROJECTS_DIR = DATA_DIR / "projects"

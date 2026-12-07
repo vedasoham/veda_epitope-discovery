@@ -223,25 +223,55 @@ def scan(directory):
 
 # --- the registry -----------------------------------------------------------
 
+def veda_home():
+    """`$VEDA_HOME`, or `~/.veda`: where this machine's VEDA state lives."""
+    return Path(os.environ.get("VEDA_HOME") or (Path.home() / ".veda"))
+
+
 def state_path(app_dir=None):
     """Where the registry lives.
 
-    The app directory, as asked for -- but an install can sit somewhere the
-    user cannot write (a system prefix, a read-only mount), and losing the
-    project list to that is worse than putting it beside the rest of VEDA's
-    own state. Falls back to $VEDA_HOME, then the home directory.
+    `$VEDA_HOME/.veda_projects.json`, which is `~/.veda/` unless told
+    otherwise -- the same place the installer already writes
+    `veda_paths.json`, the mamba environments and the tool paths.
+
+    WHY NOT BESIDE THE CODE, WHICH IS WHERE IT USED TO GO
+    -----------------------------------------------------
+    This used to default to `config.PROJECT_ROOT`, falling back to the home
+    directory only when the tree was not writable. For a single checkout
+    that works, and it is how the project list on this machine came to live
+    inside a source tree. Three things make it wrong:
+
+      * It is per-machine user state sitting in a source tree. A reinstall
+        by re-clone, or a `git clean -xdf`, loses the list of every project
+        the user has ever opened.
+      * One machine with two checkouts has two lists. This machine has
+        three checkouts of VEDA, and the rebuild reading its own tree would
+        have opened with an empty project list while the user's projects sat
+        in the other tree's file -- a cutover that loses your work without
+        an error message.
+      * An install under a system prefix is read-only, so the fallback fires
+        and the location depends on where the app happens to be installed.
+
+    `app_dir`, when given, still wins: the tests pass their own, and the one
+    thing worse than the wrong default is a test suite that overwrites the
+    user's real project list.
+
+    If `$VEDA_HOME` cannot be created -- a read-only home, a container with
+    no writable mount -- this falls back to the home directory itself rather
+    than raising, because losing the list is worse than putting it somewhere
+    untidy.
     """
-    if app_dir is None:
-        from veda.config import PROJECT_ROOT
-        app_dir = PROJECT_ROOT
-    app_dir = Path(app_dir)
-    if os.access(app_dir, os.W_OK):
-        return app_dir / STATE_FILENAME
-    home = Path(os.environ.get("VEDA_HOME") or (Path.home() / ".veda"))
+    if app_dir is not None:
+        app_dir = Path(app_dir)
+        if os.access(app_dir, os.W_OK):
+            return app_dir / STATE_FILENAME
+
+    home = veda_home()
     try:
         home.mkdir(parents=True, exist_ok=True)
     except OSError:
-        home = Path.home()
+        return Path.home() / STATE_FILENAME
     return home / STATE_FILENAME
 
 
@@ -264,7 +294,10 @@ def load_state(app_dir=None):
     """
     path = state_path(app_dir)
     if not path.exists():
-        return blank_state()
+        adopted = _adopt_tree_local(path, app_dir)
+        if adopted is None:
+            return blank_state()
+        path = adopted
     try:
         with open(path) as f:
             data = json.load(f)
@@ -281,6 +314,34 @@ def load_state(app_dir=None):
     base["counters"] = {**blank_state()["counters"],
                         **(data.get("counters") or {})}
     return base
+
+
+def _adopt_tree_local(path, app_dir):
+    """Carry a registry left in the source tree over to `$VEDA_HOME`, once.
+
+    `state_path` used to default to the source tree, so an install that
+    predates that change has its project list beside the code. Starting with
+    a blank one would read as "all my projects are gone", so the old file is
+    copied across on first read -- copied, not moved, so that the old
+    location keeps working for anything still reading it.
+
+    Only when the caller did not name an `app_dir`: a test that passes one
+    is asking about a specific file and must not be handed somebody else's.
+    """
+    if app_dir is not None:
+        return None
+    from veda.config import PROJECT_ROOT
+    legacy = Path(PROJECT_ROOT) / STATE_FILENAME
+    if not legacy.is_file() or legacy == path:
+        return None
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(legacy, path)
+    except OSError:
+        # Nothing to repair: read it where it is and leave the move to
+        # somebody who can write.
+        return legacy
+    return path
 
 
 def save_state(state, app_dir=None):
@@ -567,6 +628,15 @@ EXPORT_KEEP_SUFFIXES = (".csv", ".tsv", ".xlsx", ".fasta", ".faa", ".json",
 #: caches are rebuildable and large.
 EXPORT_SKIP = {LOCK_FILENAME, "__pycache__", ".git", ".ipynb_checkpoints"}
 
+#: Nor these, by suffix. The result viewer's SQLite index sits beside the
+#: JSON it was built from -- `netmhcpan/netmhc_results.sqlite` -- and it is
+#: 17.6 MB for a 143,782-record run, rebuilt in under half a second from a
+#: file that is in the export anyway. Part II §27.3 asks for this by name,
+#: for the "all" mode: "results" already drops it by suffix, but an "all"
+#: export of a finished project would otherwise carry every index and the
+#: half-written `.sqlite.building` scratch file of any that was interrupted.
+EXPORT_SKIP_SUFFIXES = (".sqlite", ".sqlite3", ".sqlite.building", ".db")
+
 
 def export_contents(directory, mode="results"):
     """[(path_on_disk, name_in_zip)] and the total bytes they come to.
@@ -584,6 +654,8 @@ def export_contents(directory, mode="results"):
             continue
         rel = path.relative_to(root)
         if any(part in EXPORT_SKIP for part in rel.parts):
+            continue
+        if rel.name.endswith(EXPORT_SKIP_SUFFIXES):
             continue
         if mode == "results":
             top = rel.parts[0]

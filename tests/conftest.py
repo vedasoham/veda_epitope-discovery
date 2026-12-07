@@ -42,8 +42,13 @@ def project_dir(tmp_path):
 
 
 @pytest.fixture
-def app(app_dir):
-    return create_app(app_dir=app_dir)
+def app(app_dir, tmp_path):
+    # `web_dist` points at nothing on purpose. The default is the repo's own
+    # `web/dist/`, so without this the suite would behave differently on a
+    # machine where somebody had run `npm run build` -- a static mount at
+    # "/" would be present in one run and absent in the next. The tests that
+    # care about serving the client build their own folder.
+    return create_app(app_dir=app_dir, web_dist=tmp_path / "no-client")
 
 
 @pytest.fixture
