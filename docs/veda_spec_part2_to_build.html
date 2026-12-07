@@ -289,12 +289,38 @@ refused with Docker's own reason; the telemetry socket delivers at 2.19 s interv
 cover the client side, including chip precedence, the refusal text surviving the trip to the screen,
 and absent sensors being omitted rather than shown as N/A.</td></tr>
 
-<tr><td><strong>P3</strong><br>Steps 1–7</td><td><span class="pill no">not started</span></td>
-<td>Upload/Filter + SSE UniProt fetch; NetMHC I/II with the SQLite-paginated viewer and resume;
+<tr><td><strong>P3</strong><br>Steps 1–7</td><td><span class="pill part">built; gate partly met</span></td>
+<td><s>Upload/Filter + SSE UniProt fetch; NetMHC I/II with the SQLite-paginated viewer and resume;
 GibbsCluster <strong>+ the logo gallery</strong>; DeepLoc2 + filter builder; DeepTMHMM consent flow;
-Vaxign-ML + SB extraction</td>
-<td>A full run of steps 1–7 on a test dataset produces <strong>byte-compatible</strong> outputs against
-Streamlit, and Stop kills the worker process group within ~5 s.</td></tr>
+Vaxign-ML + SB extraction</s> <span class="pill done">done</span></td>
+<td><strong>Steps 1–4 passed 2026-12-07; steps 5–7 could not be run here.</strong> 433 Python tests, 68
+client tests, 48 HTTP endpoints over 44 paths.
+<br><br>
+<strong>Byte-compatible, on real runs of the real tools.</strong> Both trees were driven over the same
+synthetic input through each tree's own argument-building code, and the outputs hashed:
+NetMHCpan and NetMHCIIpan <code>netmhc_results.json</code> identical, and all three GibbsCluster
+<code>.ds.out</code> solutions identical. Against a <em>real</em> Streamlit project folder: the six MHC
+filter FASTAs, <code>vaxign_sb_peptides.fasta</code> and <code>mhc_filtered_summary.csv</code> identical.
+The viewer indexed a 143,782-record run in 0.41 s to a 17.6 MB SQLite file and served the page at
+offset 100,000 in 88 ms.
+<br><br>
+<strong>Stop.</strong> Process group dead in ~1 ms and the status file settled at 17–22 ms, over three
+runs — the gate allows ~5 s.
+<br><br>
+<strong>Steps 5–7 did not run.</strong> Panels, parameters, output readers and consent flow are built
+and tested, but no real run was made: <code>deeploc2</code> is not on this machine's PATH; DeepTMHMM
+needs either consent to upload sequences to BioLib or ~104 min of local Docker; Vaxign-ML needs a
+sudo password. Each of the three needs a decision that is not mine to make, so the gate's phrase
+“a full run of steps 1–7” is <strong>not</strong> met and is not claimed.
+<br><br>
+<strong>Two bugs the real runs found, both of which are still in <code>veda_git</code>.</strong>
+<code>seq2logo_runner</code> looked for Seq2Logo.py in a folder neither tree has, so GibbsCluster
+succeeded, logged one error line, and left <code>logos/</code> empty — no sequence logo this pipeline
+was meant to draw had ever existed, which is why §24.4's gallery could call them free. And
+<code>filtering.summary_frame</code> sorted an 1,650-row tie group with an unstable sort, so
+<code>mhc_filtered_summary.csv</code> came out in two different orders under numpy 1.26 and 2.2 —
+1,768 of 1,815 rows moved, every value identical. Both are written up in
+<code>PORTED.md</code>.</td></tr>
 
 <tr><td><strong>P4</strong><br>Steps 8–14</td><td><span class="pill no">not started</span></td>
 <td>The five Raghava predictors (one shared layout — the <code>ToolStep</code> abstraction ports almost
