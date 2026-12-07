@@ -637,6 +637,64 @@ class AntigenSummary(BaseModel):
     note: Optional[str] = None
 
 
+class FigureExport(BaseModel):
+    """How a figure is exported, and the palettes it can be drawn with.
+
+    `scale` is `dpi / base_dpi`. The two are sent together because the
+    Streamlit app named its PNGs `_600dpi` and rasterised at scale 3, which
+    is 300 -- a filename and a file that disagreed for every figure this
+    pipeline has ever exported.
+    """
+    dpi: int
+    scale: int
+    base_dpi: int
+    theme: str
+    font_family: str
+    formats: list[str] = []
+    palettes: dict[str, list[str]] = {}
+
+
+class FigurePanel(BaseModel):
+    """One figure: its identity, its numbers, and its opening settings.
+
+    `has_data` is the difference between a tool that ran and found nothing
+    and a tool that has not run. The grid must not draw those alike.
+    """
+    slug: str
+    number: int
+    name: str
+    category_field: str
+    value_field: str
+    orientation: Literal["v", "h"]
+    sort_by: Optional[str] = None
+    filenames: dict[str, str] = {}
+    defaults: dict[str, Any] = {}
+    records: list[dict[str, Any]] = []
+    has_data: bool = False
+    saved: list[str] = []
+
+
+class FigureBundle(BaseModel):
+    counts: dict[str, Optional[int]] = Field(
+        {},
+        description="Sequences reaching each stage. Null where that stage "
+                    "has not run, which is not the same as zero.")
+    alleles: list[str] = []
+    export: FigureExport
+    figures: list[FigurePanel] = []
+
+
+class SavedFigure(BaseModel):
+    name: str
+    size_bytes: int
+    modified: float
+
+
+class SavedFigures(BaseModel):
+    directory: str
+    files: list[SavedFigure] = []
+
+
 class ToolResultRow(BaseModel):
     """One tool's main result file: where it is, how much of it there is.
 
