@@ -10,8 +10,19 @@ deliberate and is the point of starting again rather than migrating in place.
 
 ## Status
 
-Empty. Nothing is built yet. `docs/` holds the specification the build works
+Nothing is built here yet. `docs/` holds the specification the build works
 from; the first implementation commit has not been made.
+
+**Phase 0 is complete, and it happened in the Streamlit tree, not this one.**
+That was deliberate: Phase 0 is the extraction of logic out from behind
+Streamlit calls into pure services, and each piece is independently useful
+there whether or not this rebuild ever lands. What it leaves behind is the
+thing this tree calls — `backend/services/`, 2,587 lines, no Streamlit import
+anywhere in it, 458 tests. Part II §20 records what each extraction decided;
+three of those decisions are inherited here.
+
+Phase 1 — the FastAPI core — is the first phase whose code belongs in this
+directory.
 
 ## The specification
 

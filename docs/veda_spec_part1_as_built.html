@@ -102,10 +102,10 @@
   FastAPI + React rebuild will be measured against.</div>
   <div class="meta">
     <span><b>Project</b> &nbsp;VEDA (Vaccine Epitope Discovery &amp; Analysis)</span>
-    <span><b>Head</b> &nbsp;ea7f54b (main)</span>
+    <span><b>Head</b> &nbsp;6f13b78 (main)</span>
     <span><b>Blueprint baseline</b> &nbsp;7f17dc7</span>
-    <span><b>Commits since baseline</b> &nbsp;24</span>
-    <span><b>Tests</b> &nbsp;319 passing</span>
+    <span><b>Commits since baseline</b> &nbsp;27</span>
+    <span><b>Tests</b> &nbsp;458 passing</span>
   </div>
 </div>
 
@@ -145,7 +145,8 @@ seven-swatch subset of the ~50 colours the app actually uses, and one of its des
 
 <p>This Part I is therefore the <strong>as-built record</strong>: what exists, to the level of the individual
 widget key and hex value. <strong>Part II</strong> is the corrected forward spec. Nothing in Part I is a
-proposal; everything in it was read out of the working tree at <code>ea7f54b</code>.</p>
+proposal; everything in it was read out of the working tree at <code>6f13b78</code>, with Phase 0 of the
+rewrite complete.</p>
 
 <div class="note"><strong>How to read the status pills.</strong>
 <span class="pill done">built</span> exists and works ·
@@ -232,23 +233,34 @@ drifted copies. Commit <code>f9ca90f</code>.</li>
 <li><strong>Project model</strong> — named projects, a chosen directory, a registry, locking, relocation,
 duplication, export, archiving. Commits <code>d1cd03f</code>, <code>7d1f371</code>, <code>24da4e3</code>, <code>6de9bdd</code>.</li>
 <li><strong>Provenance recorded at launch</strong>, not at render. Commit <code>b0348d1</code>.</li>
-<li><strong>Test suite</strong> from zero to 319 tests across 14 files.</li>
+<li><strong>Test suite</strong> from zero to 458 tests across 17 files.</li>
 <li><strong>Lab host address scrubbed</strong> from history before first push — see Part II §20.3.</li>
+<li><strong>Phase 0 of the rewrite completed</strong> — the three remaining extractions. The NetMHC batch
+loop, the figure-data reader and the browser-session glue all left the Streamlit files for
+<code>backend/services/</code> and <code>src/session.py</code>. <code>main.py</code> lost 331 lines,
+<code>dashboard.py</code> 570, <code>projects.py</code> 104, and <code>backend/</code> no longer imports Streamlit
+anywhere — which is now enforced by a test rather than remembered. Commits <code>075e120</code>,
+<code>00e042a</code>, <code>6f13b78</code>; Part II §20 records what each one decided.</li>
 </ul>
+
+<div class="note"><strong>Read §03 with that in mind.</strong> The three largest files in the inventory
+below are the post-Phase-0 sizes. The reason they are still large is not that the extraction stalled
+— it is that what remains in them is genuinely page code: layout, widgets and the fourteen step
+blocks. That is the part Phase 2 onwards replaces rather than moves.</div>
 
 <div class="break"></div>
 <h2>03 · File inventory &amp; Streamlit coupling</h2>
 
-<p>Line counts are from <code>ea7f54b</code>. "Coupling" is the honest blocker to calling the file from a
+<p>Line counts are from <code>6f13b78</code>. "Coupling" is the honest blocker to calling the file from a
 request handler.</p>
 
 <table>
 <tr><th style="width:27%">File</th><th style="width:7%">Lines</th><th style="width:13%">Coupling</th><th>Role</th></tr>
-<tr><td><code>src/main.py</code></td><td>4,495</td><td><span class="pill no">heavy</span></td>
+<tr><td><code>src/main.py</code></td><td>4,164</td><td><span class="pill no">heavy</span></td>
 <td>The entire Streamlit application: banner, sidebar, home page, all 14 step pages, the batched
 MHC runner, the step framework. Blueprint said 4,614 — it has shrunk by 119 lines despite gaining
 features, because the Proceed footers and six duplicated step layouts went.</td></tr>
-<tr><td><code>src/dashboard.py</code></td><td>1,927</td><td><span class="pill no">heavy</span></td>
+<tr><td><code>src/dashboard.py</code></td><td>1,357</td><td><span class="pill no">heavy</span></td>
 <td>Step 14. <code>StateManager</code>, <code>_figure_data_signature()</code>, <code>_load_figure_data()</code> and ten Plotly
 figure renderers, each wrapped in its own <code>@st.fragment</code>.</td></tr>
 <tr><td><code>src/ui.py</code></td><td>1,312</td><td><span class="pill part">medium</span></td>
@@ -261,7 +273,7 @@ chosen folder cannot be bind-mounted.</td></tr>
 <tr><td><code>src/config.py</code></td><td>988</td><td><span class="pill done">none</span></td>
 <td>Paths, 5 interpreters, BLAST, tool paths, MHC-I/II allele tables, <code>record_run_start</code>/
 <code>record_run_finish</code>/<code>update_project_metadata</code>. Import directly from FastAPI.</td></tr>
-<tr><td><code>src/backend/projects.py</code></td><td>1,422</td><td><span class="pill part">tail only</span></td>
+<tr><td><code>src/backend/projects.py</code></td><td>1,318</td><td><span class="pill done">none</span></td>
 <td>Registry, progress scan, atomic save, locks, <code>/proc/mounts</code> disk info, folder listing, zip
 export, relocation, duplication. Everything up to the session helpers is pure; the
 <code>_session()</code> / <code>st.session_state</code> glue in the tail is what must go. <em>The blueprint's "lines
@@ -281,12 +293,12 @@ generation, <code>build_peptide_protein_index()</code>.</td></tr>
 <td>Thread-safe JSONL + prose logger with a <code>_redact()</code> secret scrubber.</td></tr>
 <tr><td><code>src/backend/seq2logo_runner.py</code></td><td>353</td><td><span class="pill done">none</span></td>
 <td>Auto-called by the GibbsCluster worker; writes <code>logos/*.png</code>.</td></tr>
-<tr><td><code>src/backend/ui_logic.py</code></td><td>346</td><td><span class="pill no">heavy</span></td>
+<tr><td><code>src/ui_logic.py</code></td><td>356</td><td><span class="pill no">heavy</span></td>
 <td>Streamlit table renderers; <code>load_css()</code>. Retire. Still called for three result views
 (<code>render_deeptmhmm_results</code>, <code>render_il4pred_results</code>, and <code>load_css</code>).</td></tr>
 <tr><td><code>src/backend/workers/*.py</code></td><td>~1,400</td><td><span class="pill done">none</span></td>
 <td>Ten active workers, all now accepting <code>stop_file</code>.</td></tr>
-<tr><td><code>src/backend/services/*.py</code></td><td>1,346</td><td><span class="pill done">none</span></td>
+<tr><td><code>src/backend/services/*.py</code></td><td>2,587</td><td><span class="pill done">none</span></td>
 <td>Ten modules, all pure. See §14.</td></tr>
 <tr><td><code>src/app/css/styles.css</code></td><td>176</td><td><span class="pill no">replace</span></td>
 <td>The oldest stylesheet layer. Contains two provably dead rules — see §5.3.</td></tr>
@@ -1038,7 +1050,7 @@ that actually leave the building and go into a paper.</div>
 <div class="break"></div>
 <h2>14 · Services, workers, data contracts</h2>
 
-<h3>14.1 <code>src/backend/services/</code> — 1,346 lines, all pure</h3>
+<h3>14.1 <code>src/backend/services/</code> — 2,587 lines, all pure</h3>
 <p>The package contract, from its own <code>__init__.py</code>: <em>no Streamlit import, no module-level state
 belonging to a project, no <code>st.session_state</code>. Inputs are arguments, failures are exceptions or
 returned reports, and progress is a callback. The caller decides how any of it is displayed.</em></p>
@@ -1092,7 +1104,7 @@ trees, but opening one always re-derives it.</p>
 <code>veda-ui.pip.txt</code> still pins Streamlit and has never contained fastapi or uvicorn.</p>
 
 <h2>15 · Test suite</h2>
-<p>319 tests, 15 files, ~2.8 s. They exist because a refactor with no tests is a rewrite with extra
+<p>458 tests, 17 files, ~3.8 s. They exist because a refactor with no tests is a rewrite with extra
 steps. Fixtures are synthetic by policy: <code>.gitignore</code> is an allowlist specifically to keep
 unpublished research data out of a public repository, and a peptide table is still a peptide table
 when it is checked in under <code>tests/</code>.</p>
@@ -1122,7 +1134,7 @@ when it is checked in under <code>tests/</code>.</p>
 <table>
 <tr><th style="width:24%">Item</th><th style="width:11%">Severity</th><th>Detail</th></tr>
 <tr><td>MHC-II allele coverage is DR-only</td><td><span class="pill no">high</span></td>
-<td>Verified against <code>config.NETMHCIIPAN_SPECIES_ALLELES</code> at <code>ea7f54b</code>: <strong>1,280 class II
+<td>Verified against <code>config.NETMHCIIPAN_SPECIES_ALLELES</code> at <code>6f13b78</code>: <strong>1,280 class II
 alleles across 3 species, and not one DQ or DP allele</strong> — the table is DRB-only. Class I offers
 3,586 across 9 species by comparison. Any class II run is therefore silently restricted to DR,
 which is a scientific limitation rather than a UI one, and it is the only item in this document
@@ -1152,7 +1164,8 @@ hardware is <strong>104 minutes</strong>.</li>
 <li>Two dead CSS rules in <code>styles.css</code> (§5.3), plus three dead rule-blocks.</li>
 <li>Steps 2 and 3 are ~200 lines of near-duplicate code — the <code>ToolStep</code> treatment was not extended
 to them because their progress protocol differs.</li>
-<li><code>ui_logic.py</code> is 100 % Streamlit and still called for three result views.</li>
+<li><code>ui_logic.py</code> is 100 % Streamlit and still called for three result views. It moved from
+<code>backend/</code> to <code>src/</code> in Phase 0; it did not get smaller.</li>
 <li>Step 4's Seq2Logo PNGs are generated and never displayed.</li>
 </ul>
 

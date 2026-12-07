@@ -249,14 +249,19 @@ and Phase 1's brief.</p>
 <table>
 <tr><th style="width:9%">Phase</th><th style="width:11%">Status</th><th style="width:32%">Deliverables</th><th>Exit gate</th></tr>
 
-<tr><td><strong>P0</strong><br>Backend extraction</td><td><span class="pill part">~75 %</span></td>
+<tr><td><strong>P0</strong><br>Backend extraction</td><td><span class="pill done">complete</span></td>
 <td><s>5 audit bugs</s> <span class="pill done">done</span> ·
 <s><code>uploads</code>, <code>fasta</code>, <code>filtering</code>, <code>docker_probe</code>, <code>telemetry</code></s> <span class="pill done">done</span> ·
-plus 4 unplanned services <span class="pill done">done</span> ·
-<strong>remaining:</strong> <code>services/mhc_runner.py</code>, <code>services/figures.py</code>, strip the
-<code>st.session_state</code> glue from <code>projects.py</code></td>
-<td>Holds for what exists: 319 tests pass on pure services with synthetic fixtures, and Streamlit
-works by importing those same services. Re-run the gate after the three remaining items.</td></tr>
+<s>plus 4 unplanned services</s> <span class="pill done">done</span> ·
+<s><code>services/mhc_runner.py</code></s> <span class="pill done">done</span> ·
+<s><code>services/figures.py</code></s> <span class="pill done">done</span> ·
+<s>strip the <code>st.session_state</code> glue from <code>projects.py</code></s> <span class="pill done">done</span></td>
+<td><strong>Passed 2026-12-07.</strong> 458 tests pass on pure services with synthetic fixtures;
+Streamlit launches, serves and reports healthy by importing those same services. The rule is now a
+test rather than an intention: no file under <code>backend/</code> may import Streamlit or reach back
+into <code>main</code>, <code>dashboard</code>, <code>ui</code>, <code>widgets</code>, <code>session</code> or
+<code>ui_logic</code>, checked against the syntax tree so a deferred import inside a function body is
+caught too.</td></tr>
 
 <tr><td><strong>P1</strong><br>FastAPI core</td><td><span class="pill no">not started</span></td>
 <td><code>src/api/app.py</code>, <code>deps.py</code>, Pydantic schemas, routers for system / fs / projects,
@@ -292,14 +297,28 @@ figure grid + slide-over customizer</td>
 on a clean test user with no Node.js installed.</td></tr>
 </table>
 
-<div class="note"><strong>Recommendation on sequencing.</strong> Finish Phase 0's three remaining items <em>in
-Streamlit</em> before starting Phase 1. Two reasons. First, <code>mhc_runner.py</code> is where the hardest
-remaining logic sits behind <code>st.</code> calls, and Phase 1 cannot cleanly expose steps 2–3 without it.
-Second, each extraction is independently testable and independently useful — the Streamlit app
-gets simpler whether or not the rewrite ever happens, which is the property that has made the work
-so far cheap to justify.</div>
+<div class="note"><strong>Sequencing, as it turned out.</strong> Phase 0's three remaining items were
+finished <em>in Streamlit</em>, before Phase 1, for two reasons that both held. <code>mhc_runner.py</code> was
+where the hardest remaining logic sat behind <code>st.</code> calls, and Phase 1 could not have exposed
+steps 2–3 cleanly without it. And each extraction was independently testable and independently
+useful: the Streamlit app is 1,005 lines smaller and no worse, which is the property that made the
+work cheap to justify whether or not the rewrite ever happens.
+<br><br>
+<strong>Phase 1 starts here.</strong> Everything a request handler needs to call now exists and is
+tested; what is missing is the handler. Read §23 before writing <code>services/jobs.py</code> — its brief
+is smaller than the blueprint's, because <code>services/cancel.py</code> already solves the part the
+blueprint budgeted most of it for.</div>
 
-<h2>20 · Finishing Phase 0</h2>
+<h2>20 · Phase 0, as it was finished</h2>
+
+<div class="note"><strong>Done, 2026-12-07.</strong> This chapter was written as a brief and is kept as
+a record: the brief is above each item, what actually landed is in the box below it. Read it before
+Phase 1, because three of the decisions here are ones Phase 1 inherits — the progress callback, the
+records-plus-<code>has_data</code> shape, and where the session id comes from.
+<br><br>
+Three commits: <code>075e120</code> the NetMHC batch loop, <code>00e042a</code> the figure data,
+<code>6f13b78</code> the session glue. Suite 319 → 458.</div>
+
 
 <h3>20.1 <code>services/mhc_runner.py</code></h3>
 <p>Extract <code>main.py</code>'s <code>run_batched_mhc()</code> (~250 lines) and <code>_get_cached_mhc_stats()</code>.</p>
@@ -317,6 +336,20 @@ native string concatenation for both <code>.json</code> and <code>.txt</code>; t
 splits at 20.</td></tr>
 </table>
 
+<div class="note"><strong>What landed.</strong> <code>run_batched(…, progress_callback, stop_file,
+run_mhc, settle_seconds)</code>. The four phases are <code>running</code>, <code>finalizing</code>,
+<code>stopped</code>, <code>completed</code>; <code>main.py</code>'s wrapper turns them back into the same nine
+<code>status.txt</code> writes, byte for byte.
+<br><br>
+<code>run_mhc</code> is injected as well as the callback — without it none of the four tests above can
+run, since nothing in them is about what NetMHCpan computes. <code>settle_seconds</code> exists for the
+same reason: the real 1 s pause between batches cost the suite 21 s.
+<br><br>
+Two differences worth knowing. Progress for <code>finalizing</code> is reported <em>before</em> blocking on
+each result file, not after, so the bar does not reach full one file early and then look hung. And a
+<code>status.txt</code> that cannot be written no longer kills the run — on a project held on a mount that
+has gone away, finishing is better than not. 22 tests.</div>
+
 <h3>20.2 <code>services/figures.py</code></h3>
 <p>Extract <code>dashboard.py</code>'s <code>StateManager</code>, <code>_figure_data_signature()</code> and <code>_load_figure_data()</code>.</p>
 <ul>
@@ -331,6 +364,20 @@ mute or hide the unrun ones.</li>
 class II, and the old per-figure code hardcoded <code>rank ≤ 0.5</code>.</li>
 </ul>
 
+<div class="note"><strong>What landed.</strong> <code>figures.load(project_dir, counts)</code> returns
+<code>{"records": [...], "has_data": bool}</code> per figure plus <code>fig4_alleles</code>.
+<code>cached_load</code> keys on <code>(project_dir, signature, counts)</code> through
+<code>fsinfo.cached</code> with no expiry, because the signature does the invalidating.
+<code>as_frames()</code> converts back for the plotly code and goes away when §25 is built.
+<br><br>
+<strong><code>has_data</code> turned out to be a real distinction, not a convenience.</strong> An AlgPred run
+in which every peptide was an allergen has <code>Non-Allergen: 0</code> and <code>has_data: True</code>; a
+project where AlgPred never ran has the same zero and <code>has_data: False</code>. The grid must not
+draw those the same way.
+<br><br>
+The threshold fix is pinned by six tests, two of which fail if the single-cutoff version returns —
+confirmed by putting it back. 40 tests.</div>
+
 <h3>20.3 Strip the session glue from <code>projects.py</code></h3>
 <p>Identify the glue <strong>by name, not by line</strong> — the file is 1,422 lines now, not the blueprint's
 1,189, so its "lines 1054–1189" range is meaningless. The tail holds <code>_session()</code>,
@@ -342,6 +389,25 @@ Streamlit-only shim (they are UI state, not registry state), and have FastAPI pa
 A request handler must invalidate on every write to a project folder, exactly as
 <code>launch_background_worker</code> and <code>note_status</code> do today — otherwise a freshly finished run reads as
 unfinished for up to 10 s.</p>
+
+<div class="note"><strong>What landed.</strong> <code>src/session.py</code>, 198 lines, holding the eleven
+functions and the five session keys. <code>backend/projects.py</code> no longer imports Streamlit.
+<br><br>
+<strong>One file moved that the brief did not mention.</strong> <code>backend/ui_logic.py</code> was 345 lines
+of pure Streamlit rendering filed under <code>backend/</code> — <code>load_css</code> and the DeepTMHMM and IL4Pred
+result panels, three things that never became <code>ToolStep</code> hooks. It is now <code>src/ui_logic.py</code>.
+Without that move the package could not be called clean, and the guard below could not be written.
+<br><br>
+<strong>The rule is now a test.</strong> Two parametrised guards over every file under
+<code>backend/</code>: none may import Streamlit, and none may import <code>main</code>, <code>dashboard</code>,
+<code>ui</code>, <code>widgets</code>, <code>session</code> or <code>ui_logic</code>. Both read the syntax tree rather
+than grepping, because the import that matters is the one hidden in a function body to dodge a
+circular import — which is how it got in last time. The guard was confirmed to fail on exactly that
+shape before being trusted.
+<br><br>
+<strong>Still outstanding, and now Phase 1's problem.</strong> The <code>fsinfo</code> invalidation warning above
+is unchanged and unaddressed: nothing in Phase 0 needed it, because Streamlit's own call sites
+already invalidate. The first request handler that writes into a project folder has to.</div>
 
 <div class="break"></div>
 <h2>21 · The target design system</h2>
