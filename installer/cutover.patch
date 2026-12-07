@@ -1,0 +1,227 @@
+VEDA cutover -- the installer changes that are edits rather than rewrites.
+==========================================================================
+
+Phase 5 (§19) replaces four files outright and edits six. The four
+replacements are delivered as files, in this tree, at the paths they take in
+the installed tree:
+
+    installer/envs/veda-ui.yml        conda half of the app environment
+    installer/envs/veda-ui.pip.txt    PyPI half: FastAPI in, Streamlit out
+    installer/lib/launcher.sh         the `veda` launcher
+    tools/capture_screens.py          the screenshot driver
+
+This patch is the other six. They are edits because the rest of each file is
+still correct: verify.sh runs thirteen tools against real fixtures and none
+of that changes, and preflight.sh checks nine things about the machine of
+which one mentions the application layout.
+
+  installer/lib/verify.sh       streamlit -> uvicorn, + API and client
+                                checks, config.py moved into the package
+  installer/lib/envs.sh         the veda-ui import list
+  installer/lib/preflight.sh    src/config.py + src/main.py -> veda/
+                                config.py + veda/api/app.py.  THIS ONE IS
+                                LOAD-BEARING: without it ./install.sh stops
+                                at preflight in a rebuild checkout.
+  installer/lib/configure.sh    comment
+  install.sh                    the "a complete checkout looks like" diagram
+  veda-doctor                   comment
+
+Apply from the root of the tree the installer lives in:
+
+    git apply --stat installer/cutover.patch   # read it first
+    git apply installer/cutover.patch
+
+Verified by applying it to a copy of the Streamlit tree's installer with
+this tree symlinked in as the application, and running ./veda-doctor: 28
+checks passed, including all five Raghava-lab predictors, NetMHCpan,
+NetMHCIIpan, GibbsCluster and Seq2Logo on real fixtures. See CUTOVER.md for
+what that run did and did not prove.
+
+--- a/installer/lib/verify.sh
++++ b/installer/lib/verify.sh
+@@ -35,7 +35,9 @@
+     veda::_chk core "veda-ifn python"   veda::_t_py veda-ifn
+     veda::_chk core "veda-il2 python"   veda::_t_py veda-il2
+     veda::_chk core "config.py loads"   veda::_t_config
+-    veda::_chk core "streamlit"         veda::_t_streamlit
++    veda::_chk core "uvicorn"           veda::_t_uvicorn
++    veda::_chk core "API imports"       veda::_t_api
++    veda::_chk core "web client"        veda::_t_web_client
+     veda::_chk core "veda_paths.json"   veda::_t_paths_json
+     veda::_chk core "env isolation"     veda::_t_isolation
+     veda::_chk core "BLAST (blastp)"    veda::_t_blastp
+@@ -261,10 +263,13 @@
+     # cannot produce this class of failure, which is doubly worth avoiding
+     # because the error surfaces as "config.py loads: SyntaxError" and points
+     # at the wrong file.
+-    ( cd "$VEDA_APP_DIR/src" && "$py" -I -c '
++    # veda/config.py, not src/config.py: the rebuild has no src/. The
++    # package is flat -- what was src/backend/x.py is veda/x.py -- so the
++    # import root is the checkout itself.
++    ( cd "$VEDA_APP_DIR" && "$py" -I -c '
+ import sys
+ sys.path.insert(0, ".")
+-import config
++from veda import config
+ n = len(getattr(config, "NETMHCPAN_ALLELES", []))
+ tp = config.TOOL_PYTHON
+ label = tp.split("/")[-3] if "/" in tp else tp
+@@ -272,10 +277,64 @@
+ ' 2>&1 | tail -1 )
+ }
+ 
+-veda::_t_streamlit() {
+-    local b; b=$(env_bin veda-ui streamlit)
+-    [[ -x "$b" ]] || { echo "streamlit not in veda-ui/bin"; return 1; }
+-    "$b" version 2>/dev/null | head -1 || { echo "streamlit will not run"; return 1; }
++veda::_t_uvicorn() {
++    local b; b=$(env_bin veda-ui uvicorn)
++    [[ -x "$b" ]] || { echo "uvicorn not in veda-ui/bin"; return 1; }
++    "$b" --version 2>/dev/null | head -1 || { echo "uvicorn will not run"; return 1; }
++}
++
++# Does the API exist, not just does the package import.
++#
++# No socket is bound: a health check that takes a port can collide with the
++# app it is checking, and the question worth asking is whether the router
++# table is there. A FastAPI app whose routers failed to register imports
++# perfectly and answers 404 to everything -- which is how Phase 4's
++# chosen_input defect presented, a 500 from a route that existed. Counting
++# routes is cheap and catches the shape of that class.
++veda::_t_api() {
++    local py; py=$(env_python veda-ui)
++    [[ -x "$py" ]] || { echo "veda-ui missing"; return 1; }
++    # Through app.openapi() rather than app.routes: FastAPI wraps an
++    # included router in a _IncludedRouter that has no .path, so walking
++    # app.routes counts 4 of the 53 paths and then raises AttributeError.
++    # The schema is also the thing a client reads, and generating it
++    # exercises every response model -- which is the half of the API that
++    # Phase 4 found broken while 564 tests passed.
++    ( cd "$VEDA_APP_DIR" && "$py" -I -c '
++import sys
++sys.path.insert(0, ".")
++from veda.api.app import create_app
++METHODS = {"get", "post", "put", "patch", "delete"}
++paths = create_app().openapi().get("paths", {})
++if "/api/health" not in paths:
++    raise SystemExit("no /api/health path; the routers did not register")
++n = sum(len(METHODS & set(ops)) for ops in paths.values())
++print("%d endpoints over %d paths" % (n, len(paths)))
++' 2>&1 | tail -1 )
++}
++
++# The built client, which is tracked in the repository so that a clone plus
++# ./install.sh needs no Node.js (see CUTOVER.md, decision 28.3).
++#
++# Existence is not the interesting part. Tracking a build product introduces
++# exactly one new failure: a half-committed bundle, where index.html names
++# hashed assets that are not there. That is a blank page with a 404 in the
++# browser console and nothing at all in a terminal, so it is checked here.
++veda::_t_web_client() {
++    local d="$VEDA_APP_DIR/web/dist"
++    [[ -f "$d/index.html" ]] || {
++        echo "no built client at $d -- run: cd web && npm ci && npm run build"
++        return 1; }
++
++    local ref missing=0
++    while read -r ref; do
++        [[ -n "$ref" ]] || continue
++        case $ref in http*|//*|data:*) continue ;; esac
++        [[ -f "$d/${ref#/}" ]] || { echo "index.html names a missing file: $ref"; missing=1; }
++    done < <(grep -oE '(src|href)="[^"]*"' "$d/index.html" | sed 's/^[^"]*"//; s/"$//')
++    (( missing == 0 )) || return 1
++
++    echo "$(find "$d" -type f | wc -l) files, $(du -sk "$d" | cut -f1) KB"
+ }
+ 
+ veda::_t_paths_json() {
+@@ -325,7 +384,7 @@
+     local probe='
+ import sys
+ leaks = []
+-for m in ("numpy", "pandas", "sklearn", "scipy", "streamlit", "torch"):
++for m in ("numpy", "pandas", "sklearn", "scipy", "fastapi", "torch"):
+     try:
+         mod = __import__(m)
+     except Exception:
+--- a/installer/lib/envs.sh
++++ b/installer/lib/envs.sh
+@@ -1,7 +1,7 @@
+ #!/usr/bin/env bash
+ # VEDA installer :: stage 4 -- the five conda environments.
+ #
+-#   veda-ui      Streamlit app + dashboards + DeepLoc2            (py3.10)
++#   veda-ui      FastAPI server + DeepLoc2                         (py3.10)
+ #   veda-tools   AlgPred2/ToxinPred2 + BLAST   sklearn 1.2        (py3.9)
+ #   veda-tmhmm   DeepTMHMM via pybiolib                           (py3.9)
+ #   veda-ifn     IFNEpitope2                   sklearn 1.2        (py3.10)
+@@ -422,7 +422,12 @@
+     # biolib and typing_extensions, nothing from the numeric stack.
+     # pkg_resources is in the veda-ui list because DeepLoc2 imports it. It is
+     # supplied by setuptools<81; see installer/envs/veda-ui.yml.
+-    veda::_env_check veda-ui    "streamlit pandas numpy plotly Bio openpyxl matplotlib_venn biolib pkg_resources torch" || failed=1
++    # multipart is python-multipart's import name; sse_starlette's has an
++    # underscore. Dropped with Streamlit: plotly and matplotlib_venn (only
++    # the Streamlit dashboard page imported them -- figures are Plotly specs
++    # rendered in the browser now) and biolib (it belongs to veda-tmhmm, and
++    # the rebuild runs both DeepTMHMM modes under that interpreter).
++    veda::_env_check veda-ui    "fastapi uvicorn multipart sse_starlette pandas numpy Bio openpyxl pkg_resources torch" || failed=1
+     veda::_env_check veda-tools "pandas numpy sklearn joblib"                                       || failed=1
+     veda::_env_check veda-tmhmm "biolib typing_extensions"                                          || failed=1
+     veda::_env_check veda-ifn   "pandas numpy sklearn tqdm pkg_resources"                           || failed=1
+--- a/installer/lib/preflight.sh
++++ b/installer/lib/preflight.sh
+@@ -86,11 +86,15 @@
+ }
+ 
+ veda::_pf_layout() {
+-    [[ -f "$VEDA_APP_DIR/src/config.py" ]] \
+-        || die "src/config.py not found under $VEDA_APP_DIR.
++    # veda/ rather than src/: the rebuild's package is flat and there is no
++    # main.py to look for. This check is what makes "ran install.sh from the
++    # wrong directory" a sentence instead of a tool download into $HOME, so
++    # it stays -- it just has a different landmark.
++    [[ -f "$VEDA_APP_DIR/veda/config.py" ]] \
++        || die "veda/config.py not found under $VEDA_APP_DIR.
+         Run install.sh from the VEDA project directory."
+-    [[ -f "$VEDA_APP_DIR/src/main.py" ]] \
+-        || die "src/main.py not found; this does not look like a VEDA checkout"
++    [[ -f "$VEDA_APP_DIR/veda/api/app.py" ]] \
++        || die "veda/api/app.py not found; this does not look like a VEDA checkout"
+     [[ -d "$VEDA_TOOLS_DIR" ]] || {
+         log_warn "resources/tools/ does not exist yet; it will be created"
+         mkdir -p "$VEDA_TOOLS_DIR"
+--- a/installer/lib/configure.sh
++++ b/installer/lib/configure.sh
+@@ -3,7 +3,7 @@
+ #
+ # Two jobs:
+ #
+-#  1. Write veda_paths.json, which src/config.py reads to find the four
++#  1. Write veda_paths.json, which veda/config.py reads to find the four
+ #     interpreters, the BLAST binaries and the container images. This replaces
+ #     the /home/jrf-1/anaconda3/... literals that used to be in config.py.
+ #
+--- a/install.sh
++++ b/install.sh
+@@ -192,7 +192,8 @@
+     │   ├── lib/*.sh
+     │   ├── envs/*.yml
+     │   └── manifest/tools.manifest
+-    ├── src/                    <- the application
++    ├── veda/                   <- the application (FastAPI)
++    ├── web/dist/               <- the built client
+     └── resources/
+ 
+ Looked for : $VEDA_INSTALLER_DIR/lib
+--- a/veda-doctor
++++ b/veda-doctor
+@@ -35,7 +35,7 @@
+ VEDA_HOME=${VEDA_HOME:-$HOME/.veda}
+ 
+ # The tool payloads are gitignored -- NetMHCpan and friends are licensed per
+-# user -- so they are not necessarily inside this checkout. src/config.py
++# user -- so they are not necessarily inside this checkout. veda/config.py
+ # resolves them from the installer's `tools_dir`, falling back to the
+ # checkout; do the same here, or doctor reports "not installed" for tools
+ # the app is about to run quite happily.

@@ -1,0 +1,93 @@
+# VEDA :: veda-ui PyPI dependencies  (rebuild: FastAPI + React)
+#
+# Drop-in replacement for the Streamlit tree's installer/envs/veda-ui.pip.txt.
+# Everything about HOW these are installed is unchanged: installer/lib/envs.sh
+# installs them with PYTHONNOUSERSITE=1, NOT through a `pip:` section in the
+# yml. Both reasons still hold.
+#
+#  1. Asking conda-forge for the application stack drags in a second numeric
+#     stack and makes the solve unsatisfiable. (It was pyarrow 7-9 and
+#     libprotobuf 3.x under Streamlit; with FastAPI the conflict is milder,
+#     but conda-forge also lags PyPI by weeks on these four packages and
+#     there is nothing to gain from moving them.)
+#  2. Without PYTHONNOUSERSITE=1, pip reports them "already satisfied" from
+#     ~/.local/lib/python3.10/site-packages and installs nothing into the
+#     env, leaving a silently empty environment that still appears to work.
+#     On this machine ~/.local holds 659 packages, so this is not
+#     hypothetical. See veda/config.py:tool_env for the run-time half of the
+#     same problem.
+#
+# torch is NOT here: envs.sh picks the CUDA or CPU wheel per machine.
+# DeepLoc2 is NOT here: it is installed from resources/tools/deeploc-2.1.All.
+#
+# VERSIONS ARE THE ONES THE TEST SUITE PASSES AGAINST. The development
+# virtualenv is built from this environment's own interpreter
+# (python 3.10.22), so the four pins below are exactly what 616 Python tests
+# and the Phase 4 browser run used -- not a guess at what should work.
+#
+# --- the application server -------------------------------------------------
+fastapi==0.162.5
+# [standard] is load-bearing, not convenience: it brings httptools and uvloop
+# (throughput), websockets (the telemetry socket in veda/api/routers/system)
+# and watchfiles. Without it uvicorn falls back to its pure-Python websocket
+# implementation, and `--reload` does not work at all.
+uvicorn[standard]==0.54.0
+# Step 1 uploads arrive as multipart/form-data from the browser's FormData.
+# FastAPI raises a RuntimeError naming this package if it is missing, so the
+# failure is at least legible -- but it is a failure at the first upload,
+# which is the first thing anybody does.
+python-multipart==0.0.32
+# Server-sent events for the live tool logs (veda/api/routers/streams.py).
+sse-starlette==3.5.1
+
+# --- DeepLoc2 runtime dependencies (unchanged) ------------------------------
+onnxruntime==1.23.2
+fair-esm==2.0.0
+transformers==5.5.1
+pytorch-lightning==2.5.0
+sentencepiece==0.2.1
+
+# --- misc runtime -----------------------------------------------------------
+# psutil: the resource monitor (veda/services/telemetry.py).
+# requests + the UniProt fetch in veda/proteins.py; urllib3 comes with it and
+# is imported directly for its Retry policy.
+# tqdm arrives with transformers; named here because DeepLoc2 and several
+# tool scripts import it directly and a transitive dependency is a bad place
+# to find that out.
+#
+# These three were unpinned in the Streamlit tree and had drifted: the
+# installed environment holds psutil 7.2.1, requests 2.32.3 and tqdm 4.67.1,
+# against 7.2.2 / 2.34.2 in the virtualenv the tests run in. Nothing broke,
+# but "unpinned" and "reproducible" are not both true, and the first two are
+# now pinned to the versions the suite actually passed on.
+psutil==7.2.2
+requests==2.34.2
+tqdm==4.67.1
+
+# --- REMOVED in the cutover, with the reason -------------------------------
+#
+#   streamlit==1.52.1      replaced by fastapi + uvicorn. Takes pyarrow,
+#                          altair, tornado, pydeck and blinker with it.
+#   watchdog               Streamlit's file watcher. uvicorn's --reload uses
+#                          watchfiles, which comes with uvicorn[standard].
+#   plotly==6.3.0          figures are now built as Plotly SPECIFICATIONS by
+#                          veda/figurespec.py (pure dicts, no plotly import)
+#                          and rendered in the browser by plotly.js. Nothing
+#                          under veda/ imports plotly; the only Python
+#                          importer was the Streamlit page src/dashboard.py.
+#                          Export is client-side too, including the
+#                          self-contained HTML, which inlines plotly.js from
+#                          the web bundle rather than calling plotly.io.
+#   matplotlib-venn==1.1.2 same: only src/dashboard.py imported it.
+#                          (matplotlib itself stays, in the yml -- DeepLoc2
+#                          imports it directly.)
+#   pybiolib==1.2.1602     DeepTMHMM's client, and it belongs to veda-tmhmm.
+#                          It had to be here as well because the old tree's
+#                          manager.py ran the local-mode worker under
+#                          sys.executable -- the UI interpreter. The
+#                          rebuild's pipeline.run_deeptmhmm uses
+#                          TMHMM_PYTHON for both cloud and local, so biolib
+#                          is imported only where it is installed.
+#
+# Re-check the first four claims after any change to veda/ with:
+#   grep -rn 'import plotly\|import matplotlib\|import biolib\|streamlit' veda/

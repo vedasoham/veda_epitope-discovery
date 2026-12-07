@@ -1,0 +1,64 @@
+# VEDA :: main application environment  (FastAPI server, DeepLoc2 host)
+#
+# Drop-in replacement for the Streamlit tree's installer/envs/veda-ui.yml.
+# The environment NAME is deliberately unchanged: installer/lib/verify.sh,
+# installer/lib/configure.sh, veda_paths.json ("python": {"ui": ...}) and the
+# launcher's VEDA_UI_ENV all refer to veda-ui, and renaming it would be a
+# migration of its own for no gain.
+#
+# WHY THE SPLIT BETWEEN CONDA AND PIP, now that Streamlit is gone:
+#
+# Under Streamlit the reason was hard -- conda-forge could not satisfy
+# streamlit and protobuf together without pyarrow 7-9 and libprotobuf 3.19,
+# which contradicts any modern protobuf, and the solve became unsatisfiable.
+# FastAPI has no such conflict. The split stays anyway, for two smaller
+# reasons that are enough on their own:
+#
+#   * conda provides Python and the compiled numeric stack, with a proper
+#     BLAS. That is the half where the channel matters.
+#   * conda-forge lags PyPI on fastapi/uvicorn/starlette by weeks, and the
+#     pins in veda-ui.pip.txt are the versions the test suite passes on.
+#
+# Also installed separately by installer/lib/envs.sh:
+#   torch              -- CUDA or CPU wheel chosen per machine
+#   veda-ui.pip.txt    -- the PyPI packages (see that file for why)
+#   DeepLoc2           -- from resources/tools/deeploc-2.1.All
+#
+# The built web client is NOT installed here. It is a directory of static
+# files (web/dist/) served by the API, tracked in the repository so that a
+# clone plus ./install.sh needs no Node.js. See CUTOVER.md.
+name: veda-ui
+channels:
+  - conda-forge
+dependencies:
+  - python=3.10
+  - pip
+  # setuptools<81 is REQUIRED, not conservatism.
+  #
+  # setuptools removed the bundled `pkg_resources` module after 80.x. DeepLoc2
+  # imports it directly -- deploc2_package/DeepLoc2/deeploc2.py and model.py
+  # both do `import pkg_resources` -- so a modern setuptools makes DeepLoc2
+  # fail at runtime with ModuleNotFoundError, long after the install reported
+  # success. 80.9.0 is the last version that still ships it.
+  - setuptools<81
+  # --- compiled numerics. numpy held at 1.26.x: torch 2.5 and onnxruntime
+  #     both break against numpy 2.x ---
+  #
+  # The server is tested under numpy 2.2.6 as well (the development
+  # virtualenv has it) and the two agree, with one place where they used not
+  # to: filtering.summary_frame sorted a 1,650-row tie group with an unstable
+  # sort and came out in two different orders under 1.26 and 2.2. That is
+  # fixed here (kind="mergesort"), which is what makes this pin a packaging
+  # choice rather than a correctness dependency.
+  - numpy=1.26.*
+  - pandas=2.*
+  - scipy=1.13.*
+  - scikit-learn=1.7.*
+  - joblib
+  - biopython
+  - openpyxl
+  # -base avoids pulling Qt into the solve. Still required: DeepLoc2 imports
+  # matplotlib, matplotlib.style, matplotlib.pyplot and font_manager
+  # directly. The server itself draws nothing -- figures are Plotly specs
+  # rendered in the browser.
+  - matplotlib-base
