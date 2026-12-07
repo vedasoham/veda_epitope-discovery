@@ -30,7 +30,8 @@ installer/lib/verify.sh      75 +-   streamlit -> uvicorn, two new checks,
                                      config.py moved into the package
 installer/lib/envs.sh         9 +-   the veda-ui import list
 installer/lib/preflight.sh   12 +-   src/config.py -> veda/config.py
-installer/lib/configure.sh    2 +-   comment
+installer/lib/configure.sh    4 +-   comment, and a home-directory
+                                     path out of it (§27.3)
 install.sh                    3 +-   the "complete checkout" diagram
 veda-doctor                   2 +-   comment
 ```

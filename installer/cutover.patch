@@ -22,7 +22,9 @@ which one mentions the application layout.
                                 config.py + veda/api/app.py.  THIS ONE IS
                                 LOAD-BEARING: without it ./install.sh stops
                                 at preflight in a rebuild checkout.
-  installer/lib/configure.sh    comment
+  installer/lib/configure.sh    comment, and one home-directory path out
+                                of it (§27.3: no machine-specific absolute
+                                paths)
   install.sh                    the "a complete checkout looks like" diagram
   veda-doctor                   comment
 
@@ -193,15 +195,18 @@ what that run did and did not prove.
          mkdir -p "$VEDA_TOOLS_DIR"
 --- a/installer/lib/configure.sh
 +++ b/installer/lib/configure.sh
-@@ -3,7 +3,7 @@
+@@ -3,9 +3,9 @@
  #
  # Two jobs:
  #
 -#  1. Write veda_paths.json, which src/config.py reads to find the four
 +#  1. Write veda_paths.json, which veda/config.py reads to find the four
  #     interpreters, the BLAST binaries and the container images. This replaces
- #     the /home/jrf-1/anaconda3/... literals that used to be in config.py.
+-#     the /home/jrf-1/anaconda3/... literals that used to be in config.py.
++#     the ~/anaconda3/<env>/bin/python literals that used to be in config.py.
  #
+ #  2. Patch the six files that carry absolute paths of their own and are read
+ #     by the tools themselves, not by Python:
 --- a/install.sh
 +++ b/install.sh
 @@ -192,7 +192,8 @@
