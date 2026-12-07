@@ -23,7 +23,7 @@ import { useMemo, useState } from "react";
 
 import { ApiError, api } from "../lib/api";
 import { bytes, count } from "../lib/format";
-import type { JobState, StepDetail } from "../lib/types";
+import type { JobState, ParamSpec, StepDetail } from "../lib/types";
 import { AlleleField } from "./AlleleField";
 import { Icons } from "./Icon";
 import { ParamField } from "./ParamField";
@@ -91,12 +91,26 @@ export function StepRunner({
 
   const mhcClass = detail.key === "netmhciipan" ? "mhc2" : "mhc1";
 
+  // A parameter can depend on another one: IFNEpitope's window is a
+  // scan-mode setting. The ones that do not apply are neither drawn nor
+  // sent -- and not sending them matters, because that same window is this
+  // step's minimum peptide length, so a value left over from a visit to
+  // scan mode would change which peptides got scored at all. The server
+  // pins it back to its default for the same reason; this keeps the panel
+  // and the run agreeing about what was asked for.
+  const applies = (spec: ParamSpec) =>
+    !spec.shown_when
+    || spec.shown_when.values.some((v) => v === params[spec.shown_when!.name]);
+  const shown = detail.params.filter(applies);
+  const sent = () => Object.fromEntries(
+    shown.map((spec) => [spec.name, params[spec.name]]));
+
   const run = async () => {
     setBusy(true);
     setError(null);
     try {
       await api.post(`/projects/${detail.project_id}/steps/${detail.key}/run`,
-                     { params, input: input || null });
+                     { params: sent(), input: input || null });
       onChanged();
     } catch (exc) {
       setError(exc instanceof ApiError ? exc.message : String(exc));
@@ -170,13 +184,13 @@ export function StepRunner({
       )}
 
       {/* --- the parameters --- */}
-      {detail.params.length > 0 && (
+      {shown.length > 0 && (
         <div style={{
           display: "grid", gap: "0.7rem",
           gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))",
           alignItems: "start",
         }}>
-          {detail.params.map((spec) => (
+          {shown.map((spec) => (
             spec.kind === "alleles" && detail.kind === "mhc" ? (
               <div key={spec.name} style={{ gridColumn: "1 / -1" }}>
                 <AlleleField

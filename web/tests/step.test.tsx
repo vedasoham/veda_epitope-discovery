@@ -128,8 +128,13 @@ describe("the parameters", () => {
         param({ name: "length", kind: "slider", label: "Peptide length",
                 default: 9, minimum: 8, maximum: 14 }),
         param({ name: "threads", kind: "int", label: "Threads", default: 4 }),
+        // The server's own shape: objects, not pairs. A fixture that used
+        // pairs is why every dropdown in the app rendered blank for two
+        // phases without a test noticing.
         param({ name: "model", kind: "select", label: "Model",
-                default: "Fast", options: [["Fast", "Fast"], ["Accurate", "Accurate"]] }),
+                default: "Fast",
+                options: [{ value: "Fast", label: "High-throughput (fast)" },
+                          { value: "Accurate", label: "High-quality (slow)" }] }),
         param({ name: "plot", kind: "bool", label: "Make plots",
                 default: false }),
       ],
@@ -174,6 +179,73 @@ describe("the parameters", () => {
     await userEvent.click(screen.getByRole("button", { name: /Run GibbsCluster/ }));
     await waitFor(() => expect(calls.length).toBe(1));
     expect(calls[0].body.params.clusters).toBe(3);
+  });
+
+  it("offers a select's labels and sends back its own typed value",
+     async () => {
+    // Every Raghava model, job and host is an integer, and the server
+    // checks the value against the list it offered -- so "1" where it
+    // offered 1 is a refused run. An HTML select only ever hands back a
+    // string, which is the trap.
+    const { calls } = routes({
+      "POST /api/projects/p1/steps/il2pred/run": () => jobState(),
+    });
+    const detail = stepDetail({
+      key: "il2pred", tool: "IL2Pred", kind: "tool",
+      params: [param({
+        name: "job", kind: "select", label: "Job type", default: 1,
+        options: [{ value: 1, label: "IL-2 vs non-IL-2" },
+                  { value: 2, label: "IL-2 vs other cytokine" },
+                  { value: 3, label: "IL-2 vs random" }],
+      })],
+      defaults: { job: 1 },
+    });
+    show(<StepRunner detail={detail} state={detail.state} onChanged={() => {}} />);
+
+    const select = screen.getByLabelText("Job type") as HTMLSelectElement;
+    expect([...select.options].map((o) => o.text)).toEqual([
+      "IL-2 vs non-IL-2", "IL-2 vs other cytokine", "IL-2 vs random"]);
+
+    fireEvent.change(select, { target: { value: "3" } });
+    await userEvent.click(screen.getByRole("button", { name: /Run IL2Pred/ }));
+    await waitFor(() => expect(calls.length).toBe(1));
+    expect(calls[0].body.params.job).toBe(3);
+    expect(calls[0].body.params.job).not.toBe("3");
+  });
+
+  it("hides a parameter that does not apply, and does not send it",
+     async () => {
+    // IFNEpitope's window is a scan-mode setting. In predict mode the tool
+    // ignores it -- but it is also this step's minimum peptide length, so a
+    // value left over from a visit to scan mode would change which
+    // peptides got scored.
+    const { calls } = routes({
+      "POST /api/projects/p1/steps/ifnepitope/run": () => jobState(),
+    });
+    const detail = stepDetail({
+      key: "ifnepitope", tool: "IFNEpitope", kind: "tool",
+      params: [
+        param({ name: "job", kind: "select", label: "Job type", default: 1,
+                options: [{ value: 1, label: "1: Predict" },
+                          { value: 3, label: "3: Scan" }] }),
+        param({ name: "window", kind: "slider",
+                label: "Window length (scan mode)", default: 8,
+                minimum: 8, maximum: 20,
+                shown_when: { name: "job", values: [3] } }),
+      ],
+      defaults: { job: 1, window: 8 },
+    });
+    show(<StepRunner detail={detail} state={detail.state} onChanged={() => {}} />);
+    expect(screen.queryByLabelText("Window length (scan mode)")).toBeNull();
+
+    fireEvent.change(screen.getByLabelText("Job type"),
+                     { target: { value: "3" } });
+    const slider = screen.getByLabelText("Window length (scan mode)");
+    fireEvent.change(slider, { target: { value: "15" } });
+
+    await userEvent.click(screen.getByRole("button", { name: /Run IFNEpitope/ }));
+    await waitFor(() => expect(calls.length).toBe(1));
+    expect(calls[0].body.params).toEqual({ job: 3, window: 15 });
   });
 });
 

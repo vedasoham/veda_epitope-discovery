@@ -12,6 +12,17 @@
  * value. GibbsCluster's cluster count is a slider because trying 4 and 6 is
  * the work; NetMHC's batch size is not a parameter at all, because it is a
  * command-line length limit rather than a tuning knob.
+ *
+ * A note on `select`. The server sends `[{value, label}]`, and the value an
+ * HTML select hands back is always a string -- while most of these values
+ * are integers: every Raghava tool's model, job and host. The server's
+ * `coerce` checks the value against the list it offered, so "1" where it
+ * offered 1 is a refused run rather than a quietly coerced one. The option
+ * is therefore looked up by its stringified value and its own value passed
+ * on. Both halves of this were wrong until Phase 4: the options were
+ * destructured as `[value, label]` pairs, which rendered every dropdown in
+ * the app as blank entries, and no test caught it because every fixture
+ * passed `options: []`.
  */
 
 import type { ParamSpec } from "../lib/types";
@@ -79,11 +90,15 @@ export function ParamField({
         <select
           value={String(value ?? "")}
           disabled={disabled}
-          onChange={(e) => onChange(e.target.value)}
+          onChange={(e) => onChange(
+            spec.options.find((o) => String(o.value) === e.target.value)
+              ?.value ?? e.target.value)}
           style={inputStyle}
         >
-          {spec.options.map(([v, l]) => (
-            <option key={v} value={v}>{l}</option>
+          {spec.options.map((option) => (
+            <option key={String(option.value)} value={String(option.value)}>
+              {option.label}
+            </option>
           ))}
         </select>
       </label>

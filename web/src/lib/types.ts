@@ -138,10 +138,21 @@ export interface ParamSpec {
   minimum: number | null;
   maximum: number | null;
   step: number | null;
-  /** [value, label] pairs, for kind "select". */
-  options: [string, string][];
+  /** Choices for kind "select", in the order to offer them. The value may
+   *  be a number -- every Raghava model/job/host is an integer, and the
+   *  server's `coerce` checks membership, so sending "1" for 1 is refused. */
+  options: ParamOption[];
   help: string;
   secret: boolean;
+  /** This parameter only applies when another one holds one of these
+   *  values. IFNEpitope's window is the only one: it is a scan-mode
+   *  setting, and in predict mode the tool ignores it. */
+  shown_when: { name: string; values: unknown[] } | null;
+}
+
+export interface ParamOption {
+  value: string | number | boolean;
+  label: string;
 }
 
 export interface StepInfo {

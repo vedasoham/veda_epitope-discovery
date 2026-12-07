@@ -95,6 +95,7 @@ export function param(over: Partial<ParamSpec> = {}): ParamSpec {
   return {
     name: "threads", kind: "int", label: "Threads", default: 4,
     minimum: 1, maximum: 16, step: 1, options: [], help: "", secret: false,
+    shown_when: null,
     ...over,
   };
 }
