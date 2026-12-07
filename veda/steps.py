@@ -197,6 +197,10 @@ class Step:
     #: window, so the filter has to follow the slider rather than a constant.
     #: See effective_min_len().
     min_len_param: Optional[str] = None
+    #: The fewest sequences the tool can actually work with, when more than
+    #: one. Two tools of the five need two: see `gate_reason`, which is
+    #: where the measurement is written down.
+    min_sequences: Optional[int] = None
     length_note: str = ""
     filter_input: bool = True
     extra_files: tuple = ()
@@ -424,6 +428,7 @@ ALL = (
         result_rel="algpred/algpred_results.csv", log_rel="algpred/algpred.log",
         next_step="9. ToxinPred",
         min_len=5, length_note="AlgPred needs at least 5 amino acids",
+        min_sequences=2,
         params=(
             Param("threshold", "slider", "Threshold", 0.3,
                   minimum=0.1, maximum=1.0, step=0.05,
@@ -442,6 +447,7 @@ ALL = (
         result_rel="toxinpred/toxinpred_results.csv",
         log_rel="toxinpred/toxinpred.log", next_step="10. IL2Pred",
         min_len=4, length_note="ToxinPred needs at least 4 amino acids",
+        min_sequences=2,
         params=(
             Param("threshold", "slider", "Threshold", 0.6,
                   minimum=0.0, maximum=1.0, step=0.05,
@@ -753,6 +759,9 @@ def gate_reason(step, project_dir, params=None, *, docker_ok=None,
     4. Docker is not reachable, for a step that needs it
     5. the folder cannot be bind-mounted into a container
 
+    Plus one the Streamlit hook did not have: a tool that cannot work with
+    a single sequence. See `min_sequences` below.
+
     Order matters. A missing input is said first because it is the reason a
     user can act on without understanding any of the others.
     """
@@ -779,6 +788,33 @@ def gate_reason(step, project_dir, params=None, *, docker_ok=None,
             why = f" -- {step.length_note}" if step.length_note else ""
             return (f"None of the {report.get('total', 0)} sequences in "
                     f"{chosen.name} are usable{why}.")
+
+    # A one-sequence input, for the two tools that cannot take one.
+    #
+    # MEASURED, NOT ASSUMED. Part I lists this as open against all five
+    # Raghava tools -- "these tools build 1-D arrays and fail scikit-learn's
+    # 2-D validation" -- and that is true of two of them. Each was run here
+    # on a one-peptide FASTA and on a three-peptide one:
+    #
+    #   AlgPred 2.0   one: ValueError: Expected 2D array, got 1D array
+    #   ToxinPred 2.0 one: no output file, no error beyond its banner
+    #   IL2Pred       one: fine, 0.55 s, a one-row result
+    #   IL4Pred       one: fine
+    #   IFNEpitope    fails at one *and* at three, for an unrelated reason:
+    #                 its pickled forest predates scikit-learn 1.3 and the
+    #                 installed one refuses it. Written up in PORTED.md.
+    #
+    # So this gates the two that fail and leaves the two that work alone. A
+    # guard over all five would refuse two runs that succeed, which is a
+    # worse bug than the one it set out to prevent.
+    if step.min_sequences:
+        usable = (report["kept"] if filters_length(step)
+                  else fasta.count_records(chosen))
+        if usable < step.min_sequences:
+            return (f"{step.tool} cannot run on {usable} sequence"
+                    f"{'' if usable == 1 else 's'}: it builds one row of "
+                    f"features and the model refuses a single sample. "
+                    f"{chosen.name} needs at least {step.min_sequences}.")
 
     if step.kind == "mhc" and not params.get("alleles"):
         return "Choose at least one allele."

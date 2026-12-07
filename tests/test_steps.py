@@ -232,6 +232,58 @@ def test_step_one_is_satisfied_by_a_file_in_the_folder(tmp_path):
     assert steps.gate_reason(steps.by_key("upload"), tmp_path) is None
 
 
+def test_the_two_tools_that_cannot_take_one_sequence_say_so(tmp_path):
+    """The single-sequence guard, scoped to the tools it is true of.
+
+    Part I lists this as open against all five Raghava tools. Each was run
+    on a one-peptide FASTA to find out, and two of the five failed:
+    AlgPred with `ValueError: Expected 2D array, got 1D array`, ToxinPred
+    with no output file at all. IL2Pred and IL4Pred both produced a correct
+    one-row result in half a second.
+
+    So the gate covers two, and the other two are deliberately left alone.
+    A guard over all five would refuse two runs that work, which is a worse
+    bug than the one it prevents.
+    """
+    write_fasta(tmp_path / "inputs/safe_peptides.fasta",
+                [("p1", "ACDEFGHIKL")])
+
+    for key in ("algpred", "toxinpred"):
+        step = steps.by_key(key)
+        reason = steps.gate_reason(step, tmp_path, steps.defaults(step))
+        assert reason is not None, key
+        assert step.tool in reason and "1 sequence" in reason, reason
+        assert "at least 2" in reason
+
+    for key in ("il2pred", "il4pred"):
+        step = steps.by_key(key)
+        assert steps.gate_reason(step, tmp_path,
+                                 steps.defaults(step)) is None, key
+
+
+def test_a_second_sequence_is_enough_for_the_guard(tmp_path):
+    write_fasta(tmp_path / "inputs/safe_peptides.fasta",
+                [("p1", "ACDEFGHIKL"), ("p2", "MNPQRSTVWY")])
+    for key in ("algpred", "toxinpred"):
+        step = steps.by_key(key)
+        assert steps.gate_reason(step, tmp_path,
+                                 steps.defaults(step)) is None, key
+
+
+def test_the_guard_counts_what_survives_the_length_filter(tmp_path):
+    """Two sequences in the file and one the tool will see is still one.
+
+    The filtered copy is what the runner is handed, so counting the file
+    would let exactly the failing case through: a 3-mer next to a real
+    peptide passes a count of two and reaches AlgPred as a single row.
+    """
+    write_fasta(tmp_path / "inputs/safe_peptides.fasta",
+                [("p1", "ACDEFGHIKL"), ("short", "AC")])
+    step = steps.by_key("algpred")
+    reason = steps.gate_reason(step, tmp_path, steps.defaults(step))
+    assert reason is not None and "1 sequence" in reason, reason
+
+
 def test_a_step_with_no_runner_is_never_gated(tmp_path):
     """Steps 13 and 14 will be like this: they read results, they do not run."""
     viewer = steps.Step(key="results", label="13. Results", tool="Results",

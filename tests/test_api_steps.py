@@ -606,8 +606,11 @@ async def test_start_fresh_does_not_delete_the_input_it_just_wrote(
     seen = []
     fake_runner("algpred", lambda **kw: seen.append(kw) or True)
     created = await make_project(client, project_dir)
+    # Two peptides, not one: AlgPred cannot run on a single sequence and
+    # the gate now says so, which would refuse this run before it reached
+    # the thing being tested.
     write_fasta(project_dir / "inputs/vaxign_sb_peptides.fasta",
-                [("a", "ACDEFGHIKL")])
+                [("a", "ACDEFGHIKL"), ("b", "MNPQRSTVWY")])
     stale = project_dir / "algpred" / "left_over.txt"
     stale.parent.mkdir(parents=True)
     stale.write_text("from an older run")
@@ -623,4 +626,4 @@ async def test_start_fresh_does_not_delete_the_input_it_just_wrote(
     prepared = project_dir / "algpred" / "input_filtered.fasta"
     assert seen[0]["fasta_file"] == prepared
     assert prepared.exists()
-    assert prepared.read_text() == ">a\nACDEFGHIKL\n"
+    assert prepared.read_text() == ">a\nACDEFGHIKL\n>b\nMNPQRSTVWY\n"
