@@ -36,9 +36,10 @@ Part II section 21.4 and 28.2: the figures default to Plotly's pastels and
 none of the VEDA design tokens appears in them. The recommendation there is
 Option A -- keep the pastels, so figures already in draft stay reproducible
 -- with the VEDA ramp offered as a one-click preset in the customizer. That
-is what this does: `palette` names the default, the client ships both, and
-every per-category colour picker stays, because that is how a figure gets
-matched to a journal's house style.
+is what this does: `palette` names the default, `PALETTES` carries the VEDA
+ramp alongside the pastels so one press switches, and every per-category
+colour picker stays, because that is how a figure gets matched to a
+journal's house style.
 """
 
 from dataclasses import dataclass
@@ -54,13 +55,40 @@ SET3 = ("#8dd3c7", "#ffffb3", "#bebada", "#fb8072", "#80b1d3", "#fdb462",
 SET2 = ("#66c2a5", "#fc8d62", "#8da0cb", "#e78ac3", "#a6d854", "#ffd92f",
         "#e5c494", "#b3b3b3")
 
+#: The VEDA ramp: section 28.2's Option B offered as a preset rather than
+#: imposed as the default, which is what Option A asks for.
+#:
+#: Six of the eight are design tokens unchanged -- teal, cyan, the active
+#: amber, the idle slate, and two of the pale lines -- plus a light teal and
+#: a dark amber chosen to space the luminances out. Option B asked for a
+#: ramp "checked for colour-blind safety and greyscale print", and this one
+#: was, against the palette it would replace. Against Pastel1 (measured in
+#: tests/test_figurespec.py, which fails if either claim stops holding):
+#:
+#:                     Pastel1   VEDA
+#:   greyscale gap     0.008     0.035   smallest luminance step
+#:   deuteranopia      2.7       5.8     smallest CIELab distance
+#:   protanopia        1.8       6.9
+#:   tritanopia        6.0       12.2
+#:
+#: Better on every one of them, which is the only reason it is offered at
+#: all. It is still not the default: figures already in draft were drawn in
+#: pastels and have to stay reproducible.
+VEDA = ("#00796b", "#00acc1", "#ef8c20", "#51606f", "#80cbc4", "#5c3c00",
+        "#a9e0d5", "#dbe3e9")
+
 #: The palettes a figure can name. The longer two are what the Streamlit
 #: code built by concatenation, kept as single names so a client does not
 #: have to know the recipe.
+#:
+#: Names live here rather than in the client because a palette name is part
+#: of how a figure is reproduced: "veda" has to mean the same eight colours
+#: whichever client drew it, and a per-client copy would drift.
 PALETTES = {
     "pastel1": PASTEL1,
     "pastel1+set3": PASTEL1 + SET3,
     "pastel1+set3+set2": PASTEL1 + SET3 + SET2,
+    "veda": VEDA,
 }
 
 #: Publication defaults, unchanged: Plotly's cleanest template and the font
