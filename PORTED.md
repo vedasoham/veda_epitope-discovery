@@ -30,7 +30,7 @@ Source commit: `6f13b78` (Phase 0 complete).
 | `veda/parsers.py` | `src/backend/parsers.py` | **nothing — byte-identical** |
 | `veda/pipeline.py` | `src/backend/pipeline.py` | `import config` → `from . import config` |
 | `veda/proteins.py` | `src/backend/proteins.py` | the `try: import config` fallback became a plain import |
-| `veda/seq2logo_runner.py` | `src/backend/seq2logo_runner.py` | dropped a `sys.path` hack for the old layout |
+| `veda/seq2logo_runner.py` | `src/backend/seq2logo_runner.py` | dropped a `sys.path` hack for the old layout; **one more change, see below** |
 | `veda/tmhmm_runner.py` | `src/backend/tmhmm_runner.py` | **nothing** |
 | `veda/services/uploads.py` | same path under `src/backend/` | **nothing** |
 | `veda/services/fasta.py` | same | **nothing** |
@@ -41,13 +41,19 @@ Source commit: `6f13b78` (Phase 0 complete).
 
 Source commit: `6f13b78`.
 
-**The port is verifiably imports-only.** Eight of the twenty-three files are
-byte-identical to the old tree; in the rest, every changed line is an import.
-That is checked rather than asserted — see the diff script in the Phase 3
-commit message. No logic was rewritten during the copy, because a port that
-also refactors cannot be verified as a port.
+**The copy itself was verifiably imports-only.** Eight of the twenty-three
+files are byte-identical to the old tree; in the rest, every changed line
+was an import. That is checked rather than asserted — see the diff script
+in the Phase 3 commit message. No logic was rewritten *during* the copy,
+because a port that also refactors cannot be verified as a port.
 
-### Two things the port had to change outside the imports
+Since then, three of these files have changed on purpose, each one for a
+bug found by running the real thing: `config.WORKERS_DIR`,
+`filtering.summary_frame`'s sort, and `seq2logo_runner`'s path to
+Seq2Logo. They are written up below so the same fixes can be made in
+`veda_git`, where two of the three still bite.
+
+### What the port had to change outside the imports
 
 **`config.WORKERS_DIR`.** The old tree had `BASE_DIR = src/` with the backend
 a subpackage at `src/backend/`. Here the package is flat: what was
@@ -84,6 +90,27 @@ So the sort is now `sort_values(["_order", "Peptide"], ascending=[False,
 True], kind="mergesort")`, and the file is reproducible on either numpy.
 **The same bug is still in `veda_git`**, which is what this file exists to
 let somebody find.
+
+**`seq2logo_runner`'s path to Seq2Logo.** Found through
+`config.SEQ2LOGO_SCRIPT`, which is where every other tool in this family is
+found and which `config` already defines. The function ignored it and built
+its own path from `PROJECT_ROOT / "resources" / "tools" / "seq2logo-2.2"`.
+That folder does not exist in either tree: the tools are installed under
+the root `install.sh` resolves, which on this machine is a third checkout
+altogether.
+
+The failure was silent, which is why it lasted. GibbsCluster finished, its
+exit status was success, one `❌ ERROR: Seq2Logo.py not found at:` line went
+into the log, and `logos/` was left empty. **So no sequence logo this
+pipeline was meant to draw has ever existed** — not a logo that rendered
+wrong, none at all, for every run in both trees. The gallery in Part II
+§24.4 is described as free because the PNGs are already on disk for every
+past run; they were not, and this is why.
+
+Found by running the real tool and looking at the folder, not by reading
+the code: the step passes either way. **The same bug is still in
+`veda_git`** (`src/backend/seq2logo_runner.py`, the same lines), and it is
+a four-line fix there too.
 
 ### Not ported, deliberately
 
