@@ -74,6 +74,13 @@ class Param:
     help: str = ""
     #: True for a value that must never be logged or echoed back.
     secret: bool = False
+    #: `(name, (values...))` -- this parameter only applies when the named
+    #: parameter holds one of those values. IFNEpitope's window is the only
+    #: one: it is a scan-mode setting, and in predict mode the tool ignores
+    #: it. A client hides it; the server pins it to its default, because a
+    #: window that quietly took effect in the wrong mode would change the
+    #: length filter and therefore which peptides were scored at all.
+    shown_when: Optional[tuple] = None
 
     def __post_init__(self):
         if self.kind not in KINDS:
@@ -92,7 +99,17 @@ class Param:
             "options": [{"value": v, "label": l} for v, l in self.options],
             "help": self.help,
             "secret": self.secret,
+            "shown_when": ({"name": self.shown_when[0],
+                            "values": list(self.shown_when[1])}
+                           if self.shown_when else None),
         }
+
+    def applies(self, params):
+        """Does this parameter apply, given the others? See `shown_when`."""
+        if not self.shown_when:
+            return True
+        name, values = self.shown_when
+        return (params or {}).get(name) in tuple(values)
 
     def coerce(self, value):
         """The value as the runner wants it, or raise ValueError.
@@ -175,6 +192,11 @@ class Step:
 
     min_len: Optional[int] = None
     max_len: Optional[int] = None
+    #: The name of a parameter whose value *is* the minimum length. Only
+    #: IFNEpitope has one: it cannot score a peptide shorter than its scan
+    #: window, so the filter has to follow the slider rather than a constant.
+    #: See effective_min_len().
+    min_len_param: Optional[str] = None
     length_note: str = ""
     filter_input: bool = True
     extra_files: tuple = ()
@@ -206,6 +228,7 @@ class Step:
             "next_step": self.next_step or None,
             "min_len": self.min_len,
             "max_len": self.max_len,
+            "min_len_param": self.min_len_param,
             "length_note": self.length_note or None,
             "filters_input": self.filter_input,
             "needs_container": self.needs_container,
@@ -285,7 +308,13 @@ ALL = (
         runner=mhc_runner.run_batched,
         result_rel="netmhc_results.json", log_rel="NetMHCIIpan.log",
         result_label="Result JSON", next_step="4. GibbsCluster",
-        min_len=8, length_note="NetMHCIIpan needs at least 8 amino acids",
+        # Nine, not eight. The Streamlit page filtered class I at 8 and
+        # class II at 9 -- two different calls, two different numbers -- and
+        # this registry had copied class I's number to both. See
+        # prepare_input: the filter decides which peptides the tool is given,
+        # so one off-by-one here is a row of predictions that should not
+        # exist.
+        min_len=9, length_note="NetMHCIIpan needs at least 9 amino acids",
         params=_mhc_params(13, 15, "NetMHCIIpan"),
     ),
     Step(
@@ -371,16 +400,159 @@ ALL = (
                        "fixes it for every step and asks nothing again."),
         ),
     ),
+    # --- the five Raghava predictors -----------------------------------------
+    #
+    # One shape, five tools, and the thresholds are theirs rather than ours:
+    # every default below is the number the tool ships with, carried over
+    # unchanged. Part II section 28.6 records that none of them has been
+    # validated against this pipeline's peptide population and that
+    # recalibrating them is a research task, not an engineering one. Changing
+    # one here would silently change what every later step sees, so they stay
+    # as they are until somebody decides otherwise -- and they are in one
+    # place, so that decision is a one-line change.
+    #
+    # All five share the output-path quirk the module docstring opens with:
+    # their runners derive both the output directory and the log file from
+    # the *input* file's parent, so the filtered copy that `prepare_input`
+    # writes into `<project>/<key>/` is what puts the results at
+    # `<project>/<key>/<key>/<key>_results.csv`. See run_kwargs.
+    Step(
+        key="algpred", label="8. AlgPred", tool="AlgPred 2.0",
+        blurb="Flags candidates that are likely allergens.",
+        choices=PEPTIDE_CHOICES, fallback="inputs/vaxign_sb_peptides.fasta",
+        runner=pipeline.run_algpred,
+        result_rel="algpred/algpred_results.csv", log_rel="algpred/algpred.log",
+        next_step="9. ToxinPred",
+        min_len=5, length_note="AlgPred needs at least 5 amino acids",
+        params=(
+            Param("threshold", "slider", "Threshold", 0.3,
+                  minimum=0.1, maximum=1.0, step=0.05,
+                  help="Higher is more specific."),
+            Param("model", "select", "Model", 2,
+                  options=((2, "Hybrid (BLAST+ARPs)"), (1, "AAC (fast)"))),
+        ),
+        tally=("Prediction", "Non-Allergen",
+               "{n} of {total} peptides are non-allergenic.", "safe_count"),
+    ),
+    Step(
+        key="toxinpred", label="9. ToxinPred", tool="ToxinPred 2.0",
+        blurb="Flags candidates that are likely toxic.",
+        choices=PEPTIDE_CHOICES, fallback="inputs/vaxign_peptides.fasta",
+        runner=pipeline.run_toxinpred,
+        result_rel="toxinpred/toxinpred_results.csv",
+        log_rel="toxinpred/toxinpred.log", next_step="10. IL2Pred",
+        min_len=4, length_note="ToxinPred needs at least 4 amino acids",
+        params=(
+            Param("threshold", "slider", "Threshold", 0.6,
+                  minimum=0.0, maximum=1.0, step=0.05,
+                  help="The score is proportional to toxic potential."),
+            Param("model", "select", "Model", 1,
+                  options=((1, "AAC-based random forest"), (2, "Hybrid"))),
+        ),
+        tally=("Prediction", "Non-Toxin",
+               "{n} of {total} peptides are non-toxic.", "safe_count"),
+    ),
+    Step(
+        key="il2pred", label="10. IL2Pred", tool="IL2Pred",
+        blurb="Predicts which peptides induce IL-2.",
+        choices=PEPTIDE_CHOICES, fallback="inputs/safe_peptides.fasta",
+        runner=pipeline.run_il2pred,
+        result_rel="il2pred/il2pred_results.csv", log_rel="il2pred/il2pred.log",
+        next_step="11. IL4Pred",
+        # The proteins those safe peptides came from, listed so a missing one
+        # is visible here rather than three steps later.
+        extra_files=(("Safe proteins", "inputs/safe_proteins.fasta"),),
+        params=(
+            Param("threshold", "slider", "Threshold", 0.6,
+                  minimum=0.0, maximum=1.0, step=0.05),
+            Param("job", "select", "Job type", 1,
+                  options=((1, "IL-2 vs non-IL-2"),
+                           (2, "IL-2 vs other cytokine"),
+                           (3, "IL-2 vs random"))),
+            Param("model", "select", "Model", 1,
+                  options=((1, "ET"), (2, "Hybrid"))),
+        ),
+        tally=("Prediction", "il2 inducing",
+               "{n} of {total} peptides induce IL-2.", "inducer_count"),
+    ),
+    Step(
+        key="il4pred", label="11. IL4Pred", tool="IL4Pred",
+        blurb="Predicts which peptides induce IL-4, in a human or mouse host.",
+        choices=PEPTIDE_CHOICES, fallback="inputs/safe_peptides.fasta",
+        runner=pipeline.run_il4pred,
+        result_rel="il4pred/il4pred_results.csv", log_rel="il4pred/il4pred.log",
+        next_step="12. IFNEpitope",
+        # Not a preference: IL4Pred 2.0 discards the *entire file* if one
+        # peptide falls outside this range, so the pre-filter is the
+        # difference between a run and no run at all.
+        min_len=config.IL4PRED_MIN_LEN, max_len=config.IL4PRED_MAX_LEN,
+        length_note=(f"IL4Pred only accepts {config.IL4PRED_MIN_LEN}-"
+                     f"{config.IL4PRED_MAX_LEN} amino acids, so this looks "
+                     "like whole proteins rather than peptides"),
+        params=(
+            Param("threshold", "slider", "Threshold", 0.5,
+                  minimum=0.0, maximum=1.0, step=0.05),
+            Param("host", "select", "Host", 1,
+                  options=((1, "Human"), (2, "Mouse"))),
+            Param("job", "select", "Model", 1,
+                  options=((1, "Main"), (2, "Alternate 1"),
+                           (3, "Alternate 2"))),
+        ),
+        # il4pred2.py writes "IL4-inducing" / "IL4 non-inducing".
+        tally=("Prediction", "IL4-inducing",
+               "{n} of {total} peptides induce IL-4.", "inducer_count"),
+    ),
+    Step(
+        key="ifnepitope", label="12. IFNEpitope", tool="IFNEpitope",
+        blurb="Predicts which epitopes induce interferon gamma.",
+        choices=PEPTIDE_CHOICES, fallback="inputs/safe_peptides.fasta",
+        runner=pipeline.run_ifnepitope,
+        result_rel="ifnepitope/ifnepitope_results.csv",
+        log_rel="ifnepitope/ifnepitope.log", next_step="13. Results",
+        # The only step whose length filter is a parameter: the tool cannot
+        # score a peptide shorter than the window it scans with.
+        min_len_param="window",
+        length_note="they are shorter than the scan window",
+        params=(
+            Param("job", "select", "Job type", 1,
+                  options=((1, "1: Predict"), (3, "3: Scan"))),
+            Param("host", "select", "Host", 1,
+                  options=((1, "Human"), (2, "Mouse"))),
+            Param("threshold", "slider", "Threshold", 0.5,
+                  minimum=0.0, maximum=1.0, step=0.05),
+            Param("window", "slider", "Window length (scan mode)", 8,
+                  minimum=8, maximum=20, step=1, shown_when=("job", (3,)),
+                  help="Scan mode slides a window of this length along each "
+                       "sequence. It also becomes the minimum length: "
+                       "anything shorter cannot be scored."),
+        ),
+        tally=("Prediction", "IFN-γ inducer",
+               "{n} of {total} epitopes induce IFN-γ.", "inducer_count"),
+    ),
+    # --- the two pages that run nothing --------------------------------------
+    Step(
+        key="results", label="13. Results", tool="Results",
+        blurb="Every tool's main results file, collected under one "
+              "consistent naming scheme.",
+        kind="view", next_step="14. Publication Figures",
+    ),
+    Step(
+        key="figures", label="14. Publication Figures", tool="Figures",
+        blurb="Ten figures over the whole pipeline, each sized and "
+              "downloadable on its own.",
+        kind="view",
+    ),
 )
-
-#: Steps 8-14 are Phase 4. They are absent rather than stubbed: a client that
-#: asks for one gets an honest 404 instead of a panel that cannot run.
 
 BY_KEY = {s.key: s for s in ALL}
 BY_LABEL = {s.label: s for s in ALL}
 
 #: The ones that actually run something.
 RUNNABLE = tuple(s for s in ALL if s.runner is not None)
+
+#: The five whose runners derive their own output directory and log file
+#: from the input file's parent. See prepare_input() and run_kwargs().
+RAGHAVA = ("algpred", "toxinpred", "il2pred", "il4pred", "ifnepitope")
 
 
 def by_key(key):
@@ -471,6 +643,69 @@ def resolve_input(step, project_dir, chosen=None):
     return project_dir / step.fallback if step.fallback else None
 
 
+# --- the input a runner is actually given --------------------------------------
+
+def effective_min_len(step, params=None):
+    """The minimum length to filter at, which for one step is a parameter.
+
+    IFNEpitope cannot score a peptide shorter than the window it scans with,
+    so its filter follows the slider rather than a constant. Every other
+    step's minimum is fixed by the tool.
+    """
+    if not step.min_len_param:
+        return step.min_len
+    value = (params or {}).get(step.min_len_param)
+    if value is not None:
+        return int(value)
+    param = next((p for p in step.params if p.name == step.min_len_param),
+                 None)
+    return int(param.default) if param is not None else step.min_len
+
+
+def filters_length(step):
+    """Does a run of this step filter its input by length first?"""
+    return bool(step.filter_input
+                and (step.min_len or step.max_len or step.min_len_param))
+
+
+def prepare_input(step, project_dir, chosen, params=None):
+    """The file the runner is actually given. Returns (path, kept, total).
+
+    `kept` and `total` are None when no filtering applies, which is how a
+    caller knows there is no count to report.
+
+    WHY THIS WRITES A FILE
+    ----------------------
+    Two reasons, and both are load-bearing.
+
+    **The tools' own limits.** IL4Pred 2.0 discards the entire file if one
+    peptide falls outside 9-22 aa; AlgPred needs 5 aa, ToxinPred 4,
+    IFNEpitope its scan window, NetMHCpan 8 and NetMHCIIpan 9. Streamlit
+    filtered into the step's folder before every run, and a run that skips
+    this does not fail -- it silently scores a different set of peptides, or
+    nothing at all.
+
+    **The output paths.** The five Raghava runners derive both their output
+    directory and their log file from the input file's *parent*. Handed
+    `<project>/inputs/safe_peptides.fasta` they write results into
+    `<project>/inputs/algpred/`; handed the filtered copy at
+    `<project>/algpred/input_filtered.fasta` they write them where the
+    registry says they are. The doubled folder in
+    `<project>/algpred/algpred/algpred_results.csv` is exactly this, and
+    every project anybody has run has it that way.
+
+    The filtered file is named `input_filtered.fasta`, which is
+    `fasta.filter_by_length`'s own default and therefore the name the
+    Streamlit app wrote too.
+    """
+    chosen = Path(chosen)
+    if not filters_length(step):
+        return chosen, None, None
+    return fasta.filter_by_length(chosen, folder(step, project_dir),
+                                  min_len=effective_min_len(step, params),
+                                  max_len=step.max_len)
+
+
 # --- parameters ---------------------------------------------------------------
 
 def defaults(step):
@@ -536,9 +771,10 @@ def gate_reason(step, project_dir, params=None, *, docker_ok=None,
         return (f"{chosen.name} is not in this project yet. Run an earlier "
                 "step to produce it, or choose another file.")
 
-    if step.filter_input and (step.min_len or step.max_len):
-        report = fasta.length_report(chosen, min_len=step.min_len,
-                                     max_len=step.max_len)
+    if filters_length(step):
+        report = fasta.length_report(
+            chosen, min_len=effective_min_len(step, params),
+            max_len=step.max_len)
         if not report.get("kept"):
             why = f" -- {step.length_note}" if step.length_note else ""
             return (f"None of the {report.get('total', 0)} sequences in "
@@ -624,6 +860,22 @@ def run_kwargs(step, project_dir, params, *, input_path=None):
             "threads": values["threads"],
             "sudo_password": values["sudo_password"] or None,
         })
+        return kwargs
+
+    if step.key in RAGHAVA:
+        # These five take neither an output directory nor a log file: their
+        # runners derive both from the input file's parent, which is why
+        # `prepare_input` writes the filtered copy into the step's folder.
+        # Passing either would be a TypeError.
+        kwargs.pop("log_file")
+        for name, param in ((p.name, p) for p in step.params):
+            # A parameter that does not apply is sent at its default, not at
+            # whatever the client last had on screen. IFNEpitope's window is
+            # the one case: in predict mode the tool ignores it, but it is
+            # also this step's minimum length, so a stale 20 from a visit to
+            # scan mode would filter peptides out of a predict run.
+            kwargs[name] = (values[name] if param.applies(values)
+                            else param.default)
         return kwargs
 
     kwargs["output_dir"] = work

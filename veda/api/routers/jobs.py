@@ -169,10 +169,16 @@ def step_detail(project: ProjectDep, step_key: str, jobs: JobsDep,
                                         input_path=chosen)
 
     report = None
-    if (step.filter_input and (step.min_len or step.max_len)
+    if (step_registry.filters_length(step)
             and chosen is not None and chosen.exists()):
-        report = fasta.length_report(chosen, min_len=step.min_len,
-                                     max_len=step.max_len)
+        # At the defaults, which is what the panel opens on. IFNEpitope's
+        # minimum follows its window slider, so the client asks again
+        # through /length when that moves.
+        report = fasta.length_report(
+            chosen,
+            min_len=step_registry.effective_min_len(
+                step, step_registry.defaults(step)),
+            max_len=step.max_len)
 
     detail = step.describe()
     detail.update({
@@ -271,12 +277,6 @@ def run_step(project: ProjectDep, step_key: str, jobs: JobsDep,
         # the constant and not settled on the next.
         raise HTTPException(422, detail=blocked)
 
-    try:
-        kwargs = step_registry.run_kwargs(step, directory, body.params,
-                                          input_path=chosen)
-    except ValueError as exc:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc))
-
     work = step_registry.folder(step, directory)
     if body.force:
         # Start Fresh. Only the step's own folder, and only on an explicit
@@ -301,6 +301,25 @@ def run_step(project: ProjectDep, step_key: str, jobs: JobsDep,
             shutil.rmtree(work)
     work.mkdir(parents=True, exist_ok=True)
 
+    # The filtered copy of the input is written *after* Start Fresh has
+    # emptied the folder and before the runner is handed a path, because it
+    # is written into that folder. Doing it earlier would delete it again.
+    # See steps.prepare_input for why a file has to be written at all.
+    try:
+        prepared, kept, total = step_registry.prepare_input(
+            step, directory, chosen, params)
+    except OSError as exc:
+        raise HTTPException(
+            status.HTTP_507_INSUFFICIENT_STORAGE,
+            detail=f"Could not write the filtered input into {work.name}: "
+                   f"{exc.strerror or exc}")
+
+    try:
+        kwargs = step_registry.run_kwargs(step, directory, body.params,
+                                          input_path=prepared)
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
     # `run_kwargs` puts stop_file in with the runner's arguments, because
     # that is where the runner wants it. `jobs.start` takes it as its own
     # keyword and re-injects it, so passing both is two values for one name.
@@ -315,7 +334,12 @@ def run_step(project: ProjectDep, step_key: str, jobs: JobsDep,
             stop_file=step_registry.stop_path(step, directory),
             project_dir=directory,
             record_as=step.key,
-            record_inputs={"input_file": str(chosen)},
+            # Both files, when they differ. `input_file` is what the tool
+            # was actually given, which is what the Streamlit app recorded;
+            # `source_file` is what the user picked, and without it a
+            # provenance entry naming `input_filtered.fasta` says nothing
+            # about which peptide set the run came from.
+            record_inputs=_recorded_inputs(chosen, prepared, kept, total),
             **kwargs)
     except JobConflict as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, detail=str(exc))
@@ -324,6 +348,58 @@ def run_step(project: ProjectDep, step_key: str, jobs: JobsDep,
                           step_registry.status_path(step, directory))
     state["gate_reason"] = None
     return state
+
+
+@router.get("/{step_key}/length", response_model=schemas.LengthFilter)
+def step_length(project: ProjectDep, step_key: str,
+                input: str | None = Query(None),
+                min_len: int | None = Query(None, ge=1, le=10_000),
+                max_len: int | None = Query(None, ge=1, le=10_000)):
+    """How many sequences this step's filter would keep, at this setting.
+
+    The badge the panel shows before a run. `min_len` and `max_len` override
+    the step's own, which is how IFNEpitope's window drives it: the client
+    moves the slider and asks again, rather than the server guessing which
+    mode the panel is in.
+
+    It counts a file the step already offers -- `resolve_input` refuses any
+    other path -- so this reads nothing the step would not read anyway.
+    """
+    step = _step_or_404(step_key)
+    directory = _project_dir(project)
+    try:
+        chosen = step_registry.resolve_input(step, directory, input)
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    if chosen is None or not chosen.exists():
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND,
+            detail=f"{step.label} has no input to measure yet.")
+    if not step_registry.filters_length(step):
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            detail=f"{step.label} does not filter its input by length.")
+
+    low = min_len if min_len is not None else step_registry.effective_min_len(
+        step, step_registry.defaults(step))
+    high = max_len if max_len is not None else step.max_len
+    if low is not None and high is not None and low > high:
+        raise HTTPException(
+            422, detail=f"A minimum of {low} and a maximum of {high} would "
+                        "keep nothing at all.")
+    report = fasta.length_report(chosen, min_len=low, max_len=high)
+    return schemas.LengthFilter(input_file=chosen.name, min_len=low,
+                                max_len=high, **report)
+
+
+def _recorded_inputs(chosen, prepared, kept, total):
+    """What the provenance entry says this run was given."""
+    record = {"input_file": str(prepared)}
+    if Path(prepared) != Path(chosen):
+        record["source_file"] = str(chosen)
+    if total is not None:
+        record.update({"sequences_kept": kept, "sequences_total": total})
+    return record
 
 
 @router.get("/{step_key}/state", response_model=schemas.JobState)

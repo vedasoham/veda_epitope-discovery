@@ -29,17 +29,21 @@ def write_fasta(path, records):
 
 # --- the catalogue ------------------------------------------------------------
 
-async def test_the_catalogue_lists_the_steps_this_build_can_run(client):
+async def test_the_catalogue_lists_all_fourteen_steps(client):
     body = (await client.get("/api/steps")).json()
     assert [s["key"] for s in body] == [
         "upload", "netmhcpan", "netmhciipan", "gibbscluster",
-        "deeploc2", "deeptmhmm", "vaxign_ml"]
+        "deeploc2", "deeptmhmm", "vaxign_ml",
+        "algpred", "toxinpred", "il2pred", "il4pred", "ifnepitope",
+        "results", "figures"]
 
 
-async def test_a_step_from_a_later_phase_is_a_404_not_an_empty_panel(client):
-    r = await client.get("/api/steps/algpred")
+async def test_a_step_that_does_not_exist_is_a_404_that_names_the_real_ones(
+        client):
+    r = await client.get("/api/steps/algpred2")
     assert r.status_code == 404
-    assert "This build has" in r.json()["detail"]
+    detail = r.json()["detail"]
+    assert "This build has" in detail and "algpred" in detail
 
 
 async def test_the_catalogue_carries_the_parameter_defaults(client):
@@ -476,3 +480,103 @@ async def test_the_upload_routes_are_not_swallowed_by_step_key(
         f"/api/projects/{created['id']}/steps/upload/options")).json()
     assert "candidates" in body
     assert "state" not in body
+
+
+# --- the length filter, before and during a run -------------------------------
+
+async def test_the_length_badge_follows_the_window_slider(
+        client, project_dir):
+    """IFNEpitope's minimum *is* its window, so the badge has to be asked
+    again when the slider moves rather than computed once at the default."""
+    created = await make_project(client, project_dir)
+    write_fasta(project_dir / "inputs/safe_peptides.fasta",
+                [("a", "ACDEFGHI"), ("b", "ACDEFGHIKLMNOP"),
+                 ("c", "ACDEFGHIKLMNOPQRST")])
+    base = f"/api/projects/{created['id']}/steps/ifnepitope/length"
+
+    at_default = (await client.get(base)).json()
+    assert (at_default["min_len"], at_default["kept"]) == (8, 3)
+
+    at_fifteen = (await client.get(base, params={"min_len": 15})).json()
+    assert (at_fifteen["min_len"], at_fifteen["kept"]) == (15, 1)
+    assert at_fifteen["too_short"] == 2
+    assert at_fifteen["input_file"] == "safe_peptides.fasta"
+
+
+async def test_the_badge_for_a_step_that_does_not_filter_says_so(
+        client, project_dir):
+    created = await make_project(client, project_dir)
+    write_fasta(project_dir / "master_proteins.fasta", [("p", "MKV" * 40)])
+    r = await client.get(
+        f"/api/projects/{created['id']}/steps/deeploc2/length")
+    assert r.status_code == 400
+    assert "does not filter" in r.json()["detail"]
+
+
+async def test_a_run_is_given_the_filtered_copy_not_the_users_file(
+        client, project_dir, fake_runner):
+    """Two things ride on this: IL4Pred discards a file with one
+    out-of-range peptide, and the Raghava runners derive their output
+    directory from the input's parent."""
+    seen = []
+    fake_runner("il4pred", lambda **kw: seen.append(kw) or True)
+    created = await make_project(client, project_dir)
+    write_fasta(project_dir / "inputs/safe_peptides.fasta",
+                [("ok", "ACDEFGHIKL"), ("protein", "MKV" * 40)])
+
+    r = await client.post(
+        f"/api/projects/{created['id']}/steps/il4pred/run", json={})
+    assert r.status_code == 202, r.text
+
+    given = seen[0]["fasta_file"]
+    assert given == project_dir / "il4pred" / "input_filtered.fasta"
+    assert "protein" not in given.read_text()
+    assert "output_dir" not in seen[0] and "log_file" not in seen[0]
+
+
+async def test_the_record_names_both_files_and_what_was_dropped(
+        client, project_dir, fake_runner):
+    """A provenance entry naming only `input_filtered.fasta` does not say
+    which peptide set the run came from."""
+    fake_runner("algpred", lambda **kw: True)
+    created = await make_project(client, project_dir)
+    write_fasta(project_dir / "inputs/vaxign_sb_peptides.fasta",
+                [("a", "ACDEFGHIKL"), ("b", "AC"), ("c", "ACDEF")])
+
+    r = await client.post(
+        f"/api/projects/{created['id']}/steps/algpred/run", json={})
+    assert r.status_code == 202, r.text
+
+    record = json.loads(
+        (project_dir / "project_data.json").read_text())["algpred"]
+    inputs = record["inputs"]
+    assert inputs["input_file"].endswith("algpred/input_filtered.fasta")
+    assert inputs["source_file"].endswith("inputs/vaxign_sb_peptides.fasta")
+    assert (inputs["sequences_kept"], inputs["sequences_total"]) == (2, 3)
+
+
+async def test_start_fresh_does_not_delete_the_input_it_just_wrote(
+        client, project_dir, fake_runner):
+    """Order of operations: the folder is emptied, *then* the filtered copy
+    is written into it. The other way round is a run with no input."""
+    seen = []
+    fake_runner("algpred", lambda **kw: seen.append(kw) or True)
+    created = await make_project(client, project_dir)
+    write_fasta(project_dir / "inputs/vaxign_sb_peptides.fasta",
+                [("a", "ACDEFGHIKL")])
+    stale = project_dir / "algpred" / "left_over.txt"
+    stale.parent.mkdir(parents=True)
+    stale.write_text("from an older run")
+
+    r = await client.post(
+        f"/api/projects/{created['id']}/steps/algpred/run",
+        json={"force": True})
+    assert r.status_code == 202, r.text
+    assert not stale.exists()
+    # Named explicitly: this file lives in the folder that was just emptied,
+    # so "it exists" is the whole assertion. Written before the rmtree, it
+    # would be gone; never written, the runner would get the user's own file.
+    prepared = project_dir / "algpred" / "input_filtered.fasta"
+    assert seen[0]["fasta_file"] == prepared
+    assert prepared.exists()
+    assert prepared.read_text() == ">a\nACDEFGHIKL\n"

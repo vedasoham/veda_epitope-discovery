@@ -345,6 +345,22 @@ class StepDetail(StepInfo):
     defaults: dict[str, Any] = {}
 
 
+class LengthFilter(BaseModel):
+    """What a step's length filter would keep, at a given setting.
+
+    Asked live, because two steps' badges move: IL4Pred's range is fixed but
+    worth seeing before a run that would otherwise be discarded whole, and
+    IFNEpitope's minimum *is* its window slider.
+    """
+    input_file: str
+    min_len: Optional[int] = None
+    max_len: Optional[int] = None
+    total: int
+    kept: int
+    too_short: int
+    too_long: int
+
+
 class UploadResponse(BaseModel):
     """Where an uploaded file landed."""
     name: str

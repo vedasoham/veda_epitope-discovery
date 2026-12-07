@@ -99,9 +99,20 @@ async def test_a_step_that_does_not_predict_binding_says_so(client, project_dir)
 async def test_an_unknown_step_is_a_404_that_lists_the_real_ones(
         client, project_dir):
     project = await make_project(client, project_dir)
-    r = await client.get(f"/api/projects/{project['id']}/steps/algpred/results")
+    r = await client.get(
+        f"/api/projects/{project['id']}/steps/algpred2/results")
     assert r.status_code == 404
     assert "This build has" in r.json()["detail"]
+
+
+async def test_a_raghava_step_has_no_binding_table_either(client, project_dir):
+    """Steps 8-12 run and produce a CSV, but not peptide/allele binding.
+    The viewer is for the two MHC steps and says so."""
+    project = await make_project(client, project_dir)
+    r = await client.get(
+        f"/api/projects/{project['id']}/steps/algpred/results")
+    assert r.status_code == 400
+    assert "8. AlgPred" in r.json()["detail"]
 
 
 async def test_a_step_that_has_not_run_says_run_it_first(client, project_dir):
