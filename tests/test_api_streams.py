@@ -281,3 +281,19 @@ def test_the_socket_carries_no_thresholds(app):
         with client.websocket_connect("/api/ws/resources") as ws:
             reading = ws.receive_json()
             assert not any("warn" in k or "hot" in k for k in reading)
+
+
+def test_the_socket_and_the_http_endpoint_send_the_same_shape(app):
+    """One transport, one shape.
+
+    The polling endpoint is the WebSocket's fallback, so a field that only
+    one of them sends is a field the client has to handle twice -- and the
+    one that showed up was `disk`, missing from the socket whenever no path
+    was asked for. Both go through ResourceSample now; this pins it.
+    """
+    with TestClient(app) as client:
+        polled = client.get("/api/system/resources").json()
+        with client.websocket_connect("/api/ws/resources?interval=0.5") as ws:
+            pushed = ws.receive_json()
+    assert set(pushed) == set(polled)
+    assert "disk" in pushed

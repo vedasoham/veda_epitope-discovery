@@ -69,6 +69,10 @@ def _flatten(reading):
         "vram_percent": vram_pct if gpu.get("present") else None,
         "gpu_name": gpu.get("name") if gpu.get("present") else None,
         "sampled_at": time.time(),
+        # Always present, null when there is nothing to report. A key that
+        # appears on one transport and not the other is a shape the client
+        # cannot type, and the client does type it.
+        "disk": None,
     }
     if disk:
         total = int((disk.get("total_gb") or 0) * GB)
@@ -132,7 +136,11 @@ async def resources_socket(websocket: WebSocket,
         while True:
             reading = await asyncio.to_thread(
                 telemetry.sample, path, SAMPLE_WINDOW)
-            await websocket.send_json(_flatten(reading))
+            # Through the same model the HTTP endpoint uses, so the two
+            # cannot drift: one of them is typed by FastAPI and the other
+            # would otherwise be whatever _flatten happened to return.
+            sample = schemas.ResourceSample(**_flatten(reading))
+            await websocket.send_json(sample.model_dump(mode="json"))
             await asyncio.sleep(interval)
     except (WebSocketDisconnect, asyncio.CancelledError):
         pass
