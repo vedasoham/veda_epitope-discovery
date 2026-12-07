@@ -513,6 +513,128 @@ class LogoGallery(BaseModel):
     images: list[LogoImage] = []
 
 
+class FilterSource(BaseModel):
+    source: str
+    path: str
+    present: bool
+
+
+class FilterRequest(BaseModel):
+    """A filter to preview or to build.
+
+    `binding_types` accepts either this API's level codes (`SB`) or the
+    labels the Streamlit page used ("Strong Binders"), because
+    `filtering.normalise_binding_types` already understood both and the
+    files on disk were written by a page that spoke the second.
+    """
+    sources: list[str] = Field(
+        ..., min_length=1,
+        description="Which MHC results to read: NetMHCpan, NetMHCIIpan, or "
+                    "both. Reading both is what makes a peptide "
+                    "'promiscuous across class I and class II' mean "
+                    "anything.")
+    binding_types: list[str] = Field(..., min_length=1)
+    use_promiscuity: bool = False
+    promiscuity_threshold: int = Field(1, ge=1, le=512)
+
+
+class FilterRung(BaseModel):
+    threshold: int
+    peptides: dict[str, int] = {}
+
+
+class FilterPreview(BaseModel):
+    """What a filter would select, without writing anything.
+
+    The ladder is the point: counts at every promiscuity threshold off a
+    single scan, so the threshold control can be labelled rather than
+    guessed at. Pressing Build overwrites six FASTA files that nine later
+    steps read, which is not a way to find out what a number does.
+    """
+    sources_read: list[str] = []
+    warnings: list[str] = []
+    n_peptides_scanned: int = 0
+    n_selected: int = 0
+    peptides: dict[str, int] = {}
+    ladder: list[FilterRung] = []
+
+
+class FilterResult(BaseModel):
+    """What a build wrote."""
+    sources_read: list[str] = []
+    warnings: list[str] = []
+    peptides: dict[str, int] = {}
+    proteins: dict[str, int] = {}
+    summary_csv: Optional[str] = None
+    written: dict[str, str] = {}
+
+
+class FilterSet(BaseModel):
+    path: str
+    present: bool
+    n_records: int = 0
+
+
+class FilterState(BaseModel):
+    """The sets on disk now, and the parameters that produced them.
+
+    `recorded` matters: six FASTA files whose filter nobody remembers are
+    six files nobody can defend in a methods section.
+    """
+    sources: list[FilterSource] = []
+    sets: dict[str, FilterSet] = {}
+    summary_csv: Optional[str] = None
+    recorded: Optional[dict[str, Any]] = None
+
+
+class FilterSummaryPage(BaseModel):
+    """A page of `inputs/mhc_filtered_summary.csv`, most promiscuous first.
+
+    Read in the order the CSV was written rather than re-sorted, so row 1 of
+    the page is row 1 of the file somebody downloaded.
+    """
+    total: int
+    offset: int
+    limit: int
+    columns: list[str] = []
+    rows: list[dict[str, Any]] = []
+
+
+class AntigenSummary(BaseModel):
+    """Vaxign-ML's verdict on the candidate proteins.
+
+    `source` is "results" or "none", so a zero that means "none were
+    protective" stays distinct from a zero that means "nothing was read".
+    """
+    n_candidates: int = 0
+    n_protective: int = 0
+    protective: list[str] = []
+    source: Literal["results", "none"] = "none"
+    note: Optional[str] = None
+
+
+class ExtractRequest(BaseModel):
+    protective: Optional[list[str]] = Field(
+        None,
+        description="The protective protein accessions. Omitted, they are "
+                    "read from the result file, so a client need not fetch "
+                    "the summary first.")
+
+
+class ExtractResult(BaseModel):
+    """What the SB shortlist extraction did.
+
+    `written: false` with a `note` is the normal answer when nothing
+    qualified. An empty shortlist file would be worse than none, because the
+    next step would run on it without complaint.
+    """
+    n_protective: int = 0
+    n_extracted: int = 0
+    path: str
+    written: bool = False
+    note: Optional[str] = None
+
+
 class AlleleSpecies(BaseModel):
     name: str
     count: int

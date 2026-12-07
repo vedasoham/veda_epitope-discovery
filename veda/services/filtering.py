@@ -205,10 +205,10 @@ def summary_frame(peptides, chosen, annotations=None):
         if chosen else set()
 
     rows = []
-    # Sorted, not set order: the sort below is stable, so peptides with the
-    # same binding-event count would otherwise come out in whatever order
-    # the set iterated -- which varies between processes, and made the same
-    # inputs produce a byte-different CSV every run.
+    # Sorted, not set order: set iteration order varies between processes,
+    # and that alone made the same inputs produce a byte-different CSV every
+    # run. It is necessary but not sufficient -- see the sort below, which
+    # has to be told to be stable before this ordering survives it.
     for seq in sorted(selected):
         alleles = peptides.get(seq, {level: set() for level in LEVELS})
         ann = annotations.get(seq, {})
@@ -238,9 +238,23 @@ def summary_frame(peptides, chosen, annotations=None):
         return frame
     # Most promiscuous first, counting only the binding events -- a peptide
     # that fails against three thousand alleles is not interesting.
+    #
+    # The tie-break on Peptide is load-bearing, and the reason is worth
+    # recording. Nearly every peptide here is a non-binder, so SB+WB is 0
+    # for about 1,650 of 1,815 rows: one enormous tie group. `sort_values`
+    # defaults to `kind="quicksort"`, which is not stable, and numpy's
+    # introsort changed its permutation of equal keys between 1.x and 2.x --
+    # so this same code, on the same input, with the same pandas, produced
+    # two different row orders under numpy 1.26 and numpy 2.2. Measured, not
+    # theorised: 1,768 of 1,815 rows moved, every value identical.
+    #
+    # Sorting on the peptide as a second key makes the order a property of
+    # the data rather than of the installed numpy. That matters because this
+    # CSV is the artefact somebody downloads and cites.
     order = frame["SB_Allele_Count"] + frame["WB_Allele_Count"]
     frame = frame.assign(_order=order).sort_values(
-        "_order", ascending=False).drop(columns=["_order"])
+        ["_order", "Peptide"], ascending=[False, True],
+        kind="mergesort").drop(columns=["_order"])
     frame.insert(0, "S.No.", range(1, 1 + len(frame)))
     return frame
 

@@ -34,7 +34,7 @@ Source commit: `6f13b78` (Phase 0 complete).
 | `veda/tmhmm_runner.py` | `src/backend/tmhmm_runner.py` | **nothing** |
 | `veda/services/uploads.py` | same path under `src/backend/` | **nothing** |
 | `veda/services/fasta.py` | same | **nothing** |
-| `veda/services/filtering.py` | same | **nothing** |
+| `veda/services/filtering.py` | same | one sort, see below |
 | `veda/services/tabular.py` | same | **nothing** |
 | `veda/services/mhc_runner.py` | same | **nothing** |
 | `veda/workers/` (12 files) | `src/backend/workers/` | `import config` and `from backend.…` repointed; `tmhmm_worker.py` and `tmhmm_local_worker.py` **byte-identical** |
@@ -60,6 +60,30 @@ later as a DeepTMHMM worker that will not start.
 **`workers/__init__.py`.** The old tree had none; `backend/workers/` was an
 implicit namespace package. Written here, with the note on why workers run in
 a process group of their own.
+
+**`filtering.summary_frame`'s sort.** Made stable, with the tie broken on
+the peptide. This is the one place where the port changed behaviour on
+purpose, and it was found by comparing output against a real Streamlit run
+rather than by reading the code.
+
+`inputs/mhc_filtered_summary.csv` is sorted most-promiscuous-first on
+SB+WB allele count. Nearly every peptide is a non-binder, so that key is 0
+for about 1,650 of 1,815 rows: one enormous tie group. `sort_values`
+defaults to `kind="quicksort"`, which is not stable, and numpy's introsort
+changed its permutation of equal keys between 1.x and 2.x — so the same
+code, on the same input, with the same pandas 2.3.3, produced two different
+row orders under numpy 1.26.4 and numpy 2.2.6. Measured: 1,768 of 1,815
+rows moved, every value in every column identical.
+
+`veda_git`'s commit `cbd55c1` ("Make the Step 5 summary CSV reproducible")
+fixed the half of this that was visible — set iteration order feeding the
+frame — and left the sort. The comment it added says the sort is stable; it
+is not.
+
+So the sort is now `sort_values(["_order", "Peptide"], ascending=[False,
+True], kind="mergesort")`, and the file is reproducible on either numpy.
+**The same bug is still in `veda_git`**, which is what this file exists to
+let somebody find.
 
 ### Not ported, deliberately
 
@@ -87,10 +111,10 @@ a port that also refactors cannot be verified as a port.
 
 ## Not yet ported
 
-`fasta`, `filtering`, `uploads`, `tabular`, `mhc_runner`, `figures`,
-`parsers`, `pipeline` and the eleven workers. They come with the steps that
-need them, in Phases 3 and 4. Porting them now would mean carrying untested
-code in this tree for two phases.
+`services/figures.py`, and nothing else. Phase 3 brought the rest over — see
+the table above. Figures come with the report builder in Phase 4; its MHC
+cutoffs are duplicated in `services/mhcsummary.py`, and both say where the
+numbers come from so the two cannot quietly disagree.
 
 ## Written here, not ported
 
@@ -99,7 +123,30 @@ code in this tree for two phases.
 | `veda/services/runstatus.py` | The `status.txt` protocol was implemented inline in `main.py`'s `worker_status()`. It is a contract, so it is now a module with tests. |
 | `veda/services/jobs.py` | Part II §23. Did not exist; Streamlit used bare threads and a status file. |
 | `veda/api/**` | The whole HTTP layer. |
+| `veda/steps.py` | What a step *is*, as data. Streamlit held a step's identity in three places: a `ToolStep` dataclass, a hand-written page per step, and per-page path rebuilding. Two clients are impossible that way. |
+| `veda/services/step1.py` | Step 1's page logic, which was inline in `main.py`. |
+| `veda/services/resultsdb.py` | The SQLite index over `netmhc_results.json`. Streamlit read the whole 26 MB file into a DataFrame per rerun. |
+| `veda/services/mhcsummary.py` | The counts above an MHC table, and which of three sources answered. |
+| `veda/services/gibbs.py` | Reading a GibbsCluster run: its solutions, its `.ds.out` tables, its logos. The parse here is *not* the one in `ui_logic.render_gibbs_results` — see below. |
+| `veda/services/mhcfilter.py` | The project-scoped half of `main.generate_mhc_filtered_sets`, plus a preview that writes nothing. |
+| `veda/services/vaxign.py` | `main._vaxign_extract_sb` and `_vaxign_summarise`, without the `st.` calls. |
+| `veda/services/alleles.py` | The allele tables, read from the installed tools. |
 | `web/**` | The React client. The Streamlit app had no client code to port: its markup was generated per rerun from Python, and the design tokens in `web/src/styles/theme.css` were lifted from the CSS strings `src/main.py` injected, not from a stylesheet. |
+
+## One Streamlit behaviour deliberately not reproduced
+
+`ui_logic.render_gibbs_results` parsed `.ds.out` by trying fourteen columns,
+then thirteen, and otherwise leaving pandas' integer headers in place. A real
+`.ds.out` row has **twenty-four** whitespace-separated fields: ten of them
+are literal labels printed in front of the value they name (`sS 2.615`,
+`bgG 2`), and the header line is not commented, so `comment="#"` does not
+remove it. Neither branch ever matched, so the page always showed
+`0 1 2 … 23` with the header line as its first row of data.
+
+`veda/services/gibbs.py` drops the label columns — a column whose header is
+also every one of its values — and exactly the documented fourteen are left.
+This is a display fix: no tool output changes, so run outputs still compare
+byte for byte.
 
 ## A divergence from the spec worth knowing
 
