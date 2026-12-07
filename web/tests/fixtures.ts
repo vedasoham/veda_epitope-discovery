@@ -1,6 +1,7 @@
 import type {
-  BrowseResponse, JobState, MhcSummary, ParamSpec, ProjectSummary,
-  ResourceSample, StepDetail,
+  BrowseResponse, FigureBundle, FigureExport, FigurePanel, JobState,
+  MhcSummary, ParamSpec, ProjectSummary, ResourceSample, ResultsSummary,
+  SafetySummary, StepDetail, ToolResultRow,
 } from "../src/lib/types";
 
 export function project(over: Partial<ProjectSummary> = {}): ProjectSummary {
@@ -141,4 +142,134 @@ export function mhcSummary(over: Partial<MhcSummary> = {}): MhcSummary {
     cutoffs: { strong: 0.5, weak: 2.0 },
     ...over,
   };
+}
+
+// --- step 13 and 14 ---------------------------------------------------------
+
+/** The export block, with the real numbers: 600 DPI is scale 6 at 100 base. */
+export function figureExport(over: Partial<FigureExport> = {}): FigureExport {
+  return {
+    dpi: 600, scale: 6, base_dpi: 100,
+    theme: "simple_white", font_family: "Arial",
+    formats: ["png", "svg", "html"],
+    palettes: {
+      // The first three of Pastel1 and the VEDA ramp's first three. Short
+      // on purpose: a two-bar figure drawn from two palettes that share a
+      // prefix produces identical markers, which is a test that passes
+      // whatever the code does.
+      pastel1: ["#fbb4ae", "#b3cde3", "#ccebc5"],
+      veda: ["#00796b", "#00acc1", "#ef8c20"],
+    },
+    ...over,
+  };
+}
+
+export function figurePanel(over: Partial<FigurePanel> = {}): FigurePanel {
+  const name = over.name ?? "fig1_peptide_statistics";
+  return {
+    slug: "fig1",
+    number: 1,
+    name,
+    category_field: "Category",
+    value_field: "Count",
+    orientation: "v",
+    sort_by: null,
+    filenames: {
+      png: `${name}_600dpi.png`,
+      svg: `${name}_600dpi.svg`,
+      html: `${name}.html`,
+    },
+    defaults: {
+      title: "Peptide Statistics: Uploaded vs Validated",
+      x_title: "Category", y_title: "Peptide Count",
+      font_size: 14, bar_width: 0.6, width: 800, height: 600,
+      x_grid: true, y_grid: true, label_position: "inside",
+      legend: false, broken_y: false, palette: "pastel1", colors: [],
+      max_bars: null,
+    },
+    records: [{ Category: "Uploaded", Count: 1857 },
+              { Category: "Validated", Count: 1815 }],
+    has_data: true,
+    saved: [],
+    ...over,
+  };
+}
+
+/** Three figures: two with data, one whose tool never ran. */
+export function figureBundle(over: Partial<FigureBundle> = {}): FigureBundle {
+  return {
+    counts: { Uploaded: 1857, Validated: 1815 },
+    alleles: ["DRB1_0101"],
+    export: figureExport(),
+    figures: [
+      figurePanel(),
+      figurePanel({
+        slug: "fig4", number: 4, name: "fig4_promiscuous_peptides",
+        orientation: "h", category_field: "Peptide", value_field: "Alleles",
+        records: [{ Peptide: "AQVSRAWNVL", Alleles: 7 },
+                  { Peptide: "KLMNPQRSTV", Alleles: 4 }],
+      }),
+      figurePanel({
+        slug: "fig9", number: 9, name: "fig9_il4_induction",
+        records: [], has_data: false,
+      }),
+    ],
+    ...over,
+  };
+}
+
+export function toolRow(over: Partial<ToolResultRow> = {}): ToolResultRow {
+  return {
+    step: 5, key: "deeploc2", tool: "DeepLoc 2.0", found: true,
+    rows: 412, source: "deeploc2/results.csv", size_kb: 88.4,
+    note: null, error: null, canonical: "05_deeploc2.csv", collected: false,
+    ...over,
+  };
+}
+
+export function resultsSummary(
+    over: Partial<ResultsSummary> = {}): ResultsSummary {
+  return {
+    n_tools: 11, n_found: 2, total_rows: 2227, total_kb: 2150.5,
+    rows: [toolRow(),
+           toolRow({ step: 6, key: "deeptmhmm", tool: "DeepTMHMM",
+                     rows: 1815, source: "deeptmhmm/result.json",
+                     canonical: "06_deeptmhmm.csv" }),
+           toolRow({ step: 9, key: "toxinpred", tool: "ToxinPred",
+                     found: false, rows: null, source: null, size_kb: null,
+                     note: "not run", canonical: "09_toxinpred.csv" })],
+    on_disk: null,
+    ...over,
+  };
+}
+
+export function safetySummary(
+    over: Partial<SafetySummary> = {}): SafetySummary {
+  return {
+    algpred: { present: true, total: 1815, safe: 1204,
+               path: "algpred/algpred/algpred_results.csv", error: null },
+    toxinpred: { present: true, total: 1815, safe: 1702,
+                 path: "toxinpred/toxinpred/toxinpred_results.csv",
+                 error: null },
+    both: 1142,
+    ready: true,
+    peptide_source: "inputs/vaxign_sb_peptides.fasta",
+    protein_source: "master_proteins.fasta",
+    existing: null,
+    ...over,
+  };
+}
+
+/**
+ * `1048575` as a pattern matching the digits however this machine groups
+ * them.
+ *
+ * `count()` uses `toLocaleString`, deliberately: on an en-IN machine
+ * 1048575 is "10,48,575", because Indian grouping is lakhs. A test
+ * asserting "1,048,575" passes in one timezone and fails in another, which
+ * is how a formatting convention turns into a flaky suite. See the comment
+ * at the top of `src/lib/format.ts`.
+ */
+export function digits(n: number) {
+  return new RegExp(String(n).split("").join("[,.\\s\u00a0\u202f]*"));
 }

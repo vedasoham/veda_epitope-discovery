@@ -16,15 +16,25 @@
  *
  * `kind === "mhc"` rather than a list of keys: the registry records what a
  * step is, and a third binding predictor should need nothing here.
+ *
+ * TWO OF THE FOURTEEN RUN NOTHING
+ * -------------------------------
+ * Steps 13 and 14 are `kind === "view"`: they read what the other twelve
+ * wrote. They get no run controls, and not as a cosmetic choice -- the
+ * server refuses a run on them with "It has no Run button", so a panel that
+ * offered one would be offering a refusal.
  */
 
 import { useCallback, useEffect, useState } from "react";
 
 import { AntigenPanel } from "../components/AntigenPanel";
+import { FiguresPanel } from "../components/FiguresPanel";
 import { FilterBuilder } from "../components/FilterBuilder";
 import { GibbsResults } from "../components/GibbsResults";
 import { LogDrawer } from "../components/LogDrawer";
 import { MhcResults } from "../components/MhcResults";
+import { ResultsPanel } from "../components/ResultsPanel";
+import { SafetyCard } from "../components/SafetyCard";
 import { StepRunner } from "../components/StepRunner";
 import { useJobState } from "../hooks/useJobState";
 import { ApiError, api } from "../lib/api";
@@ -115,6 +125,18 @@ export function Step({ projectId, stepKey, onProgressed }: {
     );
   }
 
+  // See the module docstring: a view page reads, it does not run.
+  if (detail.kind === "view") {
+    return (
+      <div style={{ display: "grid", gap: "1rem" }}>
+        <Card title={detail.label} note={detail.blurb}>
+          {detail.key === "results" && <ResultsPanel projectId={projectId} />}
+          {detail.key === "figures" && <FiguresPanel projectId={projectId} />}
+        </Card>
+      </div>
+    );
+  }
+
   const live = RUNNING.has(state?.status ?? "");
   const finished = (state?.status ?? detail.state.status) === "completed";
 
@@ -157,6 +179,18 @@ export function Step({ projectId, stepKey, onProgressed }: {
       {detail.key === "vaxign_ml" && (
         <Card title="Protective antigens">
           <AntigenPanel projectId={projectId} />
+        </Card>
+      )}
+
+      {/* Like the MHC filter, this belongs to the step that first needs its
+          output: steps 10, 11 and 12 all read `inputs/safe_peptides.fasta`,
+          and step 10 is where somebody discovers they have to build it. */}
+      {detail.key === "il2pred" && (
+        <Card title="Safe peptides: AlgPred ∩ ToxinPred"
+              note="The peptides both tools cleared. Shared by steps 10, 11
+                    and 12.">
+          <SafetyCard projectId={projectId}
+                      onBuilt={() => { void load(); onProgressed(); }} />
         </Card>
       )}
 

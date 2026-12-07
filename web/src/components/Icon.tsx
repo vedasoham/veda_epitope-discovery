@@ -71,6 +71,12 @@ export const Icons = {
   disk: make(<><ellipse cx="12" cy="6" rx="8" ry="3" /><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6" /></>),
   chevron: make(<><path d="m9 6 6 6-6 6" /></>),
   plus: make(<><path d="M12 5v14M5 12h14" /></>),
+  download: make(<><path d="M12 4v12" /><path d="m7 11 5 5 5-5" /><path d="M4 20h16" /></>),
+  palette: make(<><circle cx="12" cy="12" r="9" /><circle cx="9" cy="9.5" r="1.2" /><circle cx="15" cy="9.5" r="1.2" /><circle cx="9.5" cy="15" r="1.2" /></>),
+  columns: make(<><rect x="3" y="4" width="7" height="16" rx="1.5" /><rect x="14" y="4" width="7" height="16" rx="1.5" /></>),
+  single: make(<><rect x="4" y="4" width="16" height="16" rx="1.5" /></>),
+  close: make(<><path d="m6 6 12 12M18 6 6 18" /></>),
+  save: make(<><path d="M5 5h11l3 3v11H5Z" /><path d="M9 5v5h6V5" /><rect x="8" y="13" width="8" height="6" /></>),
 } as const;
 
 export type IconName = keyof typeof Icons;
