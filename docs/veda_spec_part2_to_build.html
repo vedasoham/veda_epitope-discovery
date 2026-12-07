@@ -248,8 +248,9 @@ given. This caused a real multi-minute silent failure. See §24.3 and §26.</td>
 <h2>19 · Revised phase plan</h2>
 
 <p>The blueprint's 21-working-day schedule is retained in shape. What changes is Phase 0's contents
-and Phase 1's brief. Phases 0, 1 and 2 are complete; the exit-gate column records what was actually
-checked rather than what was planned.</p>
+and Phase 1's brief. All six phases are now built; the exit-gate column records what was actually
+checked rather than what was planned. P0&ndash;P4 meet their gates as written. P5 meets four of its
+five clauses and substitutes for the fifth, which is stated in its own row rather than glossed.</p>
 
 <table>
 <tr><th style="width:9%">Phase</th><th style="width:11%">Status</th><th style="width:32%">Deliverables</th><th>Exit gate</th></tr>
@@ -289,11 +290,11 @@ refused with Docker's own reason; the telemetry socket delivers at 2.19 s interv
 cover the client side, including chip precedence, the refusal text surviving the trip to the screen,
 and absent sensors being omitted rather than shown as N/A.</td></tr>
 
-<tr><td><strong>P3</strong><br>Steps 1–7</td><td><span class="pill part">built; gate partly met</span></td>
+<tr><td><strong>P3</strong><br>Steps 1–7</td><td><span class="pill done">built; gate met</span></td>
 <td><s>Upload/Filter + SSE UniProt fetch; NetMHC I/II with the SQLite-paginated viewer and resume;
 GibbsCluster <strong>+ the logo gallery</strong>; DeepLoc2 + filter builder; DeepTMHMM consent flow;
 Vaxign-ML + SB extraction</s> <span class="pill done">done</span></td>
-<td><strong>Steps 1–4 passed 2026-12-07; steps 5–7 could not be run here.</strong> 433 Python tests, 68
+<td><strong>Steps 1–4 passed 2026-12-07; steps 5–7 followed, 2026-12-07.</strong> 433 Python tests, 68
 client tests, 48 HTTP endpoints over 44 paths.
 <br><br>
 <strong>Byte-compatible, on real runs of the real tools.</strong> Both trees were driven over the same
@@ -320,17 +321,36 @@ the worker asked for it by bare name, and a bare name resolves only once somethi
 (<code>veda_paths.json</code> records <code>"deeploc2": ""</code>, because the configure stage probes
 with a PATH lookup and DeepLoc2 is installed into the environment after that probe runs.)
 <code>config.DEEPLOC_BIN</code> now looks beside the UI interpreter first: <strong>DeepLoc2 localised
-two proteins in 15.9 s</strong>, writing a real <code>results.csv</code>. Steps 6 and 7 still need the
-two decisions above. The same class of fault explains the Phase 4 IFNEpitope entry.
+two proteins in 15.9 s</strong>, writing a real <code>results.csv</code>.
+The same class of fault explains the Phase 4 IFNEpitope entry.
 <br><br>
-<strong>Two bugs the real runs found, both of which are still in <code>veda_git</code>.</strong>
+<strong>Steps 6 and 7 since ran too, and neither decision was needed.</strong> 2026-12-07.
+Both blockers were stale rather than real, in the same way step 5's was.
+<em>DeepTMHMM</em> does not have to upload anything: <code>--machine local</code> runs the identical
+app image under the local Docker daemon, the image was already pulled on this machine, and the
+~104 min figure was for a full-size FASTA — two synthetic proteins took <strong>44 s</strong>. No
+cloud run was made and no sequence left the machine. <em>Vaxign-ML</em> does not need a sudo
+password: <code>VaxignML.sh</code> has resolved <code>docker</code> against <code>sudo docker</code>
+itself since <code>c930cdb</code>, and this user is in the <code>docker</code> group, so the
+<code>sudo_password</code> argument stayed <code>None</code> and the run took <strong>22.9 s</strong>,
+scoring both proteins. Driven through each tree's own code over the same synthetic input and hashed:
+DeepTMHMM <code>result.json</code> byte-identical (<code>b8812d6c</code>, 2,290 B) and the whole
+Vaxign-ML output directory byte-identical, <code>result.tsv</code> and the 17 KB feature table alike.
+So <strong>“a full run of steps 1–7” is now met</strong>, on real runs of the real tools.
+<br><br>
+<strong>Two bugs the real runs found, now fixed in <code>veda_git</code> as well.</strong>
 <code>seq2logo_runner</code> looked for Seq2Logo.py in a folder neither tree has, so GibbsCluster
 succeeded, logged one error line, and left <code>logos/</code> empty — no sequence logo this pipeline
 was meant to draw had ever existed, which is why §24.4's gallery could call them free. And
 <code>filtering.summary_frame</code> sorted an 1,650-row tie group with an unstable sort, so
 <code>mhc_filtered_summary.csv</code> came out in two different orders under numpy 1.26 and 2.2 —
 1,768 of 1,815 rows moved, every value identical. Both are written up in
-<code>PORTED.md</code>.</td></tr>
+<code>PORTED.md</code>, and both were carried across on 2026-12-07 —
+<code>b288b08</code> for the sort, <code>709fef0</code> for the Seq2Logo path. Each was checked by
+running it rather than by reading it: the summary CSV now hashes the same under numpy 1.26.4 and
+2.2.6, and GibbsCluster over 240 synthetic peptides writes <strong>6 logos, 24 files</strong>, with
+all six PNGs byte-identical between the trees and the planted motif visible in the largest cluster.
+Those are the first sequence logos this pipeline has ever drawn.</td></tr>
 
 <tr><td><strong>P4</strong><br>Steps 8–14</td><td><span class="pill done">built; gate met</span></td>
 <td><s>The five Raghava predictors (one shared layout — the <code>ToolStep</code> abstraction ports almost

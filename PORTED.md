@@ -89,8 +89,12 @@ is not.
 
 So the sort is now `sort_values(["_order", "Peptide"], ascending=[False,
 True], kind="mergesort")`, and the file is reproducible on either numpy.
-**The same bug is still in `veda_git`**, which is what this file exists to
-let somebody find.
+
+**Fixed in `veda_git` too**, 2026-12-07, commit `b288b08`. Checked by
+running `summary_frame` over a synthetic 1,815-row frame with a 1,650-row
+tie group under both interpreters on this machine: the CSV now hashes
+`b4c0b7ee` under numpy 1.26.4 and under numpy 2.2.6 alike, where the old
+single-key quicksort gave `d8de2431` and `a40750ab`.
 
 **`seq2logo_runner`'s path to Seq2Logo.** Found through
 `config.SEQ2LOGO_SCRIPT`, which is where every other tool in this family is
@@ -109,9 +113,15 @@ wrong, none at all, for every run in both trees. The gallery in Part II
 past run; they were not, and this is why.
 
 Found by running the real tool and looking at the folder, not by reading
-the code: the step passes either way. **The same bug is still in
-`veda_git`** (`src/backend/seq2logo_runner.py`, the same lines), and it is
-a four-line fix there too.
+the code: the step passes either way.
+
+**Fixed in `veda_git` too**, 2026-12-07, commit `709fef0`
+(`src/backend/seq2logo_runner.py`, the same lines). Checked by running it:
+GibbsCluster over 240 synthetic peptides with three planted motifs now
+writes 6 logos and 24 files into `logos/`, where that folder used to be
+left empty, and all six PNGs are byte-identical to this tree's. The logo
+for the largest cluster shows the planted motif, so these are the first
+sequence logos the pipeline has ever drawn.
 
 ### Not ported, deliberately
 
