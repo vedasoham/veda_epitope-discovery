@@ -143,7 +143,11 @@ blueprint does not mention — see §21.4.</td></tr>
 the blueprint had deferred to Phase 1.</td></tr>
 
 <tr><td>3.1</td><td><code>.gitignore</code> allowlist additions for <code>frontend/</code></td>
-<td>Correct, and add a scrubbing rule — see §27.3.</td></tr>
+<td><strong>Moot.</strong> The rebuild got its own repository (<code>veda-new/</code>), so there is nothing to
+add to the Streamlit tree's allowlist. That allowlist exists because that directory is a live
+research working directory with 19&nbsp;GB of runs and licensed tools sitting beside the source; the
+rebuild tree is a clean source tree with a plain denylist, and keeping research data out of it is a
+structural rule rather than a <code>.gitignore</code> rule. The scrubbing rule in §27.3 still applies.</td></tr>
 
 <tr><td>4</td><td>Extraction table, by line number</td>
 <td>Five of seven services exist. Re-anchored in §20.</td></tr>
@@ -244,7 +248,8 @@ given. This caused a real multi-minute silent failure. See §24.3 and §26.</td>
 <h2>19 · Revised phase plan</h2>
 
 <p>The blueprint's 21-working-day schedule is retained in shape. What changes is Phase 0's contents
-and Phase 1's brief.</p>
+and Phase 1's brief. Phases 0, 1 and 2 are complete; the exit-gate column records what was actually
+checked rather than what was planned.</p>
 
 <table>
 <tr><th style="width:9%">Phase</th><th style="width:11%">Status</th><th style="width:32%">Deliverables</th><th>Exit gate</th></tr>
@@ -263,18 +268,26 @@ into <code>main</code>, <code>dashboard</code>, <code>ui</code>, <code>widgets</
 <code>ui_logic</code>, checked against the syntax tree so a deferred import inside a function body is
 caught too.</td></tr>
 
-<tr><td><strong>P1</strong><br>FastAPI core</td><td><span class="pill no">not started</span></td>
-<td><code>src/api/app.py</code>, <code>deps.py</code>, Pydantic schemas, routers for system / fs / projects,
-<code>services/jobs.py</code> (<strong>reduced brief</strong> — §23), SSE log streaming, telemetry WebSocket</td>
-<td><code>/api/docs</code> loads; httpx integration tests create, rename, duplicate and export projects and
-stream live telemetry; a job started through <code>jobs.py</code> can be stopped and the tool actually dies.</td></tr>
+<tr><td><strong>P1</strong><br>FastAPI core</td><td><span class="pill done">complete</span></td>
+<td><s><code>veda/api/app.py</code>, <code>deps.py</code>, Pydantic schemas, routers for system / fs / projects,
+<code>services/jobs.py</code> (<strong>reduced brief</strong> — §23), SSE log streaming, telemetry WebSocket</s>
+<span class="pill done">done</span></td>
+<td><strong>Passed 2026-12-07.</strong> <code>/api/docs</code> loads over 24 endpoints; 93 tests, httpx against
+the ASGI app with the lifespan running. The stop test is the one that mattered: it spawns a worker
+that spawns a grandchild — the real shape, since NetMHCpan is a <code>tcsh</code> wrapper and Vaxign-ML a
+shell script running Docker — and reads <code>/proc/&lt;pid&gt;/stat</code> so a zombie is not mistaken for a
+live process. With the manager's signalling removed it fails; restored, it passes in 0.31 s.</td></tr>
 
-<tr><td><strong>P2</strong><br>React shell</td><td><span class="pill no">not started</span></td>
-<td>Vite + React + TS + Tailwind scaffold; the <strong>full</strong> token set (§21); Banner; Sidebar;
+<tr><td><strong>P2</strong><br>React shell</td><td><span class="pill done">complete</span></td>
+<td><s>Vite + React + TS + Tailwind scaffold; the <strong>full</strong> token set (§21); Banner; Sidebar;
 Tooltip/Glossary; Resource Monitor with per-metric thresholds; Directory Picker <em>including the
-bind-mount warning</em>; Home</td>
-<td>Home opens an existing project, relocates a missing one, browses drives with live disk bars,
-refuses a colon path with the real reason, and shows 2 s telemetry.</td></tr>
+bind-mount warning</em>; Home</s> <span class="pill done">done</span></td>
+<td><strong>Passed 2026-12-07.</strong> All five clauses checked against the running server: a project
+is created, opened (lock taken, and a second session is told it is held elsewhere), moved on disk,
+shown as missing, and relocated; <code>/fs/browse</code> returns live disk figures; a colon path is
+refused with Docker's own reason; the telemetry socket delivers at 2.19 s intervals. 28 vitest tests
+cover the client side, including chip precedence, the refusal text surviving the trip to the screen,
+and absent sensors being omitted rather than shown as N/A.</td></tr>
 
 <tr><td><strong>P3</strong><br>Steps 1–7</td><td><span class="pill no">not started</span></td>
 <td>Upload/Filter + SSE UniProt fetch; NetMHC I/II with the SQLite-paginated viewer and resume;
@@ -291,7 +304,7 @@ figure grid + slide-over customizer</td>
 600 DPI PNG/SVG/HTML, and save into <code>&lt;project&gt;/figures/</code>.</td></tr>
 
 <tr><td><strong>P5</strong><br>Cutover</td><td><span class="pill no">not started</span></td>
-<td>Build <code>frontend/dist/</code>; update <code>veda-ui.pip.txt</code>, <code>launcher.sh</code>, <code>verify.sh</code>,
+<td>Build <code>web/dist/</code>; update <code>veda-ui.pip.txt</code>, <code>launcher.sh</code>, <code>verify.sh</code>,
 <code>capture_screens.py</code>, <code>.gitignore</code>; remove Streamlit after sign-off</td>
 <td><code>./install.sh --only envs</code>, <code>./veda-doctor</code>, <code>veda launch</code> and <code>capture_screens.py</code> all pass
 on a clean test user with no Node.js installed.</td></tr>
@@ -304,10 +317,21 @@ steps 2–3 cleanly without it. And each extraction was independently testable a
 useful: the Streamlit app is 1,005 lines smaller and no worse, which is the property that made the
 work cheap to justify whether or not the rewrite ever happens.
 <br><br>
-<strong>Phase 1 starts here.</strong> Everything a request handler needs to call now exists and is
-tested; what is missing is the handler. Read §23 before writing <code>services/jobs.py</code> — its brief
-is smaller than the blueprint's, because <code>services/cancel.py</code> already solves the part the
-blueprint budgeted most of it for.</div>
+<strong>Where the rebuild lives.</strong> Phases 1 onward are in a tree of their own,
+<code>veda-new/</code>, a sibling of the Streamlit checkout and sharing no code with it at runtime: no
+symlink, no submodule, no import across the boundary. The pure modules Phase 0 produced were
+therefore <em>copied</em> over, and that copy is the migration rather than a shortcut around it.
+<code>veda-new/PORTED.md</code> records what came across, what changed in the port (imports, and nothing
+else), and what was written fresh.
+<br><br>
+This moves two paths this document had written as if the API would be built inside the Streamlit
+repo: <code>src/api/</code> is <code>veda/api/</code>, and <code>src/backend/services/jobs.py</code> is
+<code>veda/services/jobs.py</code>. Nothing else about either brief changed.
+<br><br>
+<strong>Phase 3 starts here.</strong> The backend the step panels call, and the frame they hang in,
+both exist and are tested. What is missing is the panels. Phase 2 deliberately left
+<code>App.tsx</code> holding a placeholder pane beside a sidebar that already reads real step state off
+disk — so a step panel is a new component and a route, not a restructuring.</div>
 
 <h2>20 · Phase 0, as it was finished</h2>
 
@@ -416,7 +440,7 @@ already invalidate. The first request handler that writes into a project folder 
 <em>change</em> in the move, and gives the token names to use.</p>
 
 <h3>21.1 Token naming</h3>
-<pre><code>/* frontend/src/styles/theme.css */
+<pre><code>/* web/src/styles/theme.css */
 :root{
   /* brand */
   --veda-cyan:#00acc1;  --veda-teal:#00796b;  --veda-mid:#26a69a;  --veda-soft:#4db6ac;
@@ -537,7 +561,7 @@ race is gone.</td></tr>
 </table>
 
 <h4>Revised interface</h4>
-<pre><code># src/backend/services/jobs.py
+<pre><code># veda/services/jobs.py
 @dataclass
 class JobHandle:
     job_id: str; project_id: str; step_key: str
@@ -790,11 +814,17 @@ like a journal's figures. <strong>Recommendation: Option A</strong> (keep pastel
 one-click "VEDA palette" preset in the customizer — it preserves every figure already in draft and
 still offers the unified look.</p>
 
-<h3>28.3 <code>frontend/dist/</code>: tracked or released?</h3>
+<h3>28.3 <code>web/dist/</code>: tracked or released?</h3>
 <p>The blueprint's Option A (track the built bundle, so <code>git clone</code> + <code>install.sh</code> needs no Node) vs
 Option B (ignore it; <code>install.sh</code> fetches a release tarball). <strong>Recommendation: Option A</strong> for a lab
 tool installed from a clone — it keeps the zero-Node guarantee literal and survives having no
 network at install time. Revisit if the bundle churns.</p>
+<p><strong>Open, and currently ignored.</strong> Phase 2 put <code>web/dist/</code> in
+<code>.gitignore</code> because the bundle churns on every commit while the client is being written, and a
+tracked bundle would make every frontend diff unreadable. That is a development decision, not an
+answer to this question: the zero-Node guarantee is a <em>Phase 5</em> deliverable, and the right
+moment to start tracking a built bundle — or to switch to Option B — is when the cutover is being
+packaged. Until then the installer cannot assume <code>dist/</code> is in the clone.</p>
 
 <h3>28.4 Steps 2 and 3: fold into the shared layout?</h3>
 <p>They are ~200 lines of near-duplicate kept separate because their status protocol carries progress.
