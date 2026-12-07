@@ -8,7 +8,9 @@ pnpm-debug.log*
 lerna-debug.log*
 
 node_modules
-dist
+# dist is NOT ignored: the built client is tracked, so that a clone plus
+# ./install.sh needs no Node.js. See the long note in ../.gitignore and
+# CUTOVER.md (decision 28.3). This line was Vite's default.
 dist-ssr
 *.local
 

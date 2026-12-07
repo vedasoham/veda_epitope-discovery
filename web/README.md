@@ -26,6 +26,16 @@ npm run build        # typecheck, then a production bundle into dist/
 npm run lint         # oxlint
 ```
 
+`dist/` is **tracked in git**, so that installing VEDA from a clone needs no
+Node.js (decision 28.3, closed in Phase 5 — see `../CUTOVER.md`). It is not
+rebuilt automatically, and a stale bundle is a page that disagrees with the
+source while every test passes. Rebuild and commit it when the client
+changes in a way somebody is meant to see:
+
+```bash
+npm run build && git add dist
+```
+
 ## Layout
 
 | Path | What is in it |

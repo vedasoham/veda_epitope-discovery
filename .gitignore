@@ -32,7 +32,10 @@ env/
 *.egg-info/
 .eggs/
 build/
-dist/
+# A Python sdist/wheel build at the repository root. Anchored with a leading
+# slash on purpose: the unanchored `dist/` this used to be also matched
+# web/dist, which is now tracked -- see below.
+/dist/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
@@ -52,10 +55,31 @@ playwright-report/
 test-results/
 .eslintcache
 
-# Built frontend. The API serves it in production; it is reproducible from
-# source, so it is not checked in.
-web/dist/
+# The built frontend IS tracked. This is decision 28.3, closed in Phase 5
+# in favour of the blueprint's Option A.
+#
+# The reason is the install story, not the build story: VEDA is installed
+# from a clone by `./install.sh` on a lab machine that has conda
+# environments and licensed tool payloads to sort out and no business also
+# needing Node.js, npm and a network at that moment. A tracked bundle keeps
+# the zero-Node guarantee literal. The alternative (Option B -- the
+# installer fetches a release tarball) needs a release process and a working
+# network at install time, and gives nothing back.
+#
+# What it costs, stated plainly: ~2.3 MB of minified JS per rebuild, and
+# minified JS does not delta-compress. So the bundle is rebuilt and
+# committed deliberately -- at a release, or when the client changes in a
+# way somebody is meant to see -- and NOT on every frontend commit. During
+# Phases 2-4 it was ignored for exactly that reason, which was a development
+# decision rather than an answer to the question.
+#
+# `veda-doctor` checks that index.html's assets are all present, because a
+# half-committed bundle is a blank page with a 404 in the console and
+# nothing at all in a terminal. tests/test_cutover.py checks the same thing
+# without a browser.
 web/build/
+web/dist/*.map
+web/dist/**/*.map
 
 # --- Local configuration and secrets ---------------------------------------
 .env
