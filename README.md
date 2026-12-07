@@ -10,19 +10,42 @@ deliberate and is the point of starting again rather than migrating in place.
 
 ## Status
 
-Nothing is built here yet. `docs/` holds the specification the build works
-from; the first implementation commit has not been made.
+All fourteen steps are built. Phases 0 through 4 passed their gates; Phase 5
+— the cutover — is built and waiting on sign-off, which is not a build step.
 
-**Phase 0 is complete, and it happened in the Streamlit tree, not this one.**
-That was deliberate: Phase 0 is the extraction of logic out from behind
-Streamlit calls into pure services, and each piece is independently useful
-there whether or not this rebuild ever lands. What it leaves behind is the
-thing this tree calls — `backend/services/`, 2,587 lines, no Streamlit import
-anywhere in it, 458 tests. Part II §20 records what each extraction decided;
-three of those decisions are inherited here.
+| | |
+|---|---|
+| Server | `veda/`, FastAPI, 58 endpoints over 53 paths |
+| Client | `web/`, React + TypeScript + Vite, built into `web/dist/` |
+| Tests | 665 Python, 125 client |
+| Packaging | `installer/`, `tools/capture_screens.py`, `CUTOVER.md` |
 
-Phase 1 — the FastAPI core — is the first phase whose code belongs in this
-directory.
+**Phase 0 happened in the Streamlit tree, not this one.** That was
+deliberate: Phase 0 is the extraction of logic out from behind Streamlit
+calls into pure services, and each piece is independently useful there
+whether or not this rebuild ever lands. Part II §20 records what each
+extraction decided; three of those decisions are inherited here.
+
+## Running it
+
+```bash
+.venv/bin/python -m uvicorn --factory veda.api.app:create_app \
+    --host 127.0.0.1 --port 8611          # the API, and the built client at /
+cd web && npm run dev                      # or the Vite dev server, proxying /api
+
+.venv/bin/python -m pytest -q              # the server's tests
+cd web && npm test                         # the client's
+```
+
+An installed copy is started by the launcher instead (`veda`), which is the
+only thing that gets the environment right: see `installer/lib/launcher.sh`
+and `veda/config.py:tool_env`.
+
+## Cutting over from Streamlit
+
+**`CUTOVER.md`** — the file manifest, the order of operations, the two things
+the code cannot do for you, and a plain account of what the exit gate did and
+did not prove.
 
 ## The specification
 

@@ -313,6 +313,16 @@ needs either consent to upload sequences to BioLib or ~104 min of local Docker; 
 sudo password. Each of the three needs a decision that is not mine to make, so the gate's phrase
 “a full run of steps 1–7” is <strong>not</strong> met and is not claimed.
 <br><br>
+<strong>Step 5 since ran — the reason it had not was mine.</strong> Corrected in Phase 5.
+<code>deeploc2</code> <em>is</em> installed, at <code>$VEDA_HOME/mamba/envs/veda-ui/bin/deeploc2</code>;
+the worker asked for it by bare name, and a bare name resolves only once something has put
+<code>veda-ui/bin</code> on PATH — which the launcher does and a development server does not.
+(<code>veda_paths.json</code> records <code>"deeploc2": ""</code>, because the configure stage probes
+with a PATH lookup and DeepLoc2 is installed into the environment after that probe runs.)
+<code>config.DEEPLOC_BIN</code> now looks beside the UI interpreter first: <strong>DeepLoc2 localised
+two proteins in 15.9 s</strong>, writing a real <code>results.csv</code>. Steps 6 and 7 still need the
+two decisions above. The same class of fault explains the Phase 4 IFNEpitope entry.
+<br><br>
 <strong>Two bugs the real runs found, both of which are still in <code>veda_git</code>.</strong>
 <code>seq2logo_runner</code> looked for Seq2Logo.py in a folder neither tree has, so GibbsCluster
 succeeded, logged one error line, and left <code>logos/</code> empty — no sequence logo this pipeline
@@ -364,11 +374,65 @@ pair 5.8/6.9/12.2 under deuteranopia, protanopia and tritanopia against Pastel1'
 a smallest luminance step of 0.035 against 0.008. §28.6: every threshold carried over unchanged,
 with the open research question named in a comment rather than silently decided.</td></tr>
 
-<tr><td><strong>P5</strong><br>Cutover</td><td><span class="pill no">not started</span></td>
-<td>Build <code>web/dist/</code>; update <code>veda-ui.pip.txt</code>, <code>launcher.sh</code>, <code>verify.sh</code>,
-<code>capture_screens.py</code>, <code>.gitignore</code>; remove Streamlit after sign-off</td>
+<tr><td><strong>P5</strong><br>Cutover</td><td><span class="pill part">built; gate met by substitute, one clause not provable here</span></td>
+<td>Build <code>web/dist/</code> <span class="pill done">done</span>; update <code>veda-ui.pip.txt</code>,
+<code>launcher.sh</code>, <code>verify.sh</code>, <code>capture_screens.py</code>, <code>.gitignore</code>
+<span class="pill done">done</span>; remove Streamlit after sign-off
+<span class="pill no">not mine — see CUTOVER.md</span></td>
 <td><code>./install.sh --only envs</code>, <code>./veda-doctor</code>, <code>veda launch</code> and <code>capture_screens.py</code> all pass
-on a clean test user with no Node.js installed.</td></tr>
+on a clean test user with no Node.js installed.
+<br><br>
+<strong>2026-12-07. Nothing was applied to the Streamlit tree</strong> — removing Streamlit is a
+sign-off, not a build step. Four files replace their counterparts outright
+(<code>installer/envs/veda-ui.pip.txt</code>, <code>installer/envs/veda-ui.yml</code>,
+<code>installer/lib/launcher.sh</code>, <code>tools/capture_screens.py</code>) and six more are edits in
+<code>installer/cutover.patch</code>, which <code>git apply --check</code>s cleanly against the live tree.
+The load-bearing edit is <code>preflight.sh</code>: unpatched, <code>./install.sh</code> stops with
+“src/config.py not found”. Procedure, manifest and limits: <code>CUTOVER.md</code>.
+<br><br>
+<strong>No clean test user.</strong> That needs <code>useradd</code> and sudo on somebody else's
+workstation. The gate was run against a <em>shadow install</em> instead: its own <code>VEDA_HOME</code>,
+the four specialist environments symlinked read-only, and a <strong>new</strong> <code>veda-ui</code> built
+from the pinned list. Everything the cutover changes is real in that run; what is shared is what
+the cutover does not touch. Stated here rather than glossed, because it is the one clause of five
+that is not met as written.
+<br><br>
+<strong>The environment.</strong> <code>./install.sh --only envs</code> was not run — it had been
+declined earlier, and a full <code>veda-ui</code> rebuild pulls torch and transformers. Substitute: the
+pinned set installed into a fresh environment on the <em>target interpreter</em> (python 3.10.22, the
+one the installer builds), with numpy 1.26.4, pandas 2.3.3 and biopython 1.88 from the real
+<code>veda-ui</code>. <strong>All 665 Python tests pass there</strong> — the first time the suite has run on the
+numpy the product ships (the development virtualenv has 2.2.6).
+<br><br>
+<strong>The doctor.</strong> The real <code>./veda-doctor</code>, patched, against this tree as the
+application: 29 passed, 0 failed, 1 unavailable. All five Raghava-lab predictors, NetMHCpan,
+NetMHCIIpan, GibbsCluster and Seq2Logo ran real predictions on real fixtures, and two checks are
+new — “API imports” (58 endpoints over 53 paths, read off <code>app.openapi()</code>, because an
+included router has no <code>.path</code> and walking <code>app.routes</code> counts 4 of 53) and “web client”
+(every asset <code>index.html</code> names is on disk).
+<br><br>
+<strong>The launcher.</strong> Generated by the patched installer stage and run:
+<code>VEDA_PORT=8599 VEDA_OPEN=0 veda-next</code> serves the client at <code>/</code> and the API at
+<code>/api</code>. Every scrub carried across — <code>unset</code> of all 24 <code>VEDA_SCRUB_VARS</code>,
+<code>PYTHONNOUSERSITE=1</code>, the filtered PATH and LD_LIBRARY_PATH, C.UTF-8, TMPDIR, TORCH_HOME,
+HF_HOME — and 14 tests assert that on the <em>generated</em> file rather than on the generator.
+<br><br>
+<strong>The screenshots.</strong> <code>capture_screens.py</code>, rewritten for an SPA with no router:
+17 images — the project list, the new-project panel, all fourteen step pages and the figure
+customizer — driven through Chrome over the DevTools Protocol against the real lab project, read in
+place through symlinks. It releases the project's lock on the way out, which the Streamlit version
+did by deleting the lock file.
+<br><br>
+<strong>Two corrections and one new bug.</strong> Phase 4's “IFNEpitope's model will not load” was
+<em>wrong</em>: the environment is pinned to scikit-learn 1.2.2 for exactly that reason, and the run
+had imported 1.7.2 out of <code>~/.local</code>, which precedes an environment's own site-packages on
+<code>sys.path</code>. Phase 3's “deeploc2 is not on this machine's PATH” was wrong in the same way.
+Both were artefacts of a development server started without the launcher; both are now fixed in
+the code rather than in the environment (<code>config.tool_env</code>, <code>config.DEEPLOC_BIN</code>), and
+both tools run: 3 predictions in 0.73 s, 2 localisations in 15.9 s. The new bug was found by
+looking at a screenshot: the figure grid gave two columns from about 850 px of width while a
+figure is 800 px wide, so the right-hand edge of all ten — axis title, last category label — was
+cut off at every window size anybody uses. Two columns now need room for two whole figures.</td></tr>
 </table>
 
 <div class="note"><strong>Sequencing, as it turned out.</strong> Phase 0's three remaining items were
@@ -880,12 +944,19 @@ still offers the unified look.</p>
 Option B (ignore it; <code>install.sh</code> fetches a release tarball). <strong>Recommendation: Option A</strong> for a lab
 tool installed from a clone — it keeps the zero-Node guarantee literal and survives having no
 network at install time. Revisit if the bundle churns.</p>
-<p><strong>Open, and currently ignored.</strong> Phase 2 put <code>web/dist/</code> in
-<code>.gitignore</code> because the bundle churns on every commit while the client is being written, and a
-tracked bundle would make every frontend diff unreadable. That is a development decision, not an
-answer to this question: the zero-Node guarantee is a <em>Phase 5</em> deliverable, and the right
-moment to start tracking a built bundle — or to switch to Option B — is when the cutover is being
-packaged. Until then the installer cannot assume <code>dist/</code> is in the clone.</p>
+<p><strong>Closed in Phase 5: Option A. <code>web/dist/</code> is tracked.</strong> Phase 2 had put it in
+<code>.gitignore</code> because the bundle churns on every commit while the client is being written —
+a development decision rather than an answer, and the cutover is the moment the question comes due.
+The reason is the install story, not the build story: VEDA is installed from a clone by
+<code>./install.sh</code> on a machine that already has conda environments, multi-gigabyte model
+caches and licence-gated tool payloads to sort out, and has no business also needing Node.js, npm
+and a network at that moment. Option B needs a release process and a working network, and gives
+nothing back. The cost, stated plainly: ~2.3 MB of minified JS per rebuild, which git cannot
+delta-compress — so the bundle is committed <em>deliberately</em>, at a release or when the client
+changes in a way somebody is meant to see, not on every frontend commit. The one failure tracking a
+build product adds is a half-committed bundle whose <code>index.html</code> names assets that are not
+there: a blank page with a 404 in the console and nothing in a terminal. It is checked in two
+places — <code>veda-doctor</code>'s “web client” check and <code>tests/test_cutover.py</code>.</p>
 
 <h3>28.4 Steps 2 and 3: fold into the shared layout?</h3>
 <p>They are ~200 lines of near-duplicate kept separate because their status protocol carries progress.

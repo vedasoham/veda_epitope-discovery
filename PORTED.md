@@ -144,15 +144,15 @@ on a three-peptide one to find out which:
 | ToxinPred 2.0 | fails | no output file, nothing in the log past its banner |
 | IL2Pred | works | a correct one-row result in 0.55 s |
 | IL4Pred | works | likewise |
-| IFNEpitope | fails | and fails at three too — see below |
+| IFNEpitope | works | 3 of 3 in 0.73 s — see the correction below |
 
 `Step.min_sequences` is 2 for the first two and unset for the rest, so the
 gate refuses exactly the runs that cannot succeed. A guard over all five, as
 the open item was written, would have refused two runs that work.
 
-**IFNEpitope cannot run on this machine at all, for an unrelated reason.**
-Its pickled random forest was written by a scikit-learn older than 1.3 and
-the installed one refuses to load it:
+**Correction, Phase 5: the IFNEpitope failure above was mine, not the
+tool's.** Phase 4 recorded that IFNEpitope could not run on this machine in
+either tree, having seen
 
 ```
 node array from the pickle has an incompatible dtype:
@@ -160,14 +160,42 @@ node array from the pickle has an incompatible dtype:
 - got     : [... ('weighted_n_node_samples', '<f8')]
 ```
 
-`missing_go_to_left` is the field scikit-learn 1.3 added to its tree nodes.
-This has nothing to do with VEDA's code and affects **both trees equally** —
-the same `IFNEPITOPE_PYTHON` environment runs the tool for each. The lab
-project on this machine has IFNEpitope results from before the environment
-moved, so this is a regression in the installed environment rather than
-something that never worked. It needs either the tool's models regenerated
-or its env pinned below scikit-learn 1.3, which is a decision about the
-installed tools, not about this code.
+and read it as the bundled forests predating scikit-learn 1.3.
+`missing_go_to_left` *is* the field 1.3 added, so the error was diagnosed
+correctly and attributed wrongly.
+
+`installer/envs/veda-ifn.yml` pins `scikit-learn=1.2.*` precisely so those
+forests load, and the installed environment has 1.2.2. The run imported
+1.7.2, out of `~/.local/lib/python3.10/site-packages` — which comes *before*
+an environment's own site-packages on `sys.path`, and holds 659 packages
+here:
+
+```
+$ $VEDA_HOME/mamba/envs/veda-ifn/bin/python -c "import sklearn; ..."
+1.7.2   ~/.local/lib/python3.10/site-packages/sklearn/__init__.py
+$ PYTHONNOUSERSITE=1 ...same command
+1.2.2   .../envs/veda-ifn/lib/python3.10/site-packages/sklearn/__init__.py
+```
+
+The launcher exports `PYTHONNOUSERSITE=1` for the whole process tree, so an
+installed VEDA never had this fault. A development server started by hand
+does, and that is where the run was made. Nothing needs regenerating and
+nothing is broken in either tree as installed.
+
+What *was* missing from this code: every tool subprocess inherited whatever
+environment the server was started in. `config.tool_env()` now builds one —
+`PYTHONNOUSERSITE=1`, the launcher's whole `VEDA_SCRUB_VARS` list, and the
+interpreter's own `bin/` first on PATH — and eleven spawn sites use it, with
+`tests/test_tool_env.py` asserting on the syntax tree that each passes
+`env=`. IFNEpitope then predicts 3 of 3 in 0.73 s with no launcher involved.
+
+The same shape of fault explains Phase 3's other open item. Step 5 was
+recorded as "could not be run here: deeploc2 is not on this machine's PATH".
+It is installed, at `$VEDA_HOME/mamba/envs/veda-ui/bin/deeploc2`; the worker
+asked for it by bare name, which resolves only once something has put
+`veda-ui/bin` on PATH — the launcher does, a development server does not.
+`config.DEEPLOC_BIN` now looks beside the UI interpreter first, and DeepLoc2
+localised two proteins in 15.9 s.
 
 Nothing else was touched. No logic was rewritten during the copy, on purpose:
 a port that also refactors cannot be verified as a port.
