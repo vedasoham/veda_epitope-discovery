@@ -7,6 +7,8 @@ would have happened next had the colon been quoted away -- the mount is
 readable only by its owner, and dockerd is root.
 """
 
+from pathlib import Path
+
 import pytest
 
 from backend.services import bindmount
@@ -78,10 +80,17 @@ def test_a_plain_local_folder_is_fine(mounts):
     assert bindmount.usable_by_docker(path, proc_mounts=table) is True
 
 
-def test_the_folder_this_project_moved_to_is_fine():
-    """The real fix, against this machine's real mount table."""
-    assert bindmount.usable_by_docker(
-        "/home/jrf-1/Desktop/jrf/arpita/veda_git/data") is True
+def test_this_checkout_is_somewhere_a_container_can_be_given():
+    """The real fix, against the running machine's real mount table.
+
+    Asks about wherever this checkout actually sits, rather than about the
+    one absolute path it was written on. The property worth holding is that
+    a working copy is mountable, and a failure here is worth seeing: it
+    means Vaxign-ML and local DeepTMHMM cannot run from this clone either.
+    """
+    here = Path(__file__).resolve().parent.parent
+    problem = bindmount.docker_problem(str(here))
+    assert problem is None, problem
 
 
 # --- picking the right mount ------------------------------------------------
