@@ -17,7 +17,7 @@ All fourteen steps are built. Phases 0 through 4 passed their gates; Phase 5
 |---|---|
 | Server | `veda/`, FastAPI, 58 endpoints over 53 paths |
 | Client | `web/`, React + TypeScript + Vite, built into `web/dist/` |
-| Tests | 665 Python, 125 client |
+| Tests | 676 Python, 125 client |
 | Packaging | `installer/`, `tools/capture_screens.py`, `CUTOVER.md` |
 
 **Phase 0 happened in the Streamlit tree, not this one.** That was
