@@ -1,0 +1,101 @@
+# VEDA (rebuild) -- what stays out of the repository
+#
+# NOTE ON STYLE, because the old tree does the opposite.
+#
+# The Streamlit tree's .gitignore is an ALLOWLIST: it ignores everything and
+# names each file to include. It had to be. That directory is a live research
+# working directory -- 19 GB of completed runs, in-progress output, raw
+# proteomics workbooks and 1.7 GB of licensed third-party tools all sit beside
+# the source, and a denylist there missed whole directories nobody thought of.
+#
+# This tree is different BY CONSTRUCTION: it is a clean source tree and
+# research data never enters it. That is a structural rule, not a gitignore
+# rule, and it is the thing to protect:
+#
+#   * Run outputs, datasets and result workbooks live OUTSIDE this directory.
+#     The API is handed a path to them; it does not host them.
+#   * Third-party tools (NetMHCpan, NetMHCIIpan, Vaxign-ML, DeepTMHMM, ...)
+#     are fetched by the installer. Several are licensed to an individual and
+#     are not redistributable. They are never committed, here or anywhere.
+#
+# If this tree ever starts accumulating data, the right fix is to move the
+# data out, not to add a line below.
+
+# --- Python / FastAPI ------------------------------------------------------
+__pycache__/
+*.py[cod]
+*$py.class
+.Python
+.venv/
+venv/
+env/
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+coverage.xml
+
+# --- Node / React ----------------------------------------------------------
+node_modules/
+.pnpm-store/
+*.tsbuildinfo
+.vite/
+.turbo/
+.next/
+coverage/
+playwright-report/
+test-results/
+.eslintcache
+
+# Built frontend. The API serves it in production; it is reproducible from
+# source, so it is not checked in.
+web/dist/
+web/build/
+
+# --- Local configuration and secrets ---------------------------------------
+.env
+.env.*
+!.env.example
+*.local
+secrets.*
+veda_paths.json
+
+# A mirror URL can embed a token or name private infrastructure.
+mirror.conf
+
+# --- Runtime state ---------------------------------------------------------
+# Job state, logs and the SQLite index are per-machine and are rebuilt.
+logs/
+*.log
+*.sqlite
+*.sqlite3
+*.db
+jobs/
+.veda/
+
+# --- Research data: must not be here in the first place --------------------
+# These lines are a backstop, not permission. See the note at the top.
+data/
+runs_done/
+projects/
+*.xlsx
+*.xls
+*.docx
+*.fasta
+*.fa
+*.faa
+
+# --- Editor / OS / agent tooling -------------------------------------------
+.vscode/
+.idea/
+.claude/
+.agents/
+.DS_Store
+._*
+__MACOSX/
+Thumbs.db

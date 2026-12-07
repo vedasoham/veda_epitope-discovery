@@ -1,0 +1,758 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>VEDA — Part II: To Build</title>
+<style>
+  @page { size: A4; margin: 15mm 14mm 16mm 14mm; }
+  :root{
+    --cyan:#00acc1; --teal:#00796b; --mid:#26a69a; --soft:#4db6ac;
+    --ink:#0f3d3a; --text:#334155; --muted:#64748b; --line:#dbe7e5; --tint:#e6f6f7;
+  }
+  *{box-sizing:border-box}
+  body{font:11pt/1.5 "Lato","Segoe UI",system-ui,sans-serif; color:var(--text); margin:0; padding:0 0 2rem}
+  h1,h2,h3,h4{color:var(--ink); line-height:1.2; margin:0}
+  h1{font-size:25pt; font-weight:800; letter-spacing:-.4px}
+  h2{font-size:15pt; font-weight:800; margin:1.9rem 0 .7rem; padding-bottom:.3rem;
+     border-bottom:2px solid var(--teal); page-break-after:avoid; break-after:avoid}
+  h3{font-size:12pt; font-weight:750; margin:1.3rem 0 .45rem; color:var(--teal);
+     page-break-after:avoid; break-after:avoid}
+  h4{font-size:10.5pt; font-weight:700; margin:1rem 0 .3rem; page-break-after:avoid; break-after:avoid}
+  p{margin:.5rem 0}
+  code{font-family:ui-monospace,"SFMono-Regular",Menlo,monospace; font-size:.86em;
+       background:#f5f9f9; border:1px solid var(--line); border-radius:4px; padding:.5px 4px}
+  pre{background:#f7fcfc; border:1px solid var(--line); border-left:3px solid var(--mid);
+      border-radius:6px; padding:.6rem .8rem; overflow:auto;
+      font-family:ui-monospace,"SFMono-Regular",Menlo,monospace; font-size:8.5pt; line-height:1.45;
+      page-break-inside:avoid}
+  pre code{background:none;border:none;padding:0;font-size:inherit}
+  table{border-collapse:collapse; width:100%; margin:.7rem 0; font-size:9pt; page-break-inside:avoid}
+  th{background:var(--tint); color:var(--ink); text-align:left; font-weight:750; font-size:8.5pt;
+     letter-spacing:.3px; text-transform:uppercase; padding:.4rem .5rem; border:1px solid var(--line)}
+  td{padding:.38rem .5rem; border:1px solid var(--line); vertical-align:top}
+  tbody tr:nth-child(even){background:#fbfdfd}
+  .cover{background:linear-gradient(135deg,var(--cyan) 0%,var(--teal) 100%); color:#fff;
+         border-radius:14px; padding:2rem 1.8rem; margin-bottom:1.6rem}
+  .cover h1{color:#fff}
+  .cover .kicker{font-size:8pt; letter-spacing:2.4px; text-transform:uppercase; opacity:.85;
+                 font-weight:700; margin-bottom:.9rem}
+  .cover .sub{font-size:11pt; opacity:.95; margin-top:.7rem; max-width:46em}
+  .cover .meta{margin-top:1.4rem; padding-top:.9rem; border-top:1px solid rgba(255,255,255,.3);
+               font-size:8.5pt; opacity:.9; display:flex; gap:2rem; flex-wrap:wrap}
+  .note,.warn,.ok,.dec{border-radius:8px; padding:.6rem .85rem; margin:.8rem 0; font-size:9.5pt;
+                       page-break-inside:avoid}
+  .note{background:#f6fcfb; border:1px solid var(--line); border-left:3px solid var(--mid)}
+  .warn{background:#fdf7ec; border:1px solid #ecd3a2; border-left:3px solid #d08c15}
+  .ok{background:#d7f2ec; border:1px solid #a9e0d5; border-left:3px solid #00897b}
+  .dec{background:#fdeaea; border:1px solid #f3c0c0; border-left:3px solid #b02a2a}
+  .swatch{display:inline-block; width:34px; height:14px; border-radius:3px;
+          border:1px solid rgba(15,61,58,.25); vertical-align:middle}
+  .mono{font-family:ui-monospace,"SFMono-Regular",Menlo,monospace; font-size:8.5pt}
+  .pill{display:inline-block; font-size:7.5pt; font-weight:750; letter-spacing:.4px;
+        text-transform:uppercase; border-radius:999px; padding:1.5px 7px; border:1px solid; white-space:nowrap}
+  .pill.done{color:#00695c;background:#d7f2ec;border-color:#a9e0d5}
+  .pill.part{color:#9a5800;background:#fdf0d8;border-color:#f3d9a6}
+  .pill.no{color:#9a2b2b;background:#fdeaea;border-color:#f3c0c0}
+  .pill.na{color:#51606f;background:#eef2f5;border-color:#dbe3e9}
+  .toc{columns:2; column-gap:2rem; font-size:9.5pt; margin:.6rem 0 0}
+  .toc div{break-inside:avoid; padding:.12rem 0}
+  .toc b{color:var(--teal); font-variant-numeric:tabular-nums; margin-right:.4rem}
+  .break{page-break-before:always; break-before:page}
+  ul,ol{margin:.45rem 0; padding-left:1.3rem}
+  li{margin:.2rem 0}
+  .small{font-size:8.5pt;color:var(--muted)}
+  .kv{font-size:9pt}
+  .kv td:first-child{width:30%;font-weight:650;color:var(--ink)}
+  .chk{list-style:none;padding-left:0}
+  .chk li{padding-left:1.4rem;position:relative;margin:.3rem 0}
+  .chk li::before{content:"☐";position:absolute;left:0;color:var(--teal);font-weight:700}
+  .chk li.ok::before{content:"☑";color:#00897b}
+</style>
+</head>
+<body>
+
+<div class="cover">
+  <div class="kicker">VEDA Architecture &amp; Engineering Specification · Part II of II</div>
+  <h1>VEDA To Build</h1>
+  <div class="sub">The migration blueprint, corrected against what was actually built — a revised
+  phase plan, the full design token set the React theme must carry, the <code>JobManager</code> brief rewritten
+  now that cancellation already exists, and the decisions that need an answer before Phase 1 starts.</div>
+  <div class="meta">
+    <span><b>Supersedes</b> &nbsp;VEDA_FastAPI_React_Migration_Guide.pdf (baseline 7f17dc7)</span>
+    <span><b>Written against</b> &nbsp;ea7f54b</span>
+    <span><b>Companion</b> &nbsp;Part I — As Built</span>
+  </div>
+</div>
+
+<h2 style="margin-top:0">Contents</h2>
+<div class="toc">
+  <div><b>17</b> How to use this alongside the blueprint</div>
+  <div><b>18</b> Corrections, chapter by chapter</div>
+  <div><b>19</b> Revised phase plan</div>
+  <div><b>20</b> Finishing Phase 0</div>
+  <div><b>21</b> The target design system</div>
+  <div><b>22</b> Target component inventory</div>
+  <div><b>23</b> JobManager — revised brief</div>
+  <div><b>24</b> API contract additions</div>
+  <div><b>25</b> Page-by-page target spec</div>
+  <div><b>26</b> Parity checklist (extended)</div>
+  <div><b>27</b> Packaging, repo &amp; publishing hygiene</div>
+  <div><b>28</b> Open decisions</div>
+</div>
+
+<h2>17 · How to use this alongside the blueprint</h2>
+
+<p>The original blueprint remains valid for three things, and should still be read for them:
+its <strong>API contract</strong> (§5, 42 endpoints), its <strong>Appendix A</strong> starter configs, and its
+<strong>strangler-fig strategy</strong> — bring FastAPI up on a second port against the same project folders
+and the same registry, and retire Streamlit only when all 14 steps pass parity.</p>
+
+<p>It should <strong>not</strong> be used as-is for: Phase 0's deliverable list, the design system, the
+<code>JobManager</code> design, the file/line-number map, or the page-by-page UI spec. Those are what this
+Part II replaces.</p>
+
+<div class="warn"><strong>Why the line-number map is unsafe.</strong> The blueprint's §4 locates work to extract by
+line number (<code>main.py:857–890</code>, <code>main.py:1082–1320</code>, and so on). Every one of those ranges has
+moved — <code>main.py</code> lost the seven Proceed footers and six duplicated step layouts, and gained the
+<code>ToolStep</code> framework. §20 below re-anchors the remaining work to <strong>function names</strong>, which do not
+drift.</div>
+
+<h2>18 · Corrections, chapter by chapter</h2>
+
+<table>
+<tr><th style="width:8%">Ch.</th><th style="width:30%">Blueprint says</th><th>Correction</th></tr>
+
+<tr><td>1.1</td><td>"Every click re-executes <code>src/main.py</code> (4,614 lines)"</td>
+<td>4,495 lines. Still the right complaint; the number has moved.</td></tr>
+
+<tr><td>1.1</td><td>"Active runs poll via <code>time.sleep(2); safe_rerun()</code>, blocking worker threads"</td>
+<td>Still true, but now <code>poll_wait()</code> drops to 0.5 s while a Stop is pending, and the resource
+monitor no longer blocks at all (it is an <code>st.fragment(run_every=2)</code>). The blueprint's claim that
+the monitor has "a blocking 5-second refresh loop" is <strong>out of date</strong>.</td></tr>
+
+<tr><td>1.1</td><td>"Streamlit injects coral-red (<code>#ff4b4b</code>) sliders/radios"</td>
+<td>Accurate and unresolved. Note that the <em>figures</em> have an independent red problem the
+blueprint does not mention — see §21.4.</td></tr>
+
+<tr><td>2</td><td>File audit table</td>
+<td>Line counts, and three files that did not exist: <code>services/cancel.py</code>, <code>services/bindmount.py</code>,
+<code>services/fsinfo.py</code>, <code>services/tabular.py</code>. See Part I §3 for the current inventory.</td></tr>
+
+<tr><td>2</td><td>Latent bug list (5 items), "FIX IN PHASE 0"</td>
+<td><strong>All five are fixed.</strong> Four in <code>b435a95</code>; the non-cancellable-workers item in <code>50f60db</code>, which
+the blueprint had deferred to Phase 1.</td></tr>
+
+<tr><td>3.1</td><td><code>.gitignore</code> allowlist additions for <code>frontend/</code></td>
+<td>Correct, and add a scrubbing rule — see §27.3.</td></tr>
+
+<tr><td>4</td><td>Extraction table, by line number</td>
+<td>Five of seven services exist. Re-anchored in §20.</td></tr>
+
+<tr><td>4</td><td><code>docker_probe.py</code>: "add Vaxign-ML image + wrapper availability probe so Step 7 shows
+Docker readiness upfront"</td>
+<td>Partly done, differently and better: <code>daemon_reachable()</code> answers <em>can this user reach the
+daemon at all</em>, which is the question that decides whether to ask for a password. The Vaxign
+<em>image</em> probe is still not built.</td></tr>
+
+<tr><td>4.1</td><td>SQLite result index for the 247,775-row table</td>
+<td>Still the right plan, still not built. Note the current code already writes
+<code>netmhc_stats.json</code> at finalisation, so the <em>summary</em> numbers do not need the index — only the
+browsable table does.</td></tr>
+
+<tr><td>5.3</td><td><code>POST …/vaxign/run</code> body includes <code>sudo_password</code></td>
+<td>Make it <code>Optional[str]</code> and <strong>reject it when the daemon is reachable</strong>. The UI no longer asks
+for one in that case, and an endpoint that still accepts it invites a client to send one.</td></tr>
+
+<tr><td>6.1</td><td><code>JobManager</code> "solves five chronic bugs at once", including real process-group
+cancellation</td>
+<td>Item 1 is already solved by <code>services/cancel.py</code>. <strong>Do not reimplement <code>killpg</code> inside
+<code>jobs.py</code>.</strong> Revised brief in §23.</td></tr>
+
+<tr><td>6.2</td><td>"Streamlit binds <code>0.0.0.0:8501</code> by default"</td>
+<td>Already fixed — binds <code>127.0.0.1</code>, with <code>VEDA_BIND=0.0.0.0</code> as a deliberate opt-out that warns
+on stderr.</td></tr>
+
+<tr><td>6.2</td><td>"Vaxign-ML sudo password held in Streamlit session memory for the entire session"</td>
+<td>Improved on: it is not requested at all unless <code>docker info</code> fails as this user, and the step
+then recommends the <code>docker</code> group as the permanent fix.</td></tr>
+
+<tr><td>7.2</td><td>Seven colour tokens</td>
+<td><strong>Materially incomplete.</strong> The app uses ~50. The missing ones are the entire status language —
+chips, pills, the threshold ramp, the attention and destructive treatments. Full set in §21.</td></tr>
+
+<tr><td>7.2</td><td>"Only the single main call-to-action on a page (e.g. Run NetMHCpan, Create &amp; Start,
+<strong>Proceed</strong>) uses the filled teal gradient"</td>
+<td><strong>Obsolete.</strong> "Proceed to {next tool}" has been removed from all seven pages by request —
+navigation is the sidebar's job. Run is now the page's <em>only</em> action and is right-aligned in a
+<code>[3, 2]</code> split. Keep the rest of the hierarchy.</td></tr>
+
+<tr><td>7.4</td><td>Resource Monitor: 5 cards, ramp "emerald &lt;60 %, amber 60–85 %, red &gt;85 %"</td>
+<td>Built as up to <strong>7</strong> tiles with <strong>per-metric</strong> thresholds, because 60 % CPU and 60 % disk are
+not comparable facts. CPU temperature is scaled 30–95 °C, not 0–100. Absent sensors are omitted,
+not shown as "N/A". See Part I §4.4 — port those numbers, not the blueprint's.</td></tr>
+
+<tr><td>8.1</td><td>Banner "height 76–88px, not 180px"</td>
+<td>Built as <code class="mono">clamp(88px, 7.2vw, 172px)</code> — it scales, because a fixed 96 px letterboxes a wide
+screen just as a fixed 180 px pushes content below the fold on a laptop. Keep the clamp.</td></tr>
+
+<tr><td>8.1</td><td>Right lab badges "rendered with <code>object-fit: contain</code>"</td>
+<td><strong>Correct and not yet done</strong> — <code>.right-logo</code> currently uses <code>object-fit: fill</code>, which distorts
+<code>cxbl.png</code>. Fix in the port.</td></tr>
+
+<tr><td>8.1</td><td>Grouped sidebar, 260 px collapsible, 5 phase groups, progress ring</td>
+<td><span class="pill no">not built</span> — the sidebar is a flat 14-row radio with per-row icons and
+status markers. This is a genuine open design decision, not an oversight: see §28.1.</td></tr>
+
+<tr><td>8.2</td><td>Step 7 "optional sudo password field (hidden automatically if Docker works without
+sudo!)"</td>
+<td><span class="pill done">built</span> — in Streamlit, in commit <code>7a746c2</code>.</td></tr>
+
+<tr><td>8.2</td><td>Step 5 "Removes stray DEBUG: text"</td>
+<td><span class="pill done">built</span> — <code>b435a95</code>.</td></tr>
+
+<tr><td>8.2</td><td>Steps 2 &amp; 3 "Select supertype presets"</td>
+<td><span class="pill no">not built</span>. Separately, Select All / Clear have moved <em>below</em> the allele
+dropdown by request — a change the blueprint does not know about. Carry it forward.</td></tr>
+
+<tr><td>8.2</td><td>Step 4 "Seq2Logo Motif PNG Gallery"</td>
+<td><span class="pill no">not built</span>, but the PNGs <em>are</em> generated — <code>seq2logo_runner.py</code> writes
+<code>logos/*.png</code> on every GibbsCluster run and nothing displays them. This is the cheapest visible
+win in the whole plan.</td></tr>
+
+<tr><td>9.1</td><td>Dependency swap for <code>veda-ui.pip.txt</code></td>
+<td>Unchanged and not started. Pin versions at scaffold time rather than from the blueprint —
+its React/Vite/Tailwind numbers were written in December 2026 and should be re-checked.</td></tr>
+
+<tr><td>9.4</td><td><code>capture_screens.py</code> readiness probe</td>
+<td>Still Streamlit-based. Note that step pages are already reached <em>by query string</em>
+(<code>?p=&lt;id&gt;&amp;step=&lt;label&gt;</code>), not by clicking — so the SPA route change is the only part that needs
+rewriting, and the existing <code>Chrome</code> driver class (<code>start/stop/goto/wait_ready/hide_chrome/
+click_text/shot</code>) carries over.</td></tr>
+
+<tr><td>10.1</td><td>Phase 0 deliverables and exit gate</td>
+<td>Revised in §19 and §20.</td></tr>
+
+<tr><td>11</td><td>Parity checklist, 11 items</td>
+<td>Six more items belong on it. Extended list in §26.</td></tr>
+
+<tr><td>—</td><td>Nothing on bind-mountable folders</td>
+<td><strong>New chapter required.</strong> The blueprint has no concept of a folder a container cannot be
+given. This caused a real multi-minute silent failure. See §24.3 and §26.</td></tr>
+</table>
+
+<div class="break"></div>
+<h2>19 · Revised phase plan</h2>
+
+<p>The blueprint's 21-working-day schedule is retained in shape. What changes is Phase 0's contents
+and Phase 1's brief.</p>
+
+<table>
+<tr><th style="width:9%">Phase</th><th style="width:11%">Status</th><th style="width:32%">Deliverables</th><th>Exit gate</th></tr>
+
+<tr><td><strong>P0</strong><br>Backend extraction</td><td><span class="pill part">~75 %</span></td>
+<td><s>5 audit bugs</s> <span class="pill done">done</span> ·
+<s><code>uploads</code>, <code>fasta</code>, <code>filtering</code>, <code>docker_probe</code>, <code>telemetry</code></s> <span class="pill done">done</span> ·
+plus 4 unplanned services <span class="pill done">done</span> ·
+<strong>remaining:</strong> <code>services/mhc_runner.py</code>, <code>services/figures.py</code>, strip the
+<code>st.session_state</code> glue from <code>projects.py</code></td>
+<td>Holds for what exists: 319 tests pass on pure services with synthetic fixtures, and Streamlit
+works by importing those same services. Re-run the gate after the three remaining items.</td></tr>
+
+<tr><td><strong>P1</strong><br>FastAPI core</td><td><span class="pill no">not started</span></td>
+<td><code>src/api/app.py</code>, <code>deps.py</code>, Pydantic schemas, routers for system / fs / projects,
+<code>services/jobs.py</code> (<strong>reduced brief</strong> — §23), SSE log streaming, telemetry WebSocket</td>
+<td><code>/api/docs</code> loads; httpx integration tests create, rename, duplicate and export projects and
+stream live telemetry; a job started through <code>jobs.py</code> can be stopped and the tool actually dies.</td></tr>
+
+<tr><td><strong>P2</strong><br>React shell</td><td><span class="pill no">not started</span></td>
+<td>Vite + React + TS + Tailwind scaffold; the <strong>full</strong> token set (§21); Banner; Sidebar;
+Tooltip/Glossary; Resource Monitor with per-metric thresholds; Directory Picker <em>including the
+bind-mount warning</em>; Home</td>
+<td>Home opens an existing project, relocates a missing one, browses drives with live disk bars,
+refuses a colon path with the real reason, and shows 2 s telemetry.</td></tr>
+
+<tr><td><strong>P3</strong><br>Steps 1–7</td><td><span class="pill no">not started</span></td>
+<td>Upload/Filter + SSE UniProt fetch; NetMHC I/II with the SQLite-paginated viewer and resume;
+GibbsCluster <strong>+ the logo gallery</strong>; DeepLoc2 + filter builder; DeepTMHMM consent flow;
+Vaxign-ML + SB extraction</td>
+<td>A full run of steps 1–7 on a test dataset produces <strong>byte-compatible</strong> outputs against
+Streamlit, and Stop kills the worker process group within ~5 s.</td></tr>
+
+<tr><td><strong>P4</strong><br>Steps 8–14</td><td><span class="pill no">not started</span></td>
+<td>The five Raghava predictors (one shared layout — the <code>ToolStep</code> abstraction ports almost
+directly); safety intersection; Step 13 collector with streaming downloads; Step 14 two-column
+figure grid + slide-over customizer</td>
+<td>All 10 figures render in a 2-column grid, restyle client-side with no server round trip, export
+600 DPI PNG/SVG/HTML, and save into <code>&lt;project&gt;/figures/</code>.</td></tr>
+
+<tr><td><strong>P5</strong><br>Cutover</td><td><span class="pill no">not started</span></td>
+<td>Build <code>frontend/dist/</code>; update <code>veda-ui.pip.txt</code>, <code>launcher.sh</code>, <code>verify.sh</code>,
+<code>capture_screens.py</code>, <code>.gitignore</code>; remove Streamlit after sign-off</td>
+<td><code>./install.sh --only envs</code>, <code>./veda-doctor</code>, <code>veda launch</code> and <code>capture_screens.py</code> all pass
+on a clean test user with no Node.js installed.</td></tr>
+</table>
+
+<div class="note"><strong>Recommendation on sequencing.</strong> Finish Phase 0's three remaining items <em>in
+Streamlit</em> before starting Phase 1. Two reasons. First, <code>mhc_runner.py</code> is where the hardest
+remaining logic sits behind <code>st.</code> calls, and Phase 1 cannot cleanly expose steps 2–3 without it.
+Second, each extraction is independently testable and independently useful — the Streamlit app
+gets simpler whether or not the rewrite ever happens, which is the property that has made the work
+so far cheap to justify.</div>
+
+<h2>20 · Finishing Phase 0</h2>
+
+<h3>20.1 <code>services/mhc_runner.py</code></h3>
+<p>Extract <code>main.py</code>'s <code>run_batched_mhc()</code> (~250 lines) and <code>_get_cached_mhc_stats()</code>.</p>
+<table class="kv">
+<tr><td>Already done</td><td>The <code>os.environ</code> mutations are gone; <code>stop_file</code> is plumbed through; the
+<code>"ii" in tool.lower()</code> key fix is in. The extraction is now a <em>move</em>, not a repair.</td></tr>
+<tr><td>Must change</td><td>Replace the direct <code>status.txt</code> writes with a <code>progress_callback(phase,
+completed, total, parts)</code>, and keep writing <code>status.txt</code> from the caller — the on-disk protocol
+(Part I §11.2) is what makes a run survive a server restart and must not be lost.</td></tr>
+<tr><td>Keep exactly</td><td><code>ALLELE_LIMIT = 20</code> (command-line length); batch size 90; the resume skip
+(<code>expected_json.exists()</code>); the per-chunk <code>STOP</code> check; <code>files_to_keep</code> at cleanup; the
+native string concatenation for both <code>.json</code> and <code>.txt</code>; the 80 %-RAM <code>gc.collect()</code> trigger.</td></tr>
+<tr><td>Tests to add</td><td>Resume skips an existing part; a <code>STOP</code> mid-chunk returns <code>False</code> and writes
+<code>stopped</code>; the stats dict is correct for a synthetic two-batch, two-chunk run; allele chunking
+splits at 20.</td></tr>
+</table>
+
+<h3>20.2 <code>services/figures.py</code></h3>
+<p>Extract <code>dashboard.py</code>'s <code>StateManager</code>, <code>_figure_data_signature()</code> and <code>_load_figure_data()</code>.</p>
+<ul>
+<li>Take <code>project_dir: Path</code> explicitly. <code>dashboard._data()</code> currently reaches into
+<code>projects.active_dir()</code>, which reads Streamlit session state — and is imported inside the function
+precisely because of that.</li>
+<li>Replace <code>@st.cache_data</code> with an in-memory dict keyed <code>(project_dir, signature)</code>, where the
+signature is already an mtime/size digest. <code>services/fsinfo.cached()</code> is the obvious home.</li>
+<li>Return clean JSON records for all ten figures plus <code>has_data: bool</code> per figure, so the grid can
+mute or hide the unrun ones.</li>
+<li>Keep the correctness fix already in the loader: SB/WB thresholds differ between class I and
+class II, and the old per-figure code hardcoded <code>rank ≤ 0.5</code>.</li>
+</ul>
+
+<h3>20.3 Strip the session glue from <code>projects.py</code></h3>
+<p>Identify the glue <strong>by name, not by line</strong> — the file is 1,422 lines now, not the blueprint's
+1,189, so its "lines 1054–1189" range is meaningless. The tail holds <code>_session()</code>,
+<code>current_view()</code>, <code>active_record()</code>,
+<code>active_dir()</code>, <code>open_project()</code>, <code>go_home()</code>, <code>session_id()</code>. Move those into a
+Streamlit-only shim (they are UI state, not registry state), and have FastAPI pass
+<code>project_id</code> in the path and a browser-tab UUID in <code>X-VEDA-Session-Id</code>.</p>
+<p>Watch one thing: <code>done_steps()</code> is now <code>fsinfo</code>-cached, and <code>forget()</code> is the invalidator.
+A request handler must invalidate on every write to a project folder, exactly as
+<code>launch_background_worker</code> and <code>note_status</code> do today — otherwise a freshly finished run reads as
+unfinished for up to 10 s.</p>
+
+<div class="break"></div>
+<h2>21 · The target design system</h2>
+
+<p>Port Part I §4 wholesale; it is the specification. This section states only what should
+<em>change</em> in the move, and gives the token names to use.</p>
+
+<h3>21.1 Token naming</h3>
+<pre><code>/* frontend/src/styles/theme.css */
+:root{
+  /* brand */
+  --veda-cyan:#00acc1;  --veda-teal:#00796b;  --veda-mid:#26a69a;  --veda-soft:#4db6ac;
+  /* text &amp; structure */
+  --veda-ink:#0f3d3a;   --veda-text:#334155;  --veda-muted:#64748b;
+  --veda-line:#dbe7e5;  --veda-surface:#ffffff; --veda-tint:#e6f6f7;
+  /* step status */
+  --veda-status-done:#00897b; --veda-status-active:#ef8c20;
+  --veda-status-pending:#94a3b8; --veda-status-view:#0288a6;
+  /* semantic triples — fg / bg / border */
+  --veda-ok-fg:#00695c;   --veda-ok-bg:#d7f2ec;   --veda-ok-line:#a9e0d5;
+  --veda-busy-fg:#9a5800; --veda-busy-bg:#fdf0d8; --veda-busy-line:#f3d9a6;
+  --veda-idle-fg:#51606f; --veda-idle-bg:#eef2f5; --veda-idle-line:#dbe3e9;
+  --veda-bad-fg:#9a2b2b;  --veda-bad-bg:#fdeaea;  --veda-bad-line:#f3c0c0;
+  /* attention / destructive */
+  --veda-attn-fg:#8a5a00; --veda-attn-bg:#fdf7ec; --veda-attn-line:#ecd3a2;
+  --veda-attn-rule:#d08c15; --veda-attn-title:#7a4e00; --veda-attn-code:#6d4500;
+  --veda-attn-code-bg:#f6e7cd;
+  --veda-danger-fg:#b02a2a; --veda-danger-line:#f0c3c3;
+  --veda-danger-hover-bg:#fdf0f0; --veda-danger-hover-line:#d98787;
+  --veda-danger-hover-fg:#8f2020;
+  /* threshold ramp */
+  --veda-warn-bar:#e0922a;  --veda-warn-text:#b4690e;  --veda-warn-bg:#fdf7ec;
+  --veda-hot-bar:#c23b3b;   --veda-hot-text:#b02a2a;   --veda-hot-bg:#fdf0f0;
+  --veda-gauge-track:#e4edec; --veda-bar-track:#e8eff0;
+  /* shape &amp; depth */
+  --veda-radius:14px;
+  --veda-shadow:0 1px 2px rgb(15 61 58/.06), 0 8px 24px -12px rgb(15 61 58/.18);
+  --veda-shadow-lift:0 2px 4px rgb(15 61 58/.08), 0 18px 36px -16px rgb(15 61 58/.28);
+}</code></pre>
+<p>Gradients, radii, motion and typography: Part I §4.5–4.6. Layout metrics: Part I §4.7.</p>
+
+<h3>21.2 Per-metric thresholds (do not flatten these)</h3>
+<pre><code>export const THRESHOLDS = {
+  cpu:     { warn: 70, hot: 90,  scale: [0, 100] },
+  memory:  { warn: 80, hot: 93,  scale: [0, 100] },
+  process: { warn: 50, hot: 75,  scale: [0, 100] },  // share of system RAM
+  cpuTemp: { warn: 75, hot: 88,  scale: [30, 95] },  // idle 30 °C, throttle 95 °C
+  disk:    { warn: 85, hot: 95,  scale: [0, 100] },  // fill = used %, value = free GB
+  gpu:     { warn: 75, hot: 92,  scale: [0, 100] },
+  vram:    { warn: 85, hot: 95,  scale: [0, 100] },
+} as const;</code></pre>
+<p>And keep the rule that an absent sensor is <em>omitted</em>. A laptop with no GPU gains nothing from a
+tile saying "N/A".</p>
+
+<h3>21.3 What gets deleted in the move</h3>
+<p>Roughly 60 lines of CSS exist only to undo other CSS (Part I §5.2). Deleting layers 1 and 2
+removes all of it: the folder-list opt-out, the tertiary-link opt-out, the danger-button opt-out,
+and every <code>!important</code> in the theme. Also delete the two provably dead rules and the three dead
+blocks in <code>styles.css</code>, and the stale blue (<code>#3b82f6</code> / <code>#eff6ff</code> / <code>#1d4ed8</code>) that survives in
+<code>main.py</code>'s inline block.</p>
+
+<h3>21.4 The figure palette — a decision, not a port</h3>
+<p>Step 14's ten figures default to Plotly pastels: <code>#AED6F1</code> blue, <code>#ABEBC6</code> green, <code>#F5B7B1</code>
+<strong>red</strong>, <code>#F9E79F</code> yellow, plus <code>Pastel1</code>/<code>Set3</code>/<code>Set2</code> sequences. None of §21.1 appears
+anywhere in them. The blueprint's "zero red leakage" goal is met in the chrome and missed in the
+artefacts that actually go into a paper.</p>
+<p>Two defensible positions, and they need a choice before Phase 4 (§28.2):</p>
+<table>
+<tr><th style="width:24%">Option</th><th>Consequence</th></tr>
+<tr><td><strong>A — keep the pastels</strong></td><td>Figures already published or in draft stay reproducible. Journal
+figures arguably <em>should not</em> carry product branding. Red stays, but only in figures.</td></tr>
+<tr><td><strong>B — a VEDA sequential/categorical ramp</strong></td><td>One visual system end to end. Needs a
+3–10-class categorical ramp derived from <code>#00796b → #00acc1 → #4db6ac</code> plus neutrals, checked for
+colour-blind safety and greyscale print. Every colour picker keeps its override, so a user can
+still get back to any palette.</td></tr>
+</table>
+<p class="small">Either way: fix the <em>defaults</em> only. The per-category pickers must stay — they are
+how a user matches a figure to a journal's house style.</p>
+
+<h2>22 · Target component inventory</h2>
+
+<p>Mapped from Part I §7, with the Radix/Tailwind primitive each should use.</p>
+<table>
+<tr><th style="width:21%">Component</th><th style="width:17%">Replaces</th><th>Notes</th></tr>
+<tr><td><code>AppShell</code>, <code>Banner</code>, <code>Sidebar</code></td><td>Three stylesheet layers</td><td>Banner keeps the clamp-based height. Lab badges: <code>object-fit: contain</code> inside uniform frosted pills.</td></tr>
+<tr><td><code>StepNav</code></td><td><code>st.radio</code> + <code>ui.step_styles()</code></td><td>Real list items with real attributes — the <code>:nth-child</code> data-URI trick disappears entirely. Keep the 28 SVGs as React components; keep the per-status recolouring and the tick/dot markers.</td></tr>
+<tr><td><code>ActionBar</code></td><td><code>action_slot()</code></td><td>One primary action, right-aligned. No Proceed.</td></tr>
+<tr><td><code>FileStatusList</code></td><td><code>ui.file_line()</code></td><td>Present/absent pill, monospace path chip, size. Always render the result row.</td></tr>
+<tr><td><code>SpaceBar</code></td><td><code>ui.space_line()</code></td><td>Keep "<strong>290.3 GB free</strong> on <code>/home</code>" phrasing — the number is the thing the eye should land on, and the mount answers the question being asked.</td></tr>
+<tr><td><code>ResourceMonitor</code></td><td><code>ui.resource_tiles()</code> + fragment</td><td>WS-driven. §21.2.</td></tr>
+<tr><td><code>DirectoryPicker</code></td><td><code>widgets.directory_picker()</code></td><td>Keyboard search, live disk bar, <strong>and the bind-mount check</strong>.</td></tr>
+<tr><td><code>VirtualDataTable</code></td><td><code>st.dataframe</code> + <code>ui_logic</code></td><td>TanStack Table + Virtual against the SQLite index.</td></tr>
+<tr><td><code>LogDrawer</code></td><td><code>render_log_viewer()</code></td><td>SSE tail. Keep the rule that the log is shown whenever it exists, not only while running — "that is exactly when a user who has just been told 'Check logs' needs it".</td></tr>
+<tr><td><code>JobStatus</code></td><td><code>_step_running()</code> / <code>_step_outcome()</code></td><td>Must render five states, not three: running, <strong>stopping</strong> (button disabled), completed, failed, stopped.</td></tr>
+<tr><td><code>BioTerm</code>, <code>ActionTooltip</code></td><td><code>help=</code> strings</td><td>Seed <code>glossary.ts</code> from the <code>help=</code> text already written on ~40 widgets — it is the hover documentation, already drafted.</td></tr>
+<tr><td><code>FigureCard</code>, <code>FigureCustomizerDrawer</code></td><td>Ten <code>st.expander</code> blocks</td><td>§25, Step 14.</td></tr>
+<tr><td><code>ProjectCard</code>, <code>ProjectRow</code>, <code>ManageDrawer</code></td><td><code>ui.project_card/project_row</code> + inline accordions</td><td>Keep the chip precedence: missing → finished → archived → not-started → "N of M".</td></tr>
+</table>
+
+<div class="break"></div>
+<h2>23 · JobManager — revised brief</h2>
+
+<p>The blueprint's <code>JobManager</code> was specified to solve five problems. One is already solved, in pure
+Python, with 18 tests behind it. The revised brief is <strong>smaller</strong>.</p>
+
+<table>
+<tr><th style="width:28%">Blueprint item</th><th style="width:12%">Status</th><th>Revised instruction</th></tr>
+<tr><td>1 · Real process-group cancellation</td><td><span class="pill done">exists</span></td>
+<td><strong>Delegate to <code>services/cancel.py</code>.</strong> It already does <code>start_new_session=True</code>,
+<code>os.killpg(os.getpgid(pid), SIGTERM)</code>, a 5 s grace, then SIGKILL, with a 0.25 s poll. Do not
+duplicate it. <code>jobs.py</code> owns the <em>registry</em> of running jobs; <code>cancel.py</code> owns the <em>signalling</em>.</td></tr>
+<tr><td>2 · Dual persistence + live SSE bus</td><td><span class="pill no">build</span></td>
+<td>Build it. The on-disk half must keep the existing protocol <em>including the PID</em> — see Part I §11.2
+— because that is what makes a crashed run recoverable. Keep the two MHC steps' richer line
+(<code>running:&lt;pid&gt;:&lt;done&gt;:&lt;total&gt;:&lt;parts&gt;</code> and <code>finalizing:…</code>) or deliberately migrate both pages
+to a plain line plus an SSE progress event.</td></tr>
+<tr><td>3 · Per-project concurrency guard</td><td><span class="pill no">build</span></td>
+<td>HTTP 409 on a second launch of the same <code>(project_id, step_key)</code>. Independent steps and
+independent projects must still run concurrently — that is now safe, because the <code>os.environ</code>
+race is gone.</td></tr>
+<tr><td>4 · Graceful server shutdown</td><td><span class="pill no">build</span></td>
+<td>Lifespan hook: <code>cancel.terminate()</code> every tracked process, write <code>stopped</code>, log
+<code>veda_log.step_stopped()</code>, release locks.</td></tr>
+<tr><td>5 · (implied) stale-run healing</td><td><span class="pill part">exists</span></td>
+<td><code>worker_status()</code> already heals a foreign-PID status file by rewriting <code>stopped</code> and logging
+<code>stale_reset</code>. Port that behaviour into <code>jobs.py</code>'s recovery scan at startup.</td></tr>
+</table>
+
+<h4>Revised interface</h4>
+<pre><code># src/backend/services/jobs.py
+@dataclass
+class JobHandle:
+    job_id: str; project_id: str; step_key: str
+    status: Literal["running","finalizing","completed","failed","stopped"]
+    started_at: float
+    log_path: Path; status_path: Path
+    stop_file: Path                       # cancel.py's contract, not a threading.Event
+    active_procs: set[subprocess.Popen]   # passed to cancel.terminate(), not killed here
+    subscribers: set[asyncio.Queue]
+    progress: dict                        # {phase, completed, total, parts, pct, message}
+
+class JobManager:
+    def start(self, project_id, step_key, fn, *, log_path, status_path,
+              stop_file, **kwargs) -> JobHandle: ...
+    def stop(self, project_id, step_key) -> bool:        # writes stop_file, then
+                                                          # cancel.terminate() each proc
+    def get_active(self, project_id, step_key) -> JobHandle | None: ...
+    def recover(self) -> list[JobHandle]:                 # startup scan; heals foreign PIDs
+    async def subscribe(self, project_id, step_key) -> AsyncIterator[dict]: ...</code></pre>
+
+<div class="ok"><strong>Why the file-based stop marker should survive the migration.</strong> It is tempting to replace
+<code>STOP</code> with an in-process <code>threading.Event</code>. Don't. The marker is what lets a worker running under
+a <em>different</em> process — a detached tool, a container, a restarted server — observe the stop, and it
+is what eleven workers and 24 tests already speak. Keep the file as the contract and add the
+<code>Event</code> as a fast path if you want one.</div>
+
+<h2>24 · API contract additions</h2>
+
+<p>The blueprint's 42 endpoints stand. These are the additions and amendments.</p>
+
+<h3>24.1 Amendments</h3>
+<table>
+<tr><th style="width:30%">Endpoint</th><th>Change</th></tr>
+<tr><td><code>POST …/steps/vaxign/run</code></td><td><code>sudo_password: Optional[str]</code>. Reject with 400 when the
+daemon is reachable as the server user — the client should not be sending one. Keep stdin-only
+delivery and <code>veda_log._redact()</code>.</td></tr>
+<tr><td><code>POST …/steps/{step}/run</code></td><td>Add a 409 response for the concurrency guard, and a 422
+body listing <em>why</em> a run is gated — the Streamlit <code>gate()</code> hook already produces exactly this
+string for five distinct reasons (no consent, no Docker, unmountable folder, nothing in length
+range, missing input).</td></tr>
+<tr><td><code>GET …/steps/{step}/state</code></td><td>Include <code>gate_reason: str | null</code> so the React Run button
+can be disabled with the same sentence the Streamlit caption shows.</td></tr>
+<tr><td><code>GET …/figures/data</code></td><td>Already specified to return <code>has_data</code> per figure — keep, and add
+the ten slugs as a stable enum (Part I §13.2). Filenames are part of the contract: users have
+figures on disk named <code>fig4_strong_binders_by_allele_600dpi.png</code>.</td></tr>
+<tr><td><code>WS /ws/resources</code></td><td>Payload must carry per-metric thresholds or the client must own
+§21.2. Prefer the client owning them — they are presentation.</td></tr>
+</table>
+
+<h3>24.2 New — allele coverage</h3>
+<pre><code>GET /api/alleles/{mhc_class}?species=&amp;q=       # mhc1 | mhc2
+    → { species: [{name, count}], alleles: [...], total: int, offered: int }</code></pre>
+<p>Return <code>total</code> and <code>offered</code> separately. Today the class II table is DR-only — 1,280 alleles
+across 3 species, with no DQ or DP at all (Part I §16.1) — and an endpoint that reports only what
+it offers makes that invisible. Surfacing both numbers turns a silent gap into a visible one.</p>
+
+<h3>24.3 New — bind-mount preflight</h3>
+<pre><code>GET /api/fs/container-check?path=...
+    → { usable: bool, problem: string | null, mount: string | null, fstype: string | null }</code></pre>
+<p>Wraps <code>bindmount.docker_problem()</code>. Called by the Directory Picker when a folder is chosen, and
+again server-side before any containerised run (steps 6-local and 7). The <code>problem</code> string is
+written for the person who chose the folder, not for a log — it says what is wrong with
+<em>the folder</em> and what to do, and it must stay that way.</p>
+
+<h3>24.4 New — Seq2Logo gallery</h3>
+<p>The blueprint already lists <code>GET …/steps/gibbscluster/logos</code>. Keep it, and note that the PNGs
+already exist on disk for every past run — the endpoint is pure gain with no pipeline change.</p>
+
+<div class="break"></div>
+<h2>25 · Page-by-page target spec</h2>
+
+<p>Only the deltas from Part I §10. Everything not listed here is "port as built".</p>
+
+<table>
+<tr><th style="width:11%">Page</th><th style="width:13%">Carry forward</th><th>Change</th></tr>
+
+<tr><td><strong>Shared chrome</strong></td><td>Clamped banner height; the 28 icons; status markers; activity-log grid</td>
+<td>Right lab badges to <code>object-fit: contain</code>. Sidebar grouping is an open decision (§28.1). Add the
+hover glossary. Project card gains the SVG progress ring; the lock clash becomes a compact icon pill
+with a hover card instead of a twelve-line yellow block.</td></tr>
+
+<tr><td><strong>Home</strong></td><td>Three equal cards with count chips; <code>SEARCH_THRESHOLD = 6</code>; the single
+confirmed removal path; adopt-existing-output behaviour</td>
+<td>Management actions move from inline accordions into a slide-over drawer. Folder browser gains
+keyboard search and the container check.</td></tr>
+
+<tr><td><strong>1 · Upload</strong></td><td>Both input routes (upload <em>and</em> pick-from-project-folder — the
+browser cannot choose where its dialog opens, so the second route is not redundant); the
+<code>safe_upload_path</code> guard; auto-restore</td>
+<td>Two columns: uploader + species chips left, KPI cards + streaming UniProt progress right. The
+fetch becomes a real SSE job with KB/s, current ID, failed-ID badge and instant cancel —
+replacing "5 proteins per full page rerun". De-duplicate the three copies of the
+unsafe-filename branch.</td></tr>
+
+<tr><td><strong>2 &amp; 3 · NetMHC</strong></td><td>Species counts in the labels; <strong>Select All / Clear below the
+dropdown</strong>; window-size defaults (I 8–25/9, II 13–25/15); thread default <code>min(4, cpus)</code>;
+resume vs start-fresh; the four progress metrics</td>
+<td>Virtualised searchable multiselect for thousands of alleles. Supertype presets (new). SQLite-paginated
+result table. <strong>Fix the class II allele coverage</strong> or state the gap in the UI. Consider folding both
+pages into the shared step layout — they are ~200 lines of near-duplicate.</td></tr>
+
+<tr><td><strong>4 · GibbsCluster</strong></td><td>Cluster 1–10/5 and motif 8–20/9 sliders; the 14-column
+<code>.ds.out</code> parse with its 13-column fallback; the solution selector</td>
+<td><strong>Add the Seq2Logo gallery</strong> — a responsive 2–3 column card grid, click to zoom/download. The
+images already exist.</td></tr>
+
+<tr><td><strong>5 · DeepLoc2</strong></td><td>The rebuild panel being always reachable; the "what is actually on
+disk" caption with mtime; the promiscuity table's three downloads; the AND/OR filter mode; the
+"this summary predates annotation" hint</td>
+<td>Split into two tabs: (1) MHC filtered sets + promiscuity table, (2) DeepLoc run + a horizontal
+bar chart of localisations/membrane types + the filter builder. Replace the 14 metric widgets with
+the chart.</td></tr>
+
+<tr><td><strong>6 · DeepTMHMM</strong></td><td>The measured comparison table (it is measured, not estimated —
+keep the figures); the explicit cloud-upload consent gate; reading the <em>logged</em> mode back from the
+log rather than from session state; the "Stop only ends local waiting" note</td>
+<td>Two side-by-side mode cards replacing the wall-of-text table, with the figures behind hover
+tooltips. Docker/image readiness badge. <strong>Fix the runtime claim</strong>: the worker says "tens of
+minutes"; measured is 104 minutes.</td></tr>
+
+<tr><td><strong>7 · Vaxign-ML</strong></td><td>The conditional sudo field <em>and</em> its <code>docker</code>-group
+recommendation; the AA sanitisation notice; the bind-mount gate; the SB-extraction panel</td>
+<td>Organism selector as three cards (Gram+, Gram−, Virus). Sanitisation becomes a badge whose hover
+lists the substitutions. Live feature-extraction progress from the streamed log. Fix the
+root-owned output files.</td></tr>
+
+<tr><td><strong>8–12 · Raghava</strong></td><td>The <code>ToolStep</code> abstraction itself; every threshold/model/host/job
+default (Part I §9.4); the length pre-filters and their messages; IFNEpitope's window
+<em>becoming</em> the length filter; the <code>tally</code> sentences</td>
+<td>One compact parameter bar with hover tooltips. Step 10 gets a visual AlgPred ∩ ToxinPred
+intersection card. Step 11 gets an inline 9–22 aa badge showing kept/dropped <em>before</em> running.
+<strong>Add the single-sequence guard.</strong> Revisit the thresholds (§28.5).</td></tr>
+
+<tr><td><strong>13 · Results</strong></td><td>The naming-divergence explanation; copy-not-move semantics; the
+canonical CSV + workbook + zip</td>
+<td>Move the explanation into an info tooltip. Three KPI cards. Streaming <code>FileResponse</code> downloads
+instead of RAM-buffered <code>download_button</code>.</td></tr>
+
+<tr><td><strong>14 · Figures</strong></td><td><code>PUB_SCALE = 3</code>, <code>EXPORT_DPI = 600</code>, <code>simple_white</code>, Arial;
+per-figure export sizing (the bug that fixed was real); Save-to-project; <code>include_plotlyjs="cdn"</code>
+reasoning; the broken-axis construction; <em>every</em> per-category colour picker</td>
+<td>Responsive 2-column grid filling the viewport; toolbar with 2-Col/1-Col, Hide Unrun, Save All.
+The ~160 widgets move into a right-hand slide-over, restyling client-side with zero round trips.
+Decide the default palette (§28.2).</td></tr>
+</table>
+
+<h2>26 · Parity checklist (extended)</h2>
+
+<p>The blueprint's eleven, plus six that come out of the work since.</p>
+
+<h4>From the blueprint — all still required</h4>
+<ul class="chk">
+<li>NetMHCpan 4.2f 33-char <code>TMPDIR</code> limit — keep <code>TMPDIR=/tmp</code> in the worker's subprocess env, never a
+long project path. <em>Note: this is now <strong>forced</strong> in the worker rather than defaulted, so it no
+longer depends on a global the caller set.</em></li>
+<li>NetMHCIIpan allele formatting — <code>format_mhc2_allele()</code>: <code>DRB1*01:01 → DRB1_0101</code>; keep
+<code>H-2-*</code> and DQ/DP heterodimers verbatim.</li>
+<li>Three distinct scikit-learn environments — never consolidate <code>veda-tools</code> (1.2), <code>veda-ifn</code> (1.2),
+<code>veda-il2</code> (1.5). Preserve the <code>Path(config.TOOL_PYTHON).parent / "blastp"</code> lookup.</li>
+<li>IL4Pred strict 9–22 aa filter and PATH pinning — pre-filter before launching (one out-of-range
+peptide aborts the whole file), report kept/dropped, and prepend <code>IL4PRED_PYTHON.parent</code> so
+Pfeature does not invoke system Python.</li>
+<li>DeepTMHMM cloud consent and local Docker check — explicit opt-in verified server-side, log
+<code>data_event("cloud_submit")</code>, warn that Stop only ends local waiting, and report whether the
+~7.7 GB image is cached.</li>
+<li>Vaxign-ML AA sanitisation and sudo hygiene — sanitise U/B/Z/J/X/O before Docker; password via
+stdin only, never CLI args, never logs, never persisted in frontend state or localStorage.</li>
+<li>FragPipe Mapped Proteins vs Header accession — preserve the dual-key logic in
+<code>build_peptide_protein_index()</code> (<code>UniProt_ID</code> for downstream joins, <code>Header_Accession</code> for the
+NetMHC trace) and multi-protein list aggregation.</li>
+<li>Project locking across tabs and machines — 45 s heartbeat via <code>X-VEDA-Session-Id</code>, release on
+unload via <code>sendBeacon()</code>, non-blocking clash badge. <code>LOCK_STALE_SECONDS = 180</code>.</li>
+<li>Memory-safe large datasets — paginate the &gt;40 MB NetMHC JSON server-side; stream
+Excel/ZIP/CSV via <code>FileResponse</code>.</li>
+<li>Single-sequence Raghava guard — warn when an input FASTA has one peptide.</li>
+<li>Retire <code>src/main.py</code> once parity is reached; do not maintain two UIs indefinitely.</li>
+</ul>
+
+<h4>New — from the work since the blueprint</h4>
+<ul class="chk">
+<li><strong>Bind-mountable project folder.</strong> Refuse a path containing a colon with the real reason, and
+refuse a FUSE mount without <code>allow_other</code> — dockerd resolves the source as root, so the container
+otherwise gets an empty directory and the failure surfaces minutes later as "No of seq in the
+filtered file : 0". Check at folder-choice time <em>and</em> server-side before the run.</li>
+<li><strong>The PID in the status file.</strong> <code>running:&lt;pid&gt;</code>, not bare <code>running</code>, and heal a foreign PID by
+rewriting <code>stopped</code>. Without this a crashed run leaves a step with no Run button and no way out but
+deleting the file by hand.</li>
+<li><strong>Stop must reach the process group.</strong> NetMHCpan is a tcsh wrapper, Vaxign-ML a shell script
+running Docker, GibbsCluster a perl script that forks. Signalling the direct child leaves the real
+work running. Every tool subprocess gets <code>start_new_session=True</code>.</li>
+<li><strong>Stop must be observable within seconds, not minutes.</strong> One MHC batch is a full pass over every
+selected allele; the marker is checked per <em>allele chunk</em> as well as per batch, and inter-batch
+sleeps are interruptible.</li>
+<li><strong>Cache invalidation on every write.</strong> Anything that changes a project folder must invalidate the
+filesystem cache. On a mounted project the uncached path costs 2–3 s per interaction; the stale
+path shows a finished run as unfinished.</li>
+<li><strong>Provenance is recorded at launch, not at render.</strong> Three entries still violate this
+(<code>fetch_sequences</code>, <code>deeploc2</code>, <code>vaxign_sb_extraction</code>) and must be fixed in the port — otherwise
+merely visiting a page rewrites the record of when the work was done.</li>
+</ul>
+
+<div class="break"></div>
+<h2>27 · Packaging, repo &amp; publishing hygiene</h2>
+
+<h3>27.1 Environment swap</h3>
+<p>Unchanged from the blueprint §9.1: remove <code>streamlit</code> (and its transitive
+pyarrow/altair/tornado footprint) and <code>watchdog</code>; add <code>fastapi</code>, <code>uvicorn[standard]</code>,
+<code>python-multipart</code>, <code>sse-starlette</code>. All four specialist environments require zero changes.
+Pin versions at scaffold time.</p>
+
+<h3>27.2 Launcher and doctor</h3>
+<p>Preserve <em>all</em> of the launcher's environment scrubbing — <code>VEDA_SCRUB_VARS</code>,
+<code>PYTHONNOUSERSITE=1</code>, filtered <code>PATH</code>/<code>LD_LIBRARY_PATH</code>, <code>C.UTF-8</code>, <code>TMPDIR</code>, <code>TORCH_HOME</code>,
+<code>HF_HOME</code> — and change only the run command. Keep the default bind at <code>127.0.0.1</code> and keep the
+stderr warning when <code>--host 0.0.0.0</code> is used; that behaviour already exists and is relied on.</p>
+
+<h3>27.3 Publishing hygiene — new</h3>
+<p><code>.gitignore</code> is an allowlist (it starts with <code>/*</code>) specifically to keep unpublished research data
+out of a public repository. Two rules to add to the migration checklist, both learned the hard way
+when the first 28 commits were prepared for push:</p>
+<ul>
+<li><strong>No real host addresses.</strong> A lab SFTP host had reached two source files and one commit message,
+copied verbatim out of a failure log. Use placeholders (<code>10.0.0.5</code>, <code>bob</code>) — the style already
+established in <code>projects.py</code> and <code>tests/test_remote_paths.py</code>. Note that <code>cxbl</code> is <em>not</em>
+sensitive: it is the lab's name and <code>resources/cxbl.png</code> is the logo in the banner.</li>
+<li><strong>No machine-specific absolute paths in tests.</strong> One test asserted on the author's own home
+directory and would have failed, or silently passed for the wrong reason, on anyone else's
+machine. <code>generate_stats.py:6</code> still carries one and should go with that file.</li>
+</ul>
+<p>Also add <code>*.sqlite</code> to <code>EXPORT_SKIP</code> in <code>projects.py</code> once the result index exists, so caches are
+never zipped into an export.</p>
+
+<h2>28 · Open decisions</h2>
+
+<p>Six questions that change what gets built. None of them blocks finishing Phase 0.</p>
+
+<h3>28.1 Sidebar: flat list or phase groups?</h3>
+<p>The blueprint specifies five collapsible groups (Data Prep 1 · MHC &amp; Motifs 2–4 · Protein
+Profiling 5–7 · Safety &amp; Cytokines 8–12 · Outputs 13–14). What exists is a flat 14-row list with
+per-row icons, status colours, done ticks and a pulsing next-step dot.</p>
+<p><em>Consideration:</em> fourteen rows fit on any screen without scrolling, and the status markers already
+give the "how far did this run get" read at a glance that grouping is meant to provide. Grouping
+adds a click to reach a step and hides the progress overview. <strong>Recommendation: keep the flat
+list</strong>, and add the phase names as non-interactive dividers if the grouping is wanted for
+orientation.</p>
+
+<h3>28.2 Figure palette: pastel or VEDA?</h3>
+<p>§21.4. This one genuinely depends on whether figures from VEDA are expected to look like VEDA or
+like a journal's figures. <strong>Recommendation: Option A</strong> (keep pastels as the default) with a
+one-click "VEDA palette" preset in the customizer — it preserves every figure already in draft and
+still offers the unified look.</p>
+
+<h3>28.3 <code>frontend/dist/</code>: tracked or released?</h3>
+<p>The blueprint's Option A (track the built bundle, so <code>git clone</code> + <code>install.sh</code> needs no Node) vs
+Option B (ignore it; <code>install.sh</code> fetches a release tarball). <strong>Recommendation: Option A</strong> for a lab
+tool installed from a clone — it keeps the zero-Node guarantee literal and survives having no
+network at install time. Revisit if the bundle churns.</p>
+
+<h3>28.4 Steps 2 and 3: fold into the shared layout?</h3>
+<p>They are ~200 lines of near-duplicate kept separate because their status protocol carries progress.
+Folding them in before the migration would mean one step layout rather than two to port.
+<strong>Recommendation: fold them in during Phase 0</strong>, as part of the <code>mhc_runner.py</code> extraction — the
+progress protocol is exactly what moves behind the <code>progress_callback</code>.</p>
+
+<h3>28.5 MHC-II allele coverage: fix now or at migration?</h3>
+<p>The class II table is DR-only: 1,280 alleles across 3 species, no DQ, no DP. This is a
+<em>scientific</em> limitation, not a UI one, and it silently narrows what any class II run can find.
+<strong>Recommendation: fix in Streamlit, now</strong>,
+independently of the migration — it changes results, and it is the only item in this document that
+does.</p>
+
+<h3>28.6 Raghava thresholds</h3>
+<p>The five defaults are the tools' own, not validated against this pipeline's peptide population.
+Recalibration is a research task, not an engineering one, and should be decided before Phase 4
+bakes the defaults into a new UI.</p>
+
+<div class="note"><strong>Where this leaves the plan.</strong> Phase 0 is three items from done, all of them moves
+rather than repairs. Phase 1's brief is smaller than written, because cancellation already exists
+as a tested, pure-Python service. The main thing the blueprint under-specified is the design
+system — and that is now written down in full, in Part I §4, rather than being discovered one
+<code>!important</code> at a time during the port.</div>
+
+</body>
+</html>

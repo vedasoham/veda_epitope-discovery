@@ -1,0 +1,1164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>VEDA — Part I: As Built</title>
+<style>
+  @page { size: A4; margin: 15mm 14mm 16mm 14mm; }
+  :root{
+    --cyan:#00acc1; --teal:#00796b; --mid:#26a69a; --soft:#4db6ac;
+    --ink:#0f3d3a; --text:#334155; --muted:#64748b; --line:#dbe7e5; --tint:#e6f6f7;
+  }
+  *{box-sizing:border-box}
+  body{
+    font:11pt/1.5 "Lato","Segoe UI",system-ui,sans-serif;
+    color:var(--text); margin:0; padding:0 0 2rem 0;
+  }
+  h1,h2,h3,h4{color:var(--ink); line-height:1.2; margin:0}
+  h1{font-size:25pt; font-weight:800; letter-spacing:-.4px}
+  h2{
+    font-size:15pt; font-weight:800; margin:1.9rem 0 .7rem;
+    padding-bottom:.3rem; border-bottom:2px solid var(--teal);
+    page-break-after:avoid; break-after:avoid;
+  }
+  h3{font-size:12pt; font-weight:750; margin:1.3rem 0 .45rem; color:var(--teal);
+     page-break-after:avoid; break-after:avoid}
+  h4{font-size:10.5pt; font-weight:700; margin:1rem 0 .3rem;
+     page-break-after:avoid; break-after:avoid}
+  p{margin:.5rem 0}
+  code{
+    font-family:ui-monospace,"SFMono-Regular",Menlo,monospace; font-size:.86em;
+    background:#f5f9f9; border:1px solid var(--line); border-radius:4px; padding:.5px 4px;
+  }
+  pre{
+    background:#f7fcfc; border:1px solid var(--line); border-left:3px solid var(--mid);
+    border-radius:6px; padding:.6rem .8rem; overflow:auto;
+    font-family:ui-monospace,"SFMono-Regular",Menlo,monospace; font-size:8.5pt; line-height:1.45;
+    page-break-inside:avoid;
+  }
+  pre code{background:none;border:none;padding:0;font-size:inherit}
+  table{border-collapse:collapse; width:100%; margin:.7rem 0; font-size:9pt;
+        page-break-inside:avoid}
+  th{background:var(--tint); color:var(--ink); text-align:left; font-weight:750;
+     font-size:8.5pt; letter-spacing:.3px; text-transform:uppercase;
+     padding:.4rem .5rem; border:1px solid var(--line)}
+  td{padding:.38rem .5rem; border:1px solid var(--line); vertical-align:top}
+  tbody tr:nth-child(even){background:#fbfdfd}
+  .cover{
+    background:linear-gradient(135deg,var(--cyan) 0%,var(--teal) 100%);
+    color:#fff; border-radius:14px; padding:2rem 1.8rem; margin-bottom:1.6rem;
+  }
+  .cover h1{color:#fff}
+  .cover .kicker{
+    font-size:8pt; letter-spacing:2.4px; text-transform:uppercase;
+    opacity:.85; font-weight:700; margin-bottom:.9rem;
+  }
+  .cover .sub{font-size:11pt; opacity:.95; margin-top:.7rem; max-width:46em}
+  .cover .meta{
+    margin-top:1.4rem; padding-top:.9rem; border-top:1px solid rgba(255,255,255,.3);
+    font-size:8.5pt; opacity:.9; display:flex; gap:2rem; flex-wrap:wrap;
+  }
+  .note, .warn, .ok{
+    border-radius:8px; padding:.6rem .85rem; margin:.8rem 0; font-size:9.5pt;
+    page-break-inside:avoid;
+  }
+  .note{background:#f6fcfb; border:1px solid var(--line); border-left:3px solid var(--mid)}
+  .warn{background:#fdf7ec; border:1px solid #ecd3a2; border-left:3px solid #d08c15}
+  .ok{background:#d7f2ec; border:1px solid #a9e0d5; border-left:3px solid #00897b}
+  .swatch{
+    display:inline-block; width:34px; height:14px; border-radius:3px;
+    border:1px solid rgba(15,61,58,.25); vertical-align:middle;
+  }
+  .mono{font-family:ui-monospace,"SFMono-Regular",Menlo,monospace; font-size:8.5pt}
+  .pill{
+    display:inline-block; font-size:7.5pt; font-weight:750; letter-spacing:.4px;
+    text-transform:uppercase; border-radius:999px; padding:1.5px 7px; border:1px solid;
+    white-space:nowrap;
+  }
+  .pill.done{color:#00695c;background:#d7f2ec;border-color:#a9e0d5}
+  .pill.part{color:#9a5800;background:#fdf0d8;border-color:#f3d9a6}
+  .pill.no{color:#9a2b2b;background:#fdeaea;border-color:#f3c0c0}
+  .pill.na{color:#51606f;background:#eef2f5;border-color:#dbe3e9}
+  .toc{columns:2; column-gap:2rem; font-size:9.5pt; margin:.6rem 0 0}
+  .toc div{break-inside:avoid; padding:.12rem 0}
+  .toc b{color:var(--teal); font-variant-numeric:tabular-nums; margin-right:.4rem}
+  .break{page-break-before:always; break-before:page}
+  ul,ol{margin:.45rem 0; padding-left:1.3rem}
+  li{margin:.2rem 0}
+  .small{font-size:8.5pt;color:var(--muted)}
+  figure{margin:.8rem 0; page-break-inside:avoid}
+  figcaption{font-size:8pt;color:var(--muted);margin-top:.3rem;text-align:center}
+  .kv{font-size:9pt}
+  .kv td:first-child{width:30%;font-weight:650;color:var(--ink)}
+</style>
+</head>
+<body>
+
+<div class="cover">
+  <div class="kicker">VEDA Architecture &amp; Engineering Specification · Part I of II</div>
+  <h1>VEDA As Built</h1>
+  <div class="sub">A complete record of the Streamlit application as it stands today — every file,
+  every colour token, every widget, every status protocol — written as the reference the
+  FastAPI + React rebuild will be measured against.</div>
+  <div class="meta">
+    <span><b>Project</b> &nbsp;VEDA (Vaccine Epitope Discovery &amp; Analysis)</span>
+    <span><b>Head</b> &nbsp;ea7f54b (main)</span>
+    <span><b>Blueprint baseline</b> &nbsp;7f17dc7</span>
+    <span><b>Commits since baseline</b> &nbsp;24</span>
+    <span><b>Tests</b> &nbsp;319 passing</span>
+  </div>
+</div>
+
+<h2 style="margin-top:0">Contents</h2>
+<div class="toc">
+  <div><b>01</b> Why this document exists</div>
+  <div><b>02</b> What changed since the blueprint</div>
+  <div><b>03</b> File inventory &amp; Streamlit coupling</div>
+  <div><b>04</b> The design system as built</div>
+  <div><b>05</b> The stylesheet cascade (three layers)</div>
+  <div><b>06</b> Icon set — all 28 drawings</div>
+  <div><b>07</b> Component catalogue</div>
+  <div><b>08</b> Navigation, routing &amp; session state</div>
+  <div><b>09</b> The step framework (steps 6–12)</div>
+  <div><b>10</b> Page-by-page as-built (1–14)</div>
+  <div><b>11</b> Background execution &amp; cancellation</div>
+  <div><b>12</b> Caching, mounts &amp; Docker probes</div>
+  <div><b>13</b> Publication figures — all ten</div>
+  <div><b>14</b> Services, workers, data contracts</div>
+  <div><b>15</b> Test suite</div>
+  <div><b>16</b> Known defects &amp; carried items</div>
+</div>
+
+<h2>01 · Why this document exists</h2>
+
+<p>The <em>FastAPI + React Migration Blueprint</em> was written against commit <code>7f17dc7</code>. Twenty-four
+commits have landed since, and they were not all blueprint work: roughly half came from
+direct requests — make the Stop buttons actually stop things, make the UI stop lagging,
+drop the "Proceed to…" footers, move the allele Select All controls, stop asking for a sudo
+password that isn't needed. Several of those changes <em>overtake</em> the blueprint: they solve, inside
+Streamlit, problems the blueprint had scheduled for Phase 1 of the rewrite.</p>
+
+<p>The result is that the blueprint is no longer a safe implementation brief. Its file line
+numbers are stale, its Phase 0 deliverable list is incomplete, its colour palette is a
+seven-swatch subset of the ~50 colours the app actually uses, and one of its design rules
+(the "Proceed" primary action) has since been deliberately removed from the product.</p>
+
+<p>This Part I is therefore the <strong>as-built record</strong>: what exists, to the level of the individual
+widget key and hex value. <strong>Part II</strong> is the corrected forward spec. Nothing in Part I is a
+proposal; everything in it was read out of the working tree at <code>ea7f54b</code>.</p>
+
+<div class="note"><strong>How to read the status pills.</strong>
+<span class="pill done">built</span> exists and works ·
+<span class="pill part">partial</span> exists but incomplete ·
+<span class="pill no">not built</span> ·
+<span class="pill na">n/a</span> deliberately not applicable.</div>
+
+<h2>02 · What changed since the blueprint</h2>
+
+<h3>2.1 The five requested modifications</h3>
+<table>
+<tr><th style="width:26%">Request</th><th style="width:12%">Status</th><th>How it was done</th></tr>
+<tr><td>"Stop netMHCpan button is not working. Also audit and correct all cancel buttons."</td>
+<td><span class="pill done">built</span></td>
+<td>New <code>backend/services/cancel.py</code> (217 lines) — the whole cancellation primitive. Adopted by
+11 workers. Root cause was uniform: every worker used blocking <code>subprocess.run()</code> and never read
+the <code>STOP</code> file, so the button wrote a file nobody looked at. Commit <code>50f60db</code>.</td></tr>
+<tr><td>"Stop run takes more than 30 seconds many a time."</td>
+<td><span class="pill done">built</span></td>
+<td>Same root cause, three fixes: <code>STOP</code> is now checked per <em>allele chunk</em> as well as per batch
+(one batch is a full pass over every selected allele — minutes); <code>cancel.sleep()</code> replaces
+<code>time.sleep()</code> so inter-batch waits are interruptible; and the page redraw interval drops from
+2.0 s to 0.5 s once Stop is pending (<code>poll_wait()</code>).</td></tr>
+<tr><td>"UI has delayed responses (2–3 seconds late on average)."</td>
+<td><span class="pill done">built</span></td>
+<td>Measured rather than guessed. The cost was repeated filesystem questions on a network-mounted
+project — the sidebar step scan plus five or six <code>exists()</code>/<code>stat()</code> calls per step page, each a
+round trip. New <code>services/fsinfo.py</code>: a 10-second TTL cache, invalidated deliberately whenever the
+app changes the folder. Threading the probes was tried and rejected (1.9 s → 1.06 s only, because
+GVFS funnels every request through one daemon). Commit <code>0664356</code>.</td></tr>
+<tr><td>"'Proceed to {next tool}' is not required. Remove it from all pages. Place 'Run {Tool}'
+right-aligned."</td>
+<td><span class="pill done">built</span></td>
+<td>All seven Proceed footers removed, plus the dead <code>set_step</code> helper and a commented-out
+dashboard block. New layout primitives <code>ACTION_SPLIT = [3, 2]</code> and <code>action_slot()</code>; every Run and
+Stop button in the app — the framework's two plus eight bespoke ones — now goes through it.
+Bespoke Run buttons also gained <code>type="primary"</code>, which they had been missing. Commit <code>faafedc</code>.</td></tr>
+<tr><td>"Select all / clear all must be shifted below the 'Select Target Alleles' dropdown."</td>
+<td><span class="pill done">built</span></td>
+<td>Moved on both MHC pages. <code>main.py:3425–3427</code> (class I) and <code>3639–3641</code> (class II), in a
+<code>[1, 1, 4]</code> column split so the two buttons stay narrow.</td></tr>
+</table>
+
+<h3>2.2 The blueprint's five latent bugs</h3>
+<p>All five are fixed. Four in one commit, <code>b435a95</code>; the fifth earlier than the blueprint scheduled it.</p>
+<table>
+<tr><th style="width:30%">Bug</th><th style="width:12%">Status</th><th>Note</th></tr>
+<tr><td>Step 5 tool-key bug: <code>"pan" in tool.lower()</code> matches both NetMHCpan and NetMHCIIpan</td>
+<td><span class="pill done">fixed</span></td>
+<td>Now <code>"ii" in tool.lower()</code>. This was a wrong-answer bug, not cosmetic: class II SB/WB/NB sets —
+which feed DeepLoc2 and everything after it — were silently built from class I predictions.
+Selecting both sources read class I twice and class II never.</td></tr>
+<tr><td>Global <code>os.environ</code> race in <code>run_batched_mhc()</code></td>
+<td><span class="pill done">fixed</span></td>
+<td>All five mutations removed, not merely localised. They were redundant: <code>netmhc_worker.run()</code>
+already builds a fresh env per subprocess from the tool path it is handed. <code>TMPDIR</code> is now
+<em>forced</em> there rather than defaulted, so the NetMHCpan 33-character buffer workaround no longer
+depends on a global the caller happened to set.</td></tr>
+<tr><td><code>pipeline.py:340</code> <code>stats_out</code> UnboundLocalError</td>
+<td><span class="pill done">fixed</span></td>
+<td>Hoisted out of the <code>else:</code> branch. Steps 2 and 3 call <code>process_netmhc_results()</code> with no
+<code>txt_file</code>, so it raised the moment there was output to parse.</td></tr>
+<tr><td>Stray <code>DEBUG: status=…</code> caption in Step 5</td>
+<td><span class="pill done">fixed</span></td>
+<td>Removed.</td></tr>
+<tr><td>Non-cancellable workers (steps 5, 7, 8–12)</td>
+<td><span class="pill done">fixed</span></td>
+<td><strong>Ahead of schedule.</strong> The blueprint deferred this to Phase 1's <code>JobManager</code>. It was instead
+solved inside the Streamlit app by <code>services/cancel.py</code>, which is pure Python and transfers to
+FastAPI unchanged. <em>This materially changes the Phase 1 brief</em> — see Part II §17.</td></tr>
+</table>
+
+<h3>2.3 Other substantive changes since baseline</h3>
+<ul>
+<li><strong>Server binds to 127.0.0.1</strong> instead of Streamlit's every-interface default. The blueprint
+listed this as a FastAPI hardening; it is already done. <code>VEDA_BIND=0.0.0.0</code> restores the old
+behaviour deliberately and says so on stderr.</li>
+<li><strong>Bind-mount gating</strong> — new <code>services/bindmount.py</code>. Entirely absent from the blueprint; see §12.2.</li>
+<li><strong>Conditional sudo field</strong> on Step 7 — new <code>docker_probe.daemon_reachable()</code>.</li>
+<li><strong>Resource monitor</strong> redrawn as threshold-coloured gauges inside an <code>st.fragment</code>, replacing
+four bare <code>st.metric</code> numbers and a blocking five-second loop.</li>
+<li><strong>Steps 6–12 unified</strong> into one layout (<code>ToolStep</code> + <code>render_tool_step</code>), replacing seven
+drifted copies. Commit <code>f9ca90f</code>.</li>
+<li><strong>Project model</strong> — named projects, a chosen directory, a registry, locking, relocation,
+duplication, export, archiving. Commits <code>d1cd03f</code>, <code>7d1f371</code>, <code>24da4e3</code>, <code>6de9bdd</code>.</li>
+<li><strong>Provenance recorded at launch</strong>, not at render. Commit <code>b0348d1</code>.</li>
+<li><strong>Test suite</strong> from zero to 319 tests across 14 files.</li>
+<li><strong>Lab host address scrubbed</strong> from history before first push — see Part II §20.3.</li>
+</ul>
+
+<div class="break"></div>
+<h2>03 · File inventory &amp; Streamlit coupling</h2>
+
+<p>Line counts are from <code>ea7f54b</code>. "Coupling" is the honest blocker to calling the file from a
+request handler.</p>
+
+<table>
+<tr><th style="width:27%">File</th><th style="width:7%">Lines</th><th style="width:13%">Coupling</th><th>Role</th></tr>
+<tr><td><code>src/main.py</code></td><td>4,495</td><td><span class="pill no">heavy</span></td>
+<td>The entire Streamlit application: banner, sidebar, home page, all 14 step pages, the batched
+MHC runner, the step framework. Blueprint said 4,614 — it has shrunk by 119 lines despite gaining
+features, because the Proceed footers and six duplicated step layouts went.</td></tr>
+<tr><td><code>src/dashboard.py</code></td><td>1,927</td><td><span class="pill no">heavy</span></td>
+<td>Step 14. <code>StateManager</code>, <code>_figure_data_signature()</code>, <code>_load_figure_data()</code> and ten Plotly
+figure renderers, each wrapped in its own <code>@st.fragment</code>.</td></tr>
+<tr><td><code>src/ui.py</code></td><td>1,312</td><td><span class="pill part">medium</span></td>
+<td>The design system: palette constants, 28 inline SVG icons, <code>theme_css()</code>, and every HTML
+component builder. <strong>No Streamlit import at all</strong> — it returns strings. This is the single most
+valuable file for the React port.</td></tr>
+<tr><td><code>src/widgets.py</code></td><td>332</td><td><span class="pill no">heavy</span></td>
+<td>Folder browser (<code>directory_picker</code>) and file picker (<code>file_picker</code>). Now also warns when a
+chosen folder cannot be bind-mounted.</td></tr>
+<tr><td><code>src/config.py</code></td><td>988</td><td><span class="pill done">none</span></td>
+<td>Paths, 5 interpreters, BLAST, tool paths, MHC-I/II allele tables, <code>record_run_start</code>/
+<code>record_run_finish</code>/<code>update_project_metadata</code>. Import directly from FastAPI.</td></tr>
+<tr><td><code>src/backend/projects.py</code></td><td>1,422</td><td><span class="pill part">tail only</span></td>
+<td>Registry, progress scan, atomic save, locks, <code>/proc/mounts</code> disk info, folder listing, zip
+export, relocation, duplication. Everything up to the session helpers is pure; the
+<code>_session()</code> / <code>st.session_state</code> glue in the tail is what must go. <em>The blueprint's "lines
+1054–1189" boundary no longer holds — the file has grown by 233 lines since. Identify the glue by
+name, not by line.</em> <code>done_steps()</code> is now split into <code>_scan_done_steps()</code> plus an
+<code>fsinfo</code>-cached wrapper.</td></tr>
+<tr><td><code>src/backend/pipeline.py</code></td><td>524</td><td><span class="pill done">none</span></td>
+<td>Orchestrates all 11 tools. Every runner now takes <code>stop_file</code>.</td></tr>
+<tr><td><code>src/backend/proteins.py</code></td><td>722</td><td><span class="pill done">none</span></td>
+<td>FragPipe validation, species filtering, UniProt batch fetch with 429 backoff, peptide FASTA
+generation, <code>build_peptide_protein_index()</code>.</td></tr>
+<tr><td><code>src/backend/parsers.py</code></td><td>278</td><td><span class="pill done">none</span></td>
+<td>Pure parsers for all 11 tools' output formats.</td></tr>
+<tr><td><code>src/backend/results.py</code></td><td>295</td><td><span class="pill done">none</span></td>
+<td><code>TOOL_RESULTS</code> registry, <code>summary()</code>, <code>write_canonical()</code>, <code>write_workbook()</code>. Powers Step 13.</td></tr>
+<tr><td><code>src/backend/veda_log.py</code></td><td>461</td><td><span class="pill done">none</span></td>
+<td>Thread-safe JSONL + prose logger with a <code>_redact()</code> secret scrubber.</td></tr>
+<tr><td><code>src/backend/seq2logo_runner.py</code></td><td>353</td><td><span class="pill done">none</span></td>
+<td>Auto-called by the GibbsCluster worker; writes <code>logos/*.png</code>.</td></tr>
+<tr><td><code>src/backend/ui_logic.py</code></td><td>346</td><td><span class="pill no">heavy</span></td>
+<td>Streamlit table renderers; <code>load_css()</code>. Retire. Still called for three result views
+(<code>render_deeptmhmm_results</code>, <code>render_il4pred_results</code>, and <code>load_css</code>).</td></tr>
+<tr><td><code>src/backend/workers/*.py</code></td><td>~1,400</td><td><span class="pill done">none</span></td>
+<td>Ten active workers, all now accepting <code>stop_file</code>.</td></tr>
+<tr><td><code>src/backend/services/*.py</code></td><td>1,346</td><td><span class="pill done">none</span></td>
+<td>Ten modules, all pure. See §14.</td></tr>
+<tr><td><code>src/app/css/styles.css</code></td><td>176</td><td><span class="pill no">replace</span></td>
+<td>The oldest stylesheet layer. Contains two provably dead rules — see §5.3.</td></tr>
+<tr><td><code>src/app/dashboard.py</code></td><td>—</td><td><span class="pill na">dead</span></td>
+<td>Mock dashboard. Archive.</td></tr>
+<tr><td><code>src/backend/manager.py</code>, <code>tmhmm_local_worker.py</code>, <code>tmhmm_runner.py</code>,
+<code>gibbs_worker.py</code>, <code>generate_stats.py</code></td><td>~1,100</td><td><span class="pill na">dead</span></td>
+<td>Superseded or unused. <code>generate_stats.py:6</code> still hardcodes an absolute path to a different
+pipeline. <code>pipeline.run_gibbscluster</code> + <code>gibbs_worker</code> are dead and were <em>deliberately</em> left
+un-patched during the cancellation work rather than given the appearance of support.</td></tr>
+</table>
+
+<div class="break"></div>
+<h2>04 · The design system as built</h2>
+
+<p>The blueprint's §7.2 lists seven colour tokens. The application uses approximately fifty. Every
+one below was read out of <code>src/ui.py</code>, <code>src/main.py</code> or <code>src/app/css/styles.css</code>. A React theme built
+from the blueprint's seven would lose all of §4.3 and §4.4 — which is where the app's status
+language actually lives.</p>
+
+<h3>4.1 Core palette — <code>ui.py</code> module constants</h3>
+<table>
+<tr><th style="width:13%">Constant</th><th style="width:11%">Hex</th><th style="width:9%">Swatch</th>
+<th style="width:17%">CSS variable</th><th>Where it is used</th></tr>
+<tr><td><code>CYAN</code></td><td class="mono">#00acc1</td><td><span class="swatch" style="background:#00acc1"></span></td><td><code>--veda-cyan</code></td><td>Primary gradient start, run-card left border, selection inset bar, focus borders, progress-bar gradient start</td></tr>
+<tr><td><code>TEAL</code></td><td class="mono">#00796b</td><td><span class="swatch" style="background:#00796b"></span></td><td><code>--veda-teal</code></td><td>Primary gradient end, all icon strokes by default, sidebar button text, link text, brand name</td></tr>
+<tr><td><code>TEAL_MID</code></td><td class="mono">#26a69a</td><td><span class="swatch" style="background:#26a69a"></span></td><td><code>--veda-mid</code></td><td>Progress/gauge gradient end, free-space left border</td></tr>
+<tr><td><code>TEAL_SOFT</code></td><td class="mono">#4db6ac</td><td><span class="swatch" style="background:#4db6ac"></span></td><td>—</td><td>Declared in <code>ui.py</code> but <strong>unused</strong> in <code>theme_css()</code>; survives only in <code>styles.css</code>'s legacy gradients</td></tr>
+<tr><td><code>INK</code></td><td class="mono">#0f3d3a</td><td><span class="swatch" style="background:#0f3d3a"></span></td><td><code>--veda-ink</code></td><td>All headings, card titles, metric values, shadow tint base</td></tr>
+<tr><td><code>TEXT</code></td><td class="mono">#334155</td><td><span class="swatch" style="background:#334155"></span></td><td><code>--veda-text</code></td><td>Body copy, step-list row labels</td></tr>
+<tr><td><code>MUTED</code></td><td class="mono">#64748b</td><td><span class="swatch" style="background:#64748b"></span></td><td><code>--veda-muted</code></td><td>Captions, eyebrows, sub-labels, paths, counters</td></tr>
+<tr><td><code>LINE</code></td><td class="mono">#dbe7e5</td><td><span class="swatch" style="background:#dbe7e5"></span></td><td><code>--veda-line</code></td><td>Every border in the app that is not a state colour</td></tr>
+<tr><td><code>SURFACE</code></td><td class="mono">#ffffff</td><td><span class="swatch" style="background:#ffffff"></span></td><td><code>--veda-surface</code> (fallback)</td><td>Cards, tiles</td></tr>
+<tr><td><code>TINT</code></td><td class="mono">#e6f6f7</td><td><span class="swatch" style="background:#e6f6f7"></span></td><td><code>--veda-tint</code></td><td>Hover fills, card-icon gradient, chip backgrounds, table headers</td></tr>
+</table>
+
+<h3>4.2 Step status colours — <code>ui.STATUS_COLOUR</code></h3>
+<p>These recolour both the sidebar icon stroke and the row, and are baked into regenerated CSS on
+every script run (see §6.2).</p>
+<table>
+<tr><th style="width:14%">Status</th><th style="width:11%">Hex</th><th style="width:9%">Swatch</th><th>Meaning and marker</th></tr>
+<tr><td><code>done</code></td><td class="mono">#00897b</td><td><span class="swatch" style="background:#00897b"></span></td><td>Step has output. Adds an 11×11 tick <code>::after</code> at <code>right:11px</code>, stroke-width 3.4.</td></tr>
+<tr><td><code>active</code></td><td class="mono">#ef8c20</td><td><span class="swatch" style="background:#ef8c20"></span></td><td>The next step to run. Adds a 7px dot at <code>right:13px</code> with a 3px ring at 20% alpha.</td></tr>
+<tr><td><code>pending</code></td><td class="mono">#94a3b8</td><td><span class="swatch" style="background:#94a3b8"></span></td><td>Not reached. Row text is also dimmed to <code class="mono">#8c9aa8</code>.</td></tr>
+<tr><td><code>view</code></td><td class="mono">#0288a6</td><td><span class="swatch" style="background:#0288a6"></span></td><td>A non-tool page (13, 14). No marker.</td></tr>
+</table>
+
+<h3>4.3 Semantic state colours</h3>
+<p>Each state is a <em>triple</em> — foreground, background, border — never a single hue. This is the part
+of the system the blueprint's palette omits entirely.</p>
+<table>
+<tr><th style="width:19%">State</th><th style="width:9%">Fg</th><th style="width:9%">Bg</th><th style="width:9%">Border</th><th style="width:7%">Preview</th><th>Applied to</th></tr>
+<tr><td>Done / present</td><td class="mono">#00695c</td><td class="mono">#d7f2ec</td><td class="mono">#a9e0d5</td>
+<td><span class="pill done">done</span></td><td><code>.veda-chip.done</code>, <code>.veda-pill.present</code></td></tr>
+<tr><td>In progress</td><td class="mono">#9a5800</td><td class="mono">#fdf0d8</td><td class="mono">#f3d9a6</td>
+<td><span class="pill part">5 of 12</span></td><td><code>.veda-chip.progress</code></td></tr>
+<tr><td>Empty / archived</td><td class="mono">#51606f</td><td class="mono">#eef2f5</td><td class="mono">#dbe3e9</td>
+<td><span class="pill na">not started</span></td><td><code>.veda-chip.empty</code></td></tr>
+<tr><td>Missing / absent</td><td class="mono">#9a2b2b</td><td class="mono">#fdeaea</td><td class="mono">#f3c0c0</td>
+<td><span class="pill no">missing</span></td><td><code>.veda-chip.missing</code>, <code>.veda-pill.absent</code>, <code>.veda-log-badge.bad</code></td></tr>
+<tr><td>Run-card warning</td><td class="mono">#9a5800</td><td class="mono">#fdf4e3</td><td class="mono">#f0dcb4</td>
+<td><span class="swatch" style="background:#fdf4e3;border-color:#f0dcb4"></span></td><td><code>.veda-runcard-warn</code></td></tr>
+<tr><td>Attention block</td><td class="mono">#8a5a00</td><td class="mono">#fdf7ec</td><td class="mono">#ecd3a2</td>
+<td><span class="swatch" style="background:#fdf7ec;border-color:#ecd3a2"></span></td>
+<td><code>.veda-attention</code> + <code>[class*="st-key-vedaalert"]</code>; 4px left rule <code class="mono">#d08c15</code>, dot
+<code class="mono">#d08c15</code> with a 3px ring at <code class="mono">rgba(208,140,21,.22)</code></td></tr>
+<tr><td>Alert title / code</td><td class="mono">#7a4e00</td><td class="mono">#f6e7cd</td><td>—</td>
+<td><span class="swatch" style="background:#f6e7cd"></span></td><td><code>.veda-alert-title</code>; inline code in an alert is <code class="mono">#6d4500</code> on <code class="mono">#f6e7cd</code></td></tr>
+<tr><td>Destructive</td><td class="mono">#b02a2a</td><td class="mono">#ffffff</td><td class="mono">#f0c3c3</td>
+<td><span class="swatch" style="background:#fff;border-color:#f0c3c3"></span></td>
+<td><code>[class*="st-key-vedadanger"] button</code>. Hover: bg <code class="mono">#fdf0f0</code>, border
+<code class="mono">#d98787</code>, text <code class="mono">#8f2020</code>. Deliberately <em>not</em> the confident teal.</td></tr>
+<tr><td>Log warning text</td><td class="mono">#b45309</td><td>—</td><td>—</td>
+<td><span class="swatch" style="background:#b45309"></span></td><td><code>.veda-log-v.warn</code></td></tr>
+</table>
+
+<h3>4.4 Threshold ramp (gauges, disk, telemetry)</h3>
+<p>One ramp, used by both the free-space line and the resource tiles. Note that the <em>thresholds
+differ per metric</em> — the blueprint's single "emerald &lt;60 %, amber 60–85 %, red &gt;85 %" is not what
+is built, because 60 % CPU and 60 % disk are not comparable facts.</p>
+<table>
+<tr><th style="width:12%">Level</th><th style="width:11%">Bar / rule</th><th style="width:11%">Value text</th><th style="width:11%">Background</th><th>Trigger</th></tr>
+<tr><td>Normal</td><td class="mono">cyan→mid gradient</td><td class="mono">#0f3d3a</td><td class="mono">#f6fcfb</td><td>below <em>warn</em></td></tr>
+<tr><td>Warn</td><td class="mono">#e0922a</td><td class="mono">#b4690e</td><td class="mono">#fdf7ec</td><td>see per-metric table below</td></tr>
+<tr><td>Hot / critical</td><td class="mono">#c23b3b</td><td class="mono">#b02a2a</td><td class="mono">#fdf0f0</td><td>see per-metric table below</td></tr>
+</table>
+<table>
+<tr><th style="width:16%">Tile</th><th style="width:10%">Warn at</th><th style="width:10%">Hot at</th><th>Bar scale and sub-label</th></tr>
+<tr><td>CPU</td><td>70 %</td><td>90 %</td><td>0–100 %. Sub-label <code>"{n} threads"</code>, or <code>"{n} threads · {m} cores"</code> when they differ.</td></tr>
+<tr><td>Memory</td><td>80 %</td><td>93 %</td><td>0–100 % of total. Value is <code>used_gb</code> with unit <code>/ {total} GB</code>.</td></tr>
+<tr><td>VEDA (process)</td><td>50 %</td><td>75 %</td><td>Share of system RAM. Auto-switches MB→GB at 1024 MB. Sub-label names the child-worker total, or <code>"server only"</code>.</td></tr>
+<tr><td>CPU temp</td><td>75 °C</td><td>88 °C</td><td><strong>Scaled 30–95 °C, not 0–100</strong> — <code>(t−30)/65×100</code> — because idle is 30 and throttle is 95. Sub-label <code>"throttles near 95 °C"</code>.</td></tr>
+<tr><td>Disk free</td><td>85 %</td><td>95 %</td><td>Fill is <em>used</em> percent; value is free GB.</td></tr>
+<tr><td>GPU</td><td>75 %</td><td>92 %</td><td>Utilisation. Sub-label is the device name.</td></tr>
+<tr><td>VRAM</td><td>85 %</td><td>95 %</td><td>used/total GB.</td></tr>
+</table>
+<p class="small">A sensor that is not present is <em>omitted</em>, not printed as "N/A" — a laptop with no GPU
+gains nothing from a tile saying so. Free space has its own extra rule: hard
+<code>low</code> comes from <code>projects.space_info()</code>, and a secondary amber triggers below 20 GiB.</p>
+
+<h3>4.5 Gradients, shadows, radii, motion</h3>
+<table class="kv">
+<tr><td>Primary action</td><td class="mono">linear-gradient(135deg, #00acc1, #00796b)</td></tr>
+<tr><td>Banner</td><td class="mono">linear-gradient(135deg, #00acc1 0%, #00796b 100%)</td></tr>
+<tr><td>Progress / gauge fill</td><td class="mono">linear-gradient(90deg, #00acc1, #26a69a)</td></tr>
+<tr><td>Sidebar</td><td class="mono">linear-gradient(180deg, #f3fbfb 0%, #ffffff 42%, #f7fcfc 100%)</td></tr>
+<tr><td>Selected step row</td><td class="mono">linear-gradient(90deg, rgba(0,172,193,.14), rgba(38,166,154,.07))</td> </tr>
+<tr><td>Card icon well</td><td class="mono">linear-gradient(135deg, #e6f6f7, #ffffff)</td></tr>
+<tr><td>Activity-log panel</td><td class="mono">linear-gradient(180deg, #f7fcfc, #ffffff)</td></tr>
+<tr><td>Brand mark</td><td class="mono">linear-gradient(135deg, #00acc1, #00796b)</td></tr>
+<tr><td><code>--veda-shadow</code></td><td class="mono">0 1px 2px rgba(15,61,58,.06), 0 8px 24px -12px rgba(15,61,58,.18)</td></tr>
+<tr><td><code>--veda-shadow-lift</code></td><td class="mono">0 2px 4px rgba(15,61,58,.08), 0 18px 36px -16px rgba(15,61,58,.28)</td></tr>
+<tr><td>Primary-button shadow</td><td class="mono">0 8px 18px -10px rgba(0,121,107,.9) → hover 0 10px 22px -10px rgba(0,121,107,1)</td></tr>
+<tr><td>Banner shadow</td><td class="mono">0 8px 20px -10px rgba(0,121,107,.5)</td></tr>
+<tr><td>Brand-mark shadow</td><td class="mono">0 6px 14px -6px rgba(0,121,107,.7)</td></tr>
+<tr><td>Radii</td><td class="mono">--veda-radius 14px</code> · cards 14px · banner 14px · step-title icon 13px · brand mark 11px ·
+run-card 10px · tiles 10px · step rows 9px · buttons 9px · crumb 7px · path chip 5px · pills/chips 999px</td></tr>
+<tr><td>Motion</td><td class="mono">step rows .14s ease (background, border-colour, transform) · gauge fill width .45s ease ·
+primary hover filter brightness(1.06)</td></tr>
+<tr><td>Selected-row inset</td><td class="mono">inset 2px 0 0 #00acc1</td></tr>
+</table>
+
+<h3>4.6 Typography</h3>
+<table class="kv">
+<tr><td>Body</td><td>Segoe UI / Tahoma / Geneva / Verdana stack (from <code>styles.css</code>), 0.9 rem base, line-height 1.5, colour <code class="mono">#333</code> — then overridden to <code>--veda-text</code> per component</td></tr>
+<tr><td>Brand wordmark</td><td>Orbitron, 800, 1.04 rem, letter-spacing 2.2px (sidebar); banner <code>.IEL-logo</code> Orbitron 950, <code class="mono">clamp(1.05rem, 1.9vw, 2.45rem)</code>, letter-spacing 4px</td></tr>
+<tr><td>Banner title</td><td>Lato, 500, <code class="mono">clamp(.8rem, 1.45vw, 1.75rem)</code>, uppercase, letter-spacing .5px, colour <code class="mono">#e0f2f1</code></td></tr>
+<tr><td>Step page title</td><td>1.42 rem, 700, <code>--veda-ink</code>, letter-spacing −.2px; sub-line .84 rem muted</td></tr>
+<tr><td>Section header</td><td>.98 rem, 700, ink, letter-spacing −.1px, 1px bottom rule</td></tr>
+<tr><td>Eyebrow</td><td>.605 rem, 700, uppercase, letter-spacing 1.3px, muted</td></tr>
+<tr><td>Step row</td><td>.775 rem; selected 650 weight</td></tr>
+<tr><td>Chips / pills</td><td>.64–.68 rem, 700, uppercase, letter-spacing .3–.4px</td></tr>
+<tr><td>Monospace</td><td><code class="mono">ui-monospace, SFMono-Regular, Menlo, monospace</code> — paths .615–.78 rem; session id .575 rem</td></tr>
+<tr><td>Numerals</td><td><code>font-variant-numeric: tabular-nums</code> on run-card counts and all resource values</td></tr>
+</table>
+
+<h3>4.7 Layout metrics</h3>
+<table class="kv">
+<tr><td>Content width</td><td><strong>No cap.</strong> <code>max-width:none; width:100%</code>, gutters <code class="mono">clamp(.7rem, 2.2%, 3.5rem)</code> each side — so content keeps the same proportion of the window at every size and zoom, instead of stopping at a fixed column. ~86 % of a 2560 px window is in use; the 3.5 rem ceiling only applies past ~2800 px.</td></tr>
+<tr><td>Top padding</td><td><code class="mono">calc(3.75rem + .7rem)</code> — must clear Streamlit's 60 px opaque bar, which is positioned <em>over</em> content, not above it.</td></tr>
+<tr><td>Banner height</td><td><code class="mono">clamp(88px, 7.2vw, 172px)</code>. A fixed 180 px pushed content below the fold on a laptop; a fixed 96 px letterboxed a wide screen.</td></tr>
+<tr><td>Banner logos</td><td>Institute (left, circular): <code class="mono">clamp(46px, 4.8vw, 108px)</code>. IEL + CXBL (right): <code class="mono">clamp(40px, 4.2vw, 96px)</code>, radius 12px, gap <code class="mono">clamp(6px, .8vw, 12px)</code>.</td></tr>
+<tr><td>Banner breakpoint</td><td>≤900 px → <code>flex-direction: column</code>, so three columns stack rather than squeeze.</td></tr>
+<tr><td>Home cards</td><td><code class="mono">min-height: clamp(148px, 20vh, 290px)</code> — a share of the window, not of their text. Body copy capped at 27 rem measure inside the card.</td></tr>
+<tr><td>Step rows</td><td>min-height 34px, padding <code class="mono">6px 26px 6px 38px</code> (left pad clears the 20px icon at <code>left:9px</code>), 1px gap</td></tr>
+<tr><td>Action column</td><td><code>ACTION_SPLIT = [3, 2]</code> — Run/Stop occupies the right 40 % with <code>use_container_width=True</code></td></tr>
+<tr><td>Resource grid</td><td><code class="mono">repeat(auto-fit, minmax(128px, 1fr))</code>, 8px gap</td></tr>
+<tr><td>Activity-log grid</td><td><code class="mono">52px minmax(0, 1fr)</code> — one grid so every label shares a left edge</td></tr>
+<tr><td>Free-space gauge</td><td>74px × 6px, pushed right with <code>margin-left:auto</code></td></tr>
+<tr><td>Streamlit chrome</td><td><code>header[data-testid="stHeader"]</code> height forced to 0; <code>stToolbar</code> to 40px at <code class="mono">rgba(255,255,255,.2)</code></td></tr>
+</table>
+
+<div class="break"></div>
+<h2>05 · The stylesheet cascade (three layers)</h2>
+
+<p>This is the single biggest piece of undocumented complexity in the front end, and the direct
+cause of the blueprint's "theme leakage" complaint. Three stylesheets load in a fixed order and
+the third exists mainly to undo the first two.</p>
+
+<h3>5.1 Load order</h3>
+<ol>
+<li><code>ui_logic.load_css(config.APP_DIR / "css/styles.css")</code> — <code>main.py:412</code>. The original 2024
+stylesheet.</li>
+<li>An inline <code>&lt;style&gt;</code> block — <code>main.py:454–633</code>. Banner geometry and an <em>older</em> sidebar theme.</li>
+<li><code>ui.theme_css()</code> — <code>main.py:637</code>. The current design system. Deliberately injected last:
+<em>"so its rules win where the two overlap."</em></li>
+</ol>
+
+<h3>5.2 What layer 3 is actively overriding</h3>
+<table>
+<tr><th style="width:22%">Property</th><th style="width:30%">Layer 1 / 2 value</th><th>Layer 3 value, and why</th></tr>
+<tr><td>Sidebar row hover</td><td class="mono">border #3b82f6, bg #eff6ff, text #1d4ed8, translateX(4px)</td>
+<td>Teal: bg <code class="mono">#e6f6f7</code>, border <code class="mono">rgba(0,172,193,.35)</code>, text <code class="mono">#00796b</code>, no transform. <strong>A blue that fought the teal banner on the same screen.</strong></td></tr>
+<tr><td>Sidebar row selected</td><td class="mono">bg #eff6ff, border #3b82f6, text #1d4ed8</td>
+<td>Teal gradient + <code class="mono">inset 2px 0 0 #00acc1</code></td></tr>
+<tr><td>Sidebar background</td><td class="mono">radial #e0f7fa / #e0f2f1 on white</td><td>Vertical <code class="mono">#f3fbfb → #fff → #f7fcfc</code></td></tr>
+<tr><td>Banner min-height</td><td class="mono">180px</td><td class="mono">clamp(88px, 7.2vw, 172px)</td></tr>
+<tr><td>Banner radius</td><td class="mono">15px</td><td class="mono">14px</td></tr>
+<tr><td>Banner gradient</td><td>L1 <code class="mono">#00acc1→#26a69a→#4db6ac</code>; L2 <code class="mono">#00acc1→#00796b</code></td><td>Unchanged from L2 — L1's three-stop version is fully overridden</td></tr>
+<tr><td>Banner <code>::before</code></td><td>L1: a 3 s infinite <code>shimmer</code> keyframe animation</td><td>L2 redefines <code>::before</code> as a static radial dot pattern, so <strong>the shimmer animation never runs</strong></td></tr>
+<tr><td><code>.IEL-logo</code></td><td>L1 2.5 rem gradient-clipped text; L2 <code class="mono">clamp(1.6rem,2.6vw,3rem)</code>, ls 6px</td>
+<td><code class="mono">clamp(1.05rem,1.9vw,2.45rem)</code>, ls 4px. L2 already forces solid white over L1's gradient fill.</td></tr>
+<tr><td>Every button</td><td>L1: teal gradient, <strong>uppercase</strong>, letter-spacing .5px, .75 rem, translateY(−1px) on hover</td>
+<td>L3 restyles sidebar buttons to white-with-teal-border, primary to the gradient, and must then <em>individually undo</em> L1's uppercase/gradient/shadow for <code>kind="tertiary"</code> links, the folder list, and danger buttons</td></tr>
+<tr><td><code>.block-container</code> padding-top</td><td class="mono">1rem</td><td class="mono">calc(3.75rem + .7rem)</td></tr>
+</table>
+
+<div class="note"><strong>The cost of this.</strong> Three of layer 3's blocks exist only to defeat layer 1's
+<code>.stButton &gt; button</code> rule: the folder-browser list (<code>[class*="st-key-vedafolders"] button</code>, 9
+<code>!important</code> declarations), the tertiary link style (8 <code>!important</code>), and the danger button
+(5 <code>!important</code>). In the React port, deleting layer 1 and layer 2 removes all three blocks
+outright — roughly 60 lines of CSS whose only job is undoing other CSS.</div>
+
+<h3>5.3 Two provably dead rules in <code>styles.css</code></h3>
+<pre><code>/* styles.css:165 — :contains() is not valid CSS. jQuery had it; browsers never did.
+   This selector never matches, so the copy-protection on the Fetched Protein
+   Details table has never been in effect. */
+h3:has(span:contains("Fetched Protein Details")) + .stDataFrame .ag-cell { user-select: none; }
+
+/* styles.css:173 — a generated Streamlit class hash from a long-dead version.
+   Current Streamlit uses [data-testid="stSidebar"]. Never matches. */
+.css-1d391kg { background: linear-gradient(180deg, #00acc1 0%, #26a69a 100%); color: white; }</code></pre>
+<p>Also effectively dead: <code>body</code>'s <code class="mono">linear-gradient(135deg,#e3f2fd,#b2dfdb)</code> (Streamlit paints its
+own app background over it), <code>.step-container</code> (no element carries that class any more), and
+<code>.subtle-button</code> (unused).</p>
+
+<div class="break"></div>
+<h2>06 · Icon set — all 28 drawings</h2>
+
+<p>Icons are hand-built inline SVG, not an icon font and not emoji. The reasoning is recorded in
+<code>ui.py</code>'s own docstring: emoji render differently on every machine, cannot take the theme's
+colours, and cannot show state.</p>
+
+<h3>6.1 Common attributes</h3>
+<pre><code>viewBox="0 0 24 24"  fill="none"  stroke="{colour}"  stroke-width="1.7"
+stroke-linecap="round"  stroke-linejoin="round"</code></pre>
+<p>Stroke-only by deliberate choice: a stroke drawing can be recoloured by substituting one string,
+which a filled one cannot. Drawn to read at 18 px, so no detail is smaller than about 2 units.
+Render sizes in use: 20 px (sidebar row, section header), 21 px (brand mark), 24 px (step title),
+29 px (home card).</p>
+
+<h3>6.2 How they reach <code>st.radio</code></h3>
+<p>Streamlit radio option labels are plain text and carry no attribute to hook onto — their
+<em>order</em> is the only thing identifying them, fixed by <code>projects.STEP_LABELS</code>. So
+<code>ui.step_styles()</code> regenerates a stylesheet on every script run with one
+<code>:nth-child(i)::before</code> rule per step, each carrying a percent-encoded data-URI of that step's
+icon in that step's status colour. A few hundred bytes per run.</p>
+<p>Encoding is done by hand rather than with <code>urllib.parse.quote</code>, because only <code>%</code>, <code>#</code>, <code>&lt;</code>,
+<code>&gt;</code>, <code>"</code> and newline actually break inside a CSS <code>url()</code>, and encoding the rest makes the
+stylesheet unreadable in the browser inspector.</p>
+<p>The native radio dot is hidden (<code>label &gt; div:first-child { display:none }</code>) — the icon and the
+highlight already say which row is selected. Labels are forced to one line
+(<code>white-space:nowrap; text-overflow:ellipsis</code>) because "14. Publication Figures" wraps otherwise
+and breaks the even rhythm of the list.</p>
+
+<h3>6.3 The drawings</h3>
+<table>
+<tr><th style="width:24%">Key</th><th style="width:30%">Subject</th><th>Construction</th></tr>
+<tr><td><code>1. Upload &amp; Filter</code></td><td>Tray with an arrow going in</td><td>Vertical shaft + chevron + open tray with rounded corners</td></tr>
+<tr><td><code>2. NetMHCpan</code></td><td>One binding groove, peptide laid in it</td><td>Single 9-radius arc, a bar, three r=.6 dots</td></tr>
+<tr><td><code>3. NetMHCIIpan</code></td><td>Two grooves — class II is a dimer</td><td>Two nested arcs (r9, r7.5) + shorter bar</td></tr>
+<tr><td><code>4. GibbsCluster</code></td><td>Points gathered into groups</td><td>Three r=2.4 circles with two connecting strokes</td></tr>
+<tr><td><code>5. DeepLoc2</code></td><td>A pin — where in the cell</td><td>Teardrop path + r=2.5 inner circle</td></tr>
+<tr><td><code>6. DeepTMHMM</code></td><td>A bilayer with helices crossing it</td><td>Two horizontals at y8.5/y15.5, three verticals of differing extent</td></tr>
+<tr><td><code>7. Vaxign-ML</code></td><td>Shield, checked — is it protective</td><td>Shield outline + tick</td></tr>
+<tr><td><code>8. AlgPred</code></td><td>Pollen grain — allergenicity</td><td>r=3.2 centre + 8 radial spokes (4 axial, 4 diagonal)</td></tr>
+<tr><td><code>9. ToxinPred</code></td><td>Hazard triangle — toxicity</td><td>Triangle + exclamation stroke + dot</td></tr>
+<tr><td><code>10. IL2Pred</code></td><td>Three-node signalling molecule</td><td>Three r=2.3 circles in a triangle, three edges</td></tr>
+<tr><td><code>11. IL4Pred</code></td><td>Four-node — a different interleukin</td><td>r=2.3 hub + three r=1.8 satellites</td></tr>
+<tr><td><code>12. IFNEpitope</code></td><td>Emitted signal — interferon response</td><td>r=1.6 core + two pairs of concentric arcs (r4.8, r8.8)</td></tr>
+<tr><td><code>13. Results</code></td><td>A table of collected output</td><td>Rectangle + header rule + one column divider</td></tr>
+<tr><td><code>14. Publication Figures</code></td><td>Plotted bars</td><td>Baseline + three bars of differing height</td></tr>
+<tr><td><code>home</code></td><td>House</td><td>Roof chevron + body</td></tr>
+<tr><td><code>open</code></td><td>Folder with an arrow leaving it</td><td>Folder tab + body + arrow</td></tr>
+<tr><td><code>new</code></td><td>Plus in a circle</td><td>r=8.6 circle + cross</td></tr>
+<tr><td><code>results</code></td><td>Bars with plotted points</td><td>Three bars + three r=1.4 markers at their tips</td></tr>
+<tr><td colspan="3" style="background:var(--tint);font-weight:700;color:var(--ink)">In-page section headers — prefixed <code>ui:</code> so a step label can never collide with one</td></tr>
+<tr><td><code>ui:folder</code></td><td>Folder</td><td>Used for every "File Status" header</td></tr>
+<tr><td><code>ui:chart</code></td><td>Bar chart</td><td>"Results", "Statistics", "Publication figures"</td></tr>
+<tr><td><code>ui:list</code></td><td>Bulleted list</td><td>"Detailed Results"</td></tr>
+<tr><td><code>ui:globe</code></td><td>Globe with meridian</td><td>Step 6 "Where to run"</td></tr>
+<tr><td><code>ui:dna</code></td><td>Double helix</td><td>"Input", and the two extraction panels</td></tr>
+<tr><td><code>ui:cluster</code></td><td>Three rounded squares + a cross</td><td>Step 4 "GibbsCluster Results"</td></tr>
+<tr><td><code>ui:sliders</code></td><td>Two sliders</td><td>"Settings"</td></tr>
+<tr><td><code>ui:clock</code></td><td>Clock face</td><td>Declared; currently unused</td></tr>
+</table>
+<p class="small">Two helpers render them: <code>ui.svg(name, colour, size)</code> for inline use inside an
+<code>st.markdown</code> block, and <code>ui.svg_data_uri(name, colour)</code> for a CSS <code>url()</code> value.
+<code>ui._tick_uri(colour)</code> builds the done-marker tick separately at stroke-width 3.4.</p>
+
+<div class="break"></div>
+<h2>07 · Component catalogue</h2>
+
+<p>Every component is a pure function in <code>ui.py</code> returning an HTML string, rendered through
+<code>st.markdown(..., unsafe_allow_html=True)</code>. All user-supplied text passes through <code>ui._esc()</code>
+(escapes <code>&amp; &lt; &gt; "</code>) — necessary because project names come from a text box and would otherwise
+inject markup into the sidebar.</p>
+
+<table>
+<tr><th style="width:23%">Builder</th><th style="width:22%">Root class</th><th>Content and notable detail</th></tr>
+<tr><td><code>sidebar_brand()</code></td><td><code>.veda-brand</code></td><td>38px gradient mark holding a 21px white home icon, "VEDA" in Orbitron, "Epitope Discovery" eyebrow, 1px bottom rule</td></tr>
+<tr><td><code>project_card(rec, warning)</code></td><td><code>.veda-runcard</code></td><td>Name (ellipsised, full value in <code>title</code>), status tail, <code>done/total</code> count, 5px progress bar, monospace path, optional note (2-line clamp), optional amber warning. 3px cyan left border.</td></tr>
+<tr><td><code>project_row(rec)</code></td><td><code>.veda-runrow</code></td><td>Home-page list row: name, meta line ("opened …" / "next: …"), path, progress bar, note, and a state chip chosen from missing → finished → archived → not-started → "N of M"</td></tr>
+<tr><td><code>home_card(...)</code></td><td><code>.veda-card</code></td><td>46px icon well, title, body, count chip. The chip row is <em>always</em> present — invisible when empty — so all three buttons share a baseline.</td></tr>
+<tr><td><code>home_lead()</code>, <code>counters_line()</code></td><td><code>.veda-home-lead</code>, <code>.veda-counters</code></td><td>Centred lead sentence; "<em>N</em> projects listed · <em>N</em> created · <em>N</em> finished · since <em>date</em>"</td></tr>
+<tr><td><code>step_header(label, blurb)</code></td><td><code>.veda-steptitle</code></td><td>44px icon tile, <code>&lt;h2&gt;</code> name, blurb, and a right-aligned "Step <em>n</em> of 12" pill (or "Overview" for 13/14)</td></tr>
+<tr><td><code>section_header(text, icon, note)</code></td><td><code>.veda-section</code></td><td>Replaces <code>#### 📂 File Status</code>. A markdown heading with an emoji renders at whatever size and colour the browser's emoji font feels like; this matches the step icon above it.</td></tr>
+<tr><td><code>file_line(label, path, size, present)</code></td><td><code>.veda-fileline</code></td><td>Label, present/missing pill (with a 6px <code>::before</code> dot in <code>currentColor</code>), monospace path chip, size. Replaces "Status: ✅ Present".</td></tr>
+<tr><td><code>space_line(info, prefix, path_hint)</code></td><td><code>.veda-space</code></td><td>Free space said <em>where it is</em>: "<strong>290.3 GB free</strong> on <code>/home</code>", sub-line "device · 69 % used of 915.6 GB", 74px gauge. Three severity levels.</td></tr>
+<tr><td><code>resource_tiles(reading)</code></td><td><code>.veda-res</code></td><td>Auto-fit grid of up to 7 tiles. Each: label, value + unit, 5px bar, sub-line. See §4.4.</td></tr>
+<tr><td><code>log_panel(rows)</code>, <code>log_badge(text, kind)</code></td><td><code>.veda-log</code></td><td>Two-column grid. Replaced five independent <code>st.caption</code> calls that each found their own left edge. Badge kinds: default, <code>zero</code>, <code>bad</code>.</td></tr>
+<tr><td><code>crumb(path)</code>, <code>destination_line(path, exists)</code></td><td><code>.veda-crumb</code>, <code>.veda-dest</code></td><td>Folder-browser breadcrumb; destination says "exists already — its contents will be adopted" or "will be created"</td></tr>
+<tr><td><code>note_block(text, small)</code></td><td><code>.veda-note</code></td><td>2px cyan left rule at 40 % alpha; small variant clamps to 2 lines</td></tr>
+<tr><td><code>step_styles(statuses)</code></td><td>— (regenerated CSS)</td><td>See §6.2</td></tr>
+</table>
+
+<div class="note"><strong>One deliberate non-choice worth preserving.</strong> <code>.veda-runcard-path</code> does <em>not</em> use
+<code>direction: rtl</code>. That would truncate a long path from the left, which is what you want — but it
+also relocates the leading <code>/</code> to the end, so <code>/home/x/data</code> displayed as <code>home/x/data/</code>.</div>
+
+<div class="break"></div>
+<h2>08 · Navigation, routing &amp; session state</h2>
+
+<h3>8.1 The 14 steps</h3>
+<p><code>projects.STEP_LABELS</code> is the single ordered source of truth; the sidebar's <code>:nth-child</code> CSS
+depends on this order.</p>
+<pre><code>1. Upload &amp; Filter      5. DeepLoc2      9. ToxinPred      13. Results
+2. NetMHCpan            6. DeepTMHMM    10. IL2Pred        14. Publication Figures
+3. NetMHCIIpan          7. Vaxign-ML    11. IL4Pred
+4. GibbsCluster         8. AlgPred      12. IFNEpitope</code></pre>
+<p><code>PIPELINE_STEPS</code> = steps 1–12 (the ones that count toward "N of 12"). <code>STEP_TOOL_KEY</code> maps
+steps 2–12 to their <code>backend.results</code> key. <code>STEP1_MARKERS</code> names the six files any of which means
+step 1 produced something — step 1's output is an <em>input</em> to everything downstream rather than a
+tool result, so it is not in the results registry.</p>
+
+<h3>8.2 URL contract</h3>
+<p>Streamlit keeps session state per websocket connection, and a browser refresh opens a new one —
+so a reload used to drop the open project and bounce the user back to the chooser, mid-run. The
+URL is what prevents that.</p>
+<table class="kv">
+<tr><td><code>?view=home</code></td><td>The chooser</td></tr>
+<tr><td><code>?p=&lt;project-id&gt;&amp;step=&lt;label&gt;</code></td><td>A step page. Written after the page is decided, not before, so it records the result of the run rather than racing it.</td></tr>
+<tr><td>Bare URL</td><td>Stays on Home. It used to reopen <code>last_active</code>, which meant launching the app dropped you into a pipeline step you had not asked for — starting the app and opening a particular step are different intentions.</td></tr>
+<tr><td>Idempotence</td><td>Applied once per distinct parameter set, tracked in <code>_veda_link</code>. After that the sidebar owns the current step, or every rerun would snap back.</td></tr>
+</table>
+<p>A side benefit the blueprint should keep: this makes a step <em>linkable</em>, which Streamlit otherwise
+has no way to do — and it is how <code>tools/capture_screens.py</code> reaches step pages (by query string,
+not by clicking).</p>
+
+<h3>8.3 Session state keys</h3>
+<table>
+<tr><th style="width:30%">Key</th><th>Purpose</th></tr>
+<tr><td><code>pipeline_step_radio</code></td><td>Current step. Initialised to <code>"1. Upload &amp; Filter"</code>.</td></tr>
+<tr><td><code>protein_df</code>, <code>filtered_df</code></td><td>Step 1 dataframes</td></tr>
+<tr><td><code>peptide_count</code></td><td>Step 1 count</td></tr>
+<tr><td><code>is_fetching</code>, <code>fetch_progress_idx</code>, <code>fetched_seq_cache</code>, <code>fetch_failed_ids</code></td><td>UniProt fetch state (5 proteins per full page rerun)</td></tr>
+<tr><td><code>is_refetching</code>, <code>refetch_seq_cache</code></td><td>UniProt re-fetch state</td></tr>
+<tr><td><code>selected_species_list</code></td><td>Step 1 species chips</td></tr>
+<tr><td><code>selected_alleles_i</code>, <code>selected_alleles_ii</code></td><td>MHC allele multiselects; the Select All / Clear callbacks write these directly</td></tr>
+<tr><td><code>netmhcpan_complete</code>, <code>netmhciipan_complete</code></td><td>Result-availability latches</td></tr>
+<tr><td><code>mhc_filtered_files_generated</code></td><td>Step 5 gate</td></tr>
+<tr><td><code>results_collected</code></td><td>Step 13 manifest</td></tr>
+<tr><td><code>veda_step_status</code></td><td>Last-seen status per status file — drives cache invalidation (§12.1)</td></tr>
+<tr><td><code>veda_monitor_live</code></td><td>Resource-monitor live toggle, off by default</td></tr>
+<tr><td><code>veda_home_panel</code></td><td>Which home panel is open</td></tr>
+<tr><td><code>_veda_link</code></td><td>URL idempotence token</td></tr>
+</table>
+<p class="small">Plus ~160 widget keys on Step 14 (<code>pub_f&lt;n&gt;_*</code>) and the per-step parameter keys
+listed in §10.</p>
+
+<h3>8.4 Sidebar composition, top to bottom</h3>
+<ol>
+<li><code>ui.sidebar_brand()</code></li>
+<li><strong>Home</strong> button, full width, <code>:material/home:</code></li>
+<li>If a project is open — "Open project" eyebrow, <code>ui.project_card()</code> with any space warning, and
+a lock-clash warning naming the other host and time if <code>held_elsewhere()</code> returns</li>
+<li>If on a step page — "Pipeline" eyebrow, the regenerated step CSS, then the 14-option radio.
+<em>Option labels are escaped as</em> <code>s.replace(". ", "\\. ", 1)</code>: Streamlit renders labels as Markdown,
+and "1. " at line start is an ordered-list marker, so every step number was being parsed away.</li>
+<li><strong>Mark project finished</strong> / <strong>Reopen project</strong> — "a project that deliberately skips tools is
+finished before 12 of 12"</li>
+<li>Divider, then the <strong>Activity log</strong> expander: a 6-row grid (Session, Runs, Errors, Installed,
+Doctor, Folder), a 15-row run table, the last 10 errors, and a Download log button</li>
+</ol>
+
+<div class="break"></div>
+<h2>09 · The step framework (steps 6–12)</h2>
+
+<p>Seven pages that ask the same questions in the same order — which file, with what settings, is it
+running, what did it produce, what did it log — each previously answering them in its own copied
+hundred-odd lines. The copies had drifted: three wordings for a missing input, two column splits,
+three different Run-button headings, five private copies of the same CSV-counting loop each
+wrapped in a bare <code>except: pass</code>, and a result row that appeared only after a run had finished.</p>
+
+<h3>9.1 The <code>ToolStep</code> dataclass</h3>
+<p>Frozen. Data for what a tool shares with the others; a function for each thing that is genuinely
+its own.</p>
+<table>
+<tr><th style="width:21%">Field</th><th style="width:12%">Type</th><th>Meaning</th></tr>
+<tr><td><code>key</code></td><td>str</td><td>Name in <code>project_data.json</code>, and the folder name</td></tr>
+<tr><td><code>label</code>, <code>blurb</code>, <code>tool</code></td><td>str</td><td>Sidebar label; line under the title; what the buttons call it</td></tr>
+<tr><td><code>choices</code>, <code>fallback</code></td><td>tuple, str</td><td>Inputs to offer best-first; named as missing when none exist</td></tr>
+<tr><td><code>runner</code></td><td>Callable</td><td>What the background worker calls</td></tr>
+<tr><td><code>result_rel</code>, <code>log_rel</code></td><td>str</td><td>Paths under the tool's folder. <code>result_rel</code> may contain <code>{stem}</code> — only Vaxign-ML uses it, but the whole layout must wait for the input picker because of it</td></tr>
+<tr><td><code>subdir</code></td><td>str</td><td>Folder name when it differs from <code>key</code> (only <code>vaxign_ml</code> → <code>vaxign</code>)</td></tr>
+<tr><td><code>fasta_arg</code></td><td>str</td><td>The runner's name for the input — <code>fasta_file</code> or <code>fasta_path</code></td></tr>
+<tr><td><code>min_len</code>, <code>max_len</code>, <code>length_note</code>, <code>filter_input</code></td><td>int/str/bool</td><td>Length pre-filter and what to say when nothing is in range</td></tr>
+<tr><td><code>extra_files</code></td><td>tuple</td><td>Additional File Status rows</td></tr>
+<tr><td><code>tally</code></td><td>tuple</td><td><code>(column, value, sentence, provenance_key)</code>. Five of the seven summarise with one count over the result CSV, so it is data rather than a function.</td></tr>
+<tr><td><code>next_step</code></td><td>str</td><td><strong>Vestigial.</strong> Named the Proceed target; the footers are gone and nothing reads it.</td></tr>
+</table>
+<p>Ten optional hooks, each belonging to one or two tools: <code>params</code>, <code>prelude</code>, <code>notice</code>, <code>gate</code>,
+<code>launch</code>, <code>on_stop</code>, <code>running_note</code>, <code>summarise</code>, <code>on_results</code>.</p>
+
+<h3>9.2 <code>render_tool_step()</code> — the fixed order</h3>
+<ol>
+<li><code>ui.step_header()</code></li>
+<li>Build <code>ctx</code>: <code>work</code>, <code>log</code>, <code>status_file</code>, <code>stop</code>, <code>status</code>, <code>is_running</code>, <code>is_completed</code>, <code>elapsed</code></li>
+<li><code>prelude(ctx)</code> — anything that must be settled before an input can be chosen</li>
+<li>"Input" section → <code>_step_input()</code> → resolve <code>ctx.results</code> → <code>notice(ctx)</code></li>
+<li>"File Status" section → Input FASTA, any <code>extra_files</code> that exist, Output Dir, the result file,
+the log file. <em>The result row is shown whether or not it is there</em> — a row that appears only on
+success cannot tell you a run produced nothing.</li>
+<li>If the input is missing: one info message and stop. Otherwise "Settings" →
+<code>kwargs = params(ctx)</code>, then <code>kwargs.setdefault("stop_file", ctx.stop)</code></li>
+<li><code>gate(ctx)</code> → a reason the run is held back, or <code>None</code></li>
+<li>Running → <code>_step_running()</code>; else <code>_step_run_button()</code>; then <code>_step_outcome()</code></li>
+<li>If not running, the log viewer, expanded when the run failed</li>
+</ol>
+
+<div class="note"><strong>The one line that fixed Stop for six of seven tools.</strong>
+<code>kwargs.setdefault("stop_file", ctx.stop)</code> is handed to every runner by the framework rather than
+asked for by each spec. Six of the seven never received it, so Stop wrote a file nobody read and
+the step ran to completion regardless.</div>
+
+<h3>9.3 Shared input pools</h3>
+<p>One list each, deliberately — "a tool that silently looks at a different set of files than its
+neighbour is how a run ends up scoring the wrong peptides."</p>
+<pre><code>PEPTIDE_CHOICES = inputs/safe_peptides.fasta, inputs/vaxign_sb_peptides.fasta,
+                  inputs/vaxign_peptides.fasta, inputs/SB_peptides.fasta,
+                  inputs/WB_peptides.fasta, inputs/NB_peptides.fasta, peptide.fasta
+
+PROTEIN_CHOICES = inputs/deeploc_filtered_proteins.fasta, inputs/safe_proteins.fasta,
+                  inputs/SB_proteins.fasta, inputs/WB_proteins.fasta,
+                  inputs/NB_proteins.fasta, master_proteins.fasta</code></pre>
+
+<h3>9.4 The seven specifications</h3>
+<table>
+<tr><th style="width:9%">Step</th><th style="width:11%">Key / folder</th><th style="width:19%">Result · Log</th><th style="width:13%">Length filter</th><th>Parameters and hooks</th></tr>
+<tr><td>6. DeepTMHMM</td><td><code>deeptmhmm</code></td><td><code>deeptmhmm/result.json</code> · <code>deeptmhmm/deeptmhmm.log</code></td><td>none applied</td>
+<td><em>prelude</em> cloud/local radio + measured comparison table + Docker readiness; <em>params</em> <code>machine</code>; <em>gate</em> consent checkbox (cloud) or Docker + bind-mount (local); <em>launch</em> logs <code>cloud_submit</code> or <code>local_run</code>; <em>running_note</em>, <em>on_stop</em>, <em>summarise</em>, <em>on_results</em></td></tr>
+<tr><td>7. Vaxign-ML</td><td><code>vaxign_ml</code> → <code>vaxign/</code></td><td><code>{stem}.result.tsv</code> · <code>vaxign.log</code></td><td><code>filter_input=False</code> — takes whole proteins</td>
+<td><em>notice</em> non-standard AA scan (U B Z J X O); <em>params</em> organism radio (g+ / g− / virus), conditional sudo field, <code>threads=15</code>; <em>gate</em> <code>bindmount.docker_problem()</code>; <em>summarise</em> counts <code>prediction == 1</code> then runs SB extraction</td></tr>
+<tr><td>8. AlgPred</td><td><code>algpred</code></td><td><code>algpred/algpred_results.csv</code> · <code>algpred/algpred.log</code></td><td><code>min_len=5</code></td>
+<td>Threshold slider 0.1–1.0 default <strong>0.3</strong> ("higher is more specific"); Model select 2=Hybrid (BLAST+ARPs) / 1=AAC; tally <code>Prediction == "Non-Allergen"</code></td></tr>
+<tr><td>9. ToxinPred</td><td><code>toxinpred</code></td><td><code>toxinpred/toxinpred_results.csv</code> · <code>…/toxinpred.log</code></td><td><code>min_len=4</code></td>
+<td>Threshold 0.0–1.0 default <strong>0.6</strong>; Model 1=AAC RF / 2=Hybrid; tally <code>"Non-Toxin"</code></td></tr>
+<tr><td>10. IL2Pred</td><td><code>il2pred</code></td><td><code>il2pred/il2pred_results.csv</code> · <code>…/il2pred.log</code></td><td>none</td>
+<td><em>prelude</em> builds <code>inputs/safe_peptides.fasta</code> = AlgPred ∩ ToxinPred, plus <code>safe_proteins.fasta</code>; Threshold default <strong>0.6</strong>; Job 1/2/3; Model 1=ET / 2=Hybrid; extra File Status row for safe proteins; tally <code>"il2 inducing"</code></td></tr>
+<tr><td>11. IL4Pred</td><td><code>il4pred</code></td><td><code>il4pred/il4pred_results.csv</code> · <code>…/il4pred.log</code></td><td><code>config.IL4PRED_MIN_LEN</code>–<code>MAX_LEN</code> (9–22)</td>
+<td><em>notice</em> explains the hard 9–22 limit; Threshold default <strong>0.5</strong>; Host 1=Human / 2=Mouse; Model Main/Alt1/Alt2; tally <code>"IL4-inducing"</code>; <em>on_results</em> renders the detailed table</td></tr>
+<tr><td>12. IFNEpitope</td><td><code>ifnepitope</code></td><td><code>ifnepitope/ifnepitope_results.csv</code> · <code>…/ifnepitope.log</code></td><td><strong>dynamic</strong> — <code>ctx.min_len = window</code></td>
+<td>Job 1=Predict / 3=Scan; Host Human/Mouse; Threshold default <strong>0.50</strong>; in Scan mode a Window slider 8–20 default 8, which then <em>becomes</em> the length filter — IFNEpitope cannot score anything shorter than its window; tally <code>"IFN-γ inducer"</code></td></tr>
+</table>
+
+<h3>9.5 <code>_slider_params()</code></h3>
+<p>Parameter widgets as data — one column each, in the order given, keys namespaced
+<code>{step.key}_{name}</code>. Takes <code>("slider", name, label, (low, high, default), help?)</code> or
+<code>("select", name, label, options, labels)</code>. Five of the seven tools declare their entire settings
+bar this way.</p>
+
+<div class="break"></div>
+<h2>10 · Page-by-page as-built</h2>
+
+<h3>Step 1 — Upload &amp; Filter</h3>
+<p><em>"Load a FragPipe table or a protein FASTA, filter it, and build the peptide set."</em></p>
+<ul>
+<li><strong>Auto-restore</strong> from <code>project_config.json</code> when session state is empty — re-reads the recorded
+upload through <code>safe_upload_path()</code> (the same reduction as on the way in, so a config written
+before that guard existed can still hold a path-ish name), re-runs the filter, and restores
+fetched sequences if present.</li>
+<li><strong>Active-file banner</strong>: name · size · species.</li>
+<li><strong>Source Type</strong> radio — "FragPipe Output" / "Protein FASTA", horizontal.</li>
+<li><strong>Where is the file?</strong> radio — "Upload from this computer" / "Already in the project folder".
+The second route exists because the file is often already where the project lives, and
+<code>st.file_uploader</code> cannot open in that folder: the browser's dialog does not let a page choose
+where it starts. So there is a browser of our own, which does.</li>
+<li><strong>FASTA path</strong>: Process FASTA → save, parse, write <code>project_config.json</code>, copy to
+<code>peptide.fasta</code>, record provenance.</li>
+<li><strong>FragPipe path</strong>: species selectbox with an <code>on_change</code> adder, a custom-keyword text input +
+Add Custom, a Selected Species line with Clear Selection, then <strong>Validate &amp; Filter</strong> and
+<strong>Generate peptide.fasta</strong> side by side.</li>
+<li><strong>Target Species Statistics</strong> — three metrics: Total Peptides, Unique Peptides, Proteins to Fetch.</li>
+<li><strong>UniProt fetch</strong> — 5 proteins per full page rerun, with a failed-ID list and a re-fetch path.</li>
+</ul>
+<div class="warn"><strong>Known rough edge.</strong> Every upload branch rejects an unsafe filename with
+<code>st.stop()</code> after logging <code>upload_rejected</code>. That is correct, but the three branches duplicate the
+same eight lines.</div>
+
+<h3>Steps 2 &amp; 3 — NetMHCpan / NetMHCIIpan</h3>
+<p>Structurally identical; differences noted.</p>
+<table class="kv">
+<tr><td>1 · Species filter</td><td>Checkbox grid, 5 columns, each labelled <code>"{species} ({allele count})"</code>, keys <code>sp_chk_{i}</code> / <code>sp_chk_ii_{i}</code></td></tr>
+<tr><td>2 · Allele multiselect</td><td><code>selected_alleles_i</code> / <code>selected_alleles_ii</code>, populated only from checked species</td></tr>
+<tr><td>Select All Visible / Clear Selection</td><td><strong>Below the multiselect</strong>, in a <code>[1, 1, 4]</code> split, as <code>on_click</code> callbacks writing session state directly. Keys <code>mhc1_select</code>/<code>mhc1_clear</code>, <code>mhc2_select</code>/<code>mhc2_clear</code>.</td></tr>
+<tr><td>Selected count</td><td><code>**Selected Alleles:** `N`</code></td></tr>
+<tr><td>Threads</td><td>Slider 1–<code>os.cpu_count()</code>, default <code>min(4, max)</code></td></tr>
+<tr><td>Window size</td><td><strong>I:</strong> 8–25, default 9. <strong>II:</strong> 13–25, default 15. "Sequences longer than this will be chopped into sliding windows. Shorter sequences are evaluated as-is."</td></tr>
+<tr><td>Paths</td><td><code>netmhcpan/</code> · <code>netmhciipan/</code> → <code>netmhc_results.json</code>, <code>NetMHCpan.log</code> / <code>NetMHCIIpan.log</code>, <code>status.txt</code>, <code>STOP</code></td></tr>
+<tr><td>Resume banner</td><td>When <code>batch_*.json</code> exist but <code>netmhc_results.json</code> does not: <strong>Resume Run</strong> / <strong>Start Fresh</strong>, the latter <code>rmtree</code>-ing the folder first</td></tr>
+<tr><td>Progress</td><td>4 metrics (Total Batches, Parts per Batch, Completed, Pending) + a progress bar; during finalisation, 3 metrics (Total Files, Processed, Pending)</td></tr>
+<tr><td>Results</td><td><code>display_netmhc_stats()</code>: peptide/allele counts, SB/WB/NB with percentages, total binding events</td></tr>
+</table>
+<p>Both pages keep their own status parsing rather than using <code>worker_status()</code>, because their
+status line carries progress: <code>running:&lt;pid&gt;:&lt;done&gt;:&lt;total&gt;:&lt;parts&gt;</code> and
+<code>finalizing:&lt;pid&gt;:&lt;done&gt;:&lt;total&gt;</code>.</p>
+
+<h3>Step 4 — GibbsCluster</h3>
+<ul>
+<li>Input selectbox over SB/WB/NB peptides + <code>peptide.fasta</code>.</li>
+<li>Number of Clusters slider 1–10 default 5; Motif Length slider 8–20 default 9.</li>
+<li>Results: every <code>*.out</code> under the folder in a File Status expander, then a solution selectbox over
+the <code>*.ds.out</code> files and a parsed table with the 14 standard columns
+(<code>Gn Num Sequence Core of IP IL DP DL Annotation Self bgG bgScore cScore</code>), falling back to 13 when
+<code>Annotation</code> is absent.</li>
+</ul>
+<div class="warn"><strong>Not built:</strong> the Seq2Logo motif PNG gallery. <code>seq2logo_runner.py</code> generates
+<code>logos/*.png</code> and nothing in the UI displays them.</div>
+
+<h3>Step 5 — DeepLoc2 (and the MHC filter)</h3>
+<p>Two jobs on one page. The filter must run before DeepLoc2 can proceed.</p>
+<ul>
+<li><strong>MHC filter panel</strong> — binding types multiselect (all three by default), MHC source multiselect
+(defaulting to whichever result files exist), a promiscuity checkbox and, when ticked, a minimum
+allele count (min 2). Shown <em>whether or not the sets already exist</em>: it used to be reachable only
+while <code>inputs/</code> was empty, so a project whose sets were built by an older version had no way back
+to this form.</li>
+<li>When sets exist: a caption naming what is actually on disk — "Peptides on disk: SB 1842, WB 6210,
+NB 239723 — written 05 Dec 2026, 18:12" — plus a <strong>Rebuild</strong> panel whose button says it overwrites.</li>
+<li><strong>Promiscuity summary</strong> — a level radio (SB/WB/NB), a sorted table with a fresh <code>S.No.</code>,
+<code>Peptide</code>, and <code>UniProt_ID</code> / <code>Entry_Name</code> / <code>Gene</code> where the file has them, renamed to
+"Binding Events" and "Alleles"; a caption offers to re-run when the summary predates annotation.
+Three downloads: Summary CSV, <em>level</em> peptides FASTA, <em>level</em> proteins FASTA.</li>
+<li><strong>DeepLoc2 run</strong> — input selectbox; Model selectbox "High-throughput (Fast)" / "High-quality
+(Slow)" → <code>Fast</code>/<code>Accurate</code>; Output format "Short output (no figures)" / "Long output" → <code>plot</code>.</li>
+<li><strong>Results</strong> — 10 localisation metrics in 5 columns, 4 membrane-type metrics in 4 columns, then a
+detailed table (<code>Sr.no. Protein_ID Localizations Signals Membrane types</code>).</li>
+<li><strong>Filter Proteins for Vaxign-ML</strong> — localisation multiselect, membrane-type multiselect, an
+AND/OR mode radio, and Extract Filtered Proteins → <code>inputs/deeploc_filtered_proteins.fasta</code>.</li>
+</ul>
+
+<h3>Steps 6–12</h3>
+<p>All seven render through <code>render_tool_step(TOOL_STEPS[step])</code>. See §9.</p>
+
+<h3>Step 13 — Results</h3>
+<p>The page exists because no two tools agree on where their output goes: DeepLoc writes
+<code>results.csv</code>, DeepTMHMM <code>result.json</code>, Vaxign-ML <code>&lt;input&gt;.result.tsv</code>, the Raghava tools nest one
+directory deeper than their own name, GibbsCluster writes one <code>.ds.out</code> per group count.</p>
+<ul>
+<li>Three metrics: Tools with results <em>n/N</em>, Total rows, On disk MB.</li>
+<li>A status table: Step, Tool, Found (✅/—), Rows, Size_KB, Source, Note; parse errors listed below.</li>
+<li><strong>Collect results</strong> → <code>write_canonical()</code> into <code>results/</code> with step-numbered names, plus
+<code>veda_all_results.xlsx</code> (one sheet per tool) and <code>veda_results.zip</code>. "Each tool's own output stays
+exactly where it is — this is a copy, not a move."</li>
+<li>Per-tool individual CSV downloads.</li>
+</ul>
+
+<h3>Step 14 — Publication Figures</h3>
+<p>Delegates entirely to <code>dashboard.render_publication_figures()</code>. See §13.</p>
+
+<h3>Home</h3>
+<ul>
+<li>Lead sentence, counters line, three equal cards (New Run / Open a Run / View Results) with count
+chips, and a Recent list.</li>
+<li>Per-project actions: Rename, Notes, Export zip (with a size preview), Duplicate (optionally
+copying data), Archive, Mark finished / Reopen, Remove (through a confirmation dialog — the one
+removal path in the app).</li>
+<li>A search box appears above <code>SEARCH_THRESHOLD = 6</code> projects: "above this many, a list stops being
+something you read and starts being something you search."</li>
+<li>Missing-folder projects get the amber attention treatment with a relocate action.</li>
+<li>An Archived expander.</li>
+<li>Ends in <code>st.stop()</code>, so none of the 14 step blocks is evaluated — they all assume a project
+directory to read.</li>
+</ul>
+
+<div class="break"></div>
+<h2>11 · Background execution &amp; cancellation</h2>
+
+<h3>11.1 Two launch mechanisms</h3>
+<p><code>launch_background_worker(status_file, stop_signal_file, func, *args, record_as, record_inputs,
+**kwargs)</code> serves steps 4, 5 and 6–12. Steps 2 and 3 launch <code>run_batched_mhc</code> on a bare
+<code>threading.Thread</code> because their status line carries progress. The blueprint's <code>JobManager</code> is
+intended to replace both.</p>
+<p>The launcher, in order: a disk-space check (the one place that covers all twelve steps — it warns
+and continues, because only the user knows whether the step about to run needs the room);
+<code>status.txt</code> ← <code>running:&lt;pid&gt;</code>; delete any stale <code>STOP</code>; <code>fsinfo.invalidate()</code>;
+<code>veda_log.step_start()</code>; <code>config.record_run_start()</code> with the real inputs and parameters; then the
+thread. Provenance is recorded <em>here</em>, where the real inputs are in hand, rather than by the code
+that later renders the finished step — that runs on every page draw and only ever knew the
+widget's current values.</p>
+
+<h3>11.2 The status-file protocol</h3>
+<table>
+<tr><th style="width:34%">Content</th><th>Meaning</th></tr>
+<tr><td><code>running:&lt;pid&gt;</code></td><td>In progress under that server process</td></tr>
+<tr><td><code>running:&lt;pid&gt;:&lt;done&gt;:&lt;total&gt;:&lt;parts&gt;</code></td><td>Steps 2–3 only, carrying batch progress</td></tr>
+<tr><td><code>finalizing:&lt;pid&gt;:&lt;done&gt;:&lt;total&gt;</code></td><td>Steps 2–3 concatenating and computing stats</td></tr>
+<tr><td><code>completed:&lt;elapsed&gt;</code></td><td>Success, seconds to 2 dp</td></tr>
+<tr><td><code>failed</code></td><td>Raised, or returned <code>False</code></td></tr>
+<tr><td><code>stopped</code></td><td><code>STOP</code> was present when the worker finished</td></tr>
+</table>
+<p>The PID is what makes this crash-safe. Without it, a run interrupted by a restart leaves
+<code>running</code> on disk forever, and the step renders its in-progress branch — which has no Run button
+and reruns every two seconds — with no way out but deleting the file by hand.
+<code>worker_status()</code> treats a foreign PID as stale, <em>heals it</em> by rewriting <code>stopped</code>, logs
+<code>stale_reset</code>, and lets the step fall through to its normal idle view. It also accepts a bare
+<code>running</code> from before this change rather than crashing.</p>
+
+<h3>11.3 <code>services/cancel.py</code></h3>
+<p>217 lines; <code>POLL_SECONDS = 0.25</code>, <code>GRACE_SECONDS = 5.0</code>.</p>
+<table>
+<tr><th style="width:26%">Function</th><th>Behaviour</th></tr>
+<tr><td><code>stopped(stop_file)</code> / <code>check(stop_file)</code></td><td>Test, or raise <code>Cancelled</code></td></tr>
+<tr><td><code>_signal_group(proc, sig)</code></td><td><code>os.killpg(os.getpgid(pid), sig)</code> — the whole process group</td></tr>
+<tr><td><code>terminate(proc, grace)</code></td><td>SIGTERM, wait out the grace period, then SIGKILL</td></tr>
+<tr><td><code>run(cmd, stop_file=None, capture_output=False, text=False, …)</code></td><td>A <code>subprocess.run</code> replacement returning a <code>CompletedProcess</code> with an extra <code>.cancelled</code>. Polls while waiting. Deliberately has <strong>no</strong> <code>input=</code> parameter — a value written to stdin cannot survive a <code>communicate()</code> timeout retry, and <code>communicate(timeout=)</code> being safe to retry is the whole reason the poll loop is possible.</td></tr>
+<tr><td><code>stream(cmd, on_line, stop_file=None, …)</code></td><td>Line-by-line, returning <code>(returncode, cancelled)</code></td></tr>
+<tr><td><code>wait(proc, stop_file, …)</code></td><td>Wait on a <code>Popen</code> the caller owns</td></tr>
+<tr><td><code>sleep(seconds, stop_file, …)</code></td><td>An interruptible sleep</td></tr>
+<tr><td><code>clear(stop_file)</code></td><td>Remove the marker</td></tr>
+</table>
+<p>Process groups matter because the tools are not plain binaries: NetMHCpan is a tcsh wrapper,
+Vaxign-ML a shell script that runs Docker, GibbsCluster a perl script that forks. Signalling the
+direct child leaves the real work running. Every tool subprocess is therefore spawned with
+<code>start_new_session=True</code>.</p>
+
+<h3>11.4 Adoption, worker by worker</h3>
+<table>
+<tr><th style="width:26%">Worker</th><th>How it cancels</th></tr>
+<tr><td><code>netmhc_worker</code></td><td>Early bail in <code>run_chunk</code>; <code>cancel.run()</code> per chunk; after the pool, any <code>None</code> return code or a present <code>STOP</code> logs "🛑 stopped by user" and returns <code>False</code></td></tr>
+<tr><td><code>vaxign_worker</code></td><td><code>start_new_session=True</code>, a <code>cancel.stopped()</code> check inside the stdout loop, and <code>cancel.wait()</code> instead of <code>process.wait()</code></td></tr>
+<tr><td><code>gibbscluster_worker</code></td><td>Its hand-rolled terminate loop replaced wholesale by <code>cancel.stream()</code></td></tr>
+<tr><td><code>deeploc_worker</code> + the five Raghava workers</td><td><code>subprocess.run</code> → <code>cancel.run(stop_file=…)</code>, with a cancelled branch before stderr is read</td></tr>
+<tr><td><code>pipeline.run_deeptmhmm</code></td><td><code>cancel.sleep(2, stop_file=…)</code> in the poll loop</td></tr>
+<tr><td><code>run_batched_mhc</code></td><td><code>give_up(where)</code> called from every interruptible point — top of the batch loop, <em>per allele chunk</em>, and after the chunk loop</td></tr>
+</table>
+<p><code>pipeline.run_gibbscluster</code> and <code>gibbs_worker</code> are dead code and were deliberately left
+un-patched rather than given the appearance of support.</p>
+
+<h3>11.5 The Stop UI</h3>
+<p>Pressing Stop writes <code>STOP</code> and reruns. While the marker exists and the worker has not yet
+written its status, the step shows <strong>"Stopping {tool}…"</strong> with <code>:material/stop_circle:</code> and the Stop
+button <em>disabled</em> — said instead of "is running", because it no longer is: the worker has been
+signalled and is writing out what it has. <code>poll_wait()</code> drops the redraw interval from 2.0 s to
+0.5 s for the duration. For DeepTMHMM in cloud mode, <code>_tmhmm_on_stop</code> adds: "this stops waiting
+locally. BioLib goes on running the remote job to completion."</p>
+
+<div class="break"></div>
+<h2>12 · Caching, mounts &amp; Docker probes</h2>
+
+<h3>12.1 <code>services/fsinfo.py</code></h3>
+<p><code>TTL_SECONDS = 10.0</code>; a module-level lock and dict. <code>cached(key, producer, ttl)</code> runs the producer
+<em>outside</em> the lock. <code>info(path)</code> returns <code>(exists, size, is_dir)</code> from one <code>stat</code> rather than an
+<code>exists()</code> followed by a <code>stat()</code>. <code>invalidate(prefix=None)</code> clears all or one kind.</p>
+<p><code>projects.done_steps()</code> is split into <code>_scan_done_steps()</code> and a cached wrapper; <code>projects.forget()</code>
+is the public invalidator. Deliberate invalidation points: the background launcher, all four MHC
+thread launch sites, and <code>note_status()</code> — which compares each status file against
+<code>st.session_state["veda_step_status"]</code> and invalidates on change. The status file is read
+<em>uncached</em> for exactly that reason, so comparing it against the last value seen is a free way to
+know when to forget everything else. A run ending is the moment the cached answers go wrong: the
+result file appears, the log grows.</p>
+<p>The measured trade is recorded in the module docstring. A deleted-behind-the-cache's-back file
+still reads as present for up to 10 s; <code>invalidate()</code> exists for that.</p>
+
+<h3>12.2 <code>services/bindmount.py</code> — absent from the blueprint</h3>
+<p>Three tools run in containers and reach the data by bind-mounting the project folder. A project
+pointed at a mounted network share works perfectly for every tool that is a plain subprocess, then
+fails in the container ones in two ways that look nothing like the real cause.</p>
+<pre><code>docker: invalid spec: /run/user/1000/gvfs/sftp:host=10.0.0.5/...:
+        /run/user/1000/gvfs/sftp:host=10.0.0.5/...: too many colons</code></pre>
+<p><strong>Cause 1 — the colon.</strong> A desktop "Connect to Server" mount is named after the connection, so
+the path contains a colon, and <code>docker -v</code> separates source from destination on colons. The run
+dies in under a second with exit 125, before the container starts, and the log blames Docker.</p>
+<p><strong>Cause 2 — permissions.</strong> Quoting would not help. That mount is <code>fuse.gvfsd-fuse</code> with
+<code>user_id=1000</code> and no <code>allow_other</code>, so only that user can traverse it — while a bind-mount
+source is resolved by <em>dockerd, running as root</em>. Root gets EACCES and the container sees an empty
+directory, which surfaces much later as "No of seq in the filtered file : 0".</p>
+<p>API: <code>mount_for(path, proc_mounts)</code> — longest matching mountpoint wins, <code>\040</code> unescaped to a
+space; <code>docker_problem(path)</code> — checks the colon first (it fails the same way whoever runs dockerd,
+so the mount table is not even consulted), then FUSE-without-<code>allow_other</code>; <code>usable_by_docker()</code>.
+Wired as the <code>gate</code> for Step 7 and for Step 6 in local mode only (cloud mode uploads and so does
+not care where the folder is), and as a warning in the folder picker so the problem is stated when
+the folder is chosen rather than several minutes into a run.</p>
+
+<h3>12.3 <code>services/docker_probe.py</code></h3>
+<p>One dict cache keyed either by image prefix or by a module-level sentinel, <code>TTL_SECONDS = 30</code>,
+<code>PROBE_TIMEOUT = 15</code> ("Docker can block for a long time against a wedged daemon; the page cannot").
+A <code>Readiness</code> object with <code>__slots__</code> that still unpacks as the old 4-tuple, so existing call
+sites keep working.</p>
+<ul>
+<li><code>deeptmhmm_readiness(image_prefix)</code> — <code>docker info</code> then <code>docker images</code>. Matches on
+<em>repository, not tag</em>: biolib tags the image with a version UUID that changes whenever DTU
+republishes the app.</li>
+<li><code>daemon_reachable()</code> — one <code>docker info</code>, no image lookup, cached under <code>_REACHABLE_KEY</code>.
+This is the question behind Step 7's sudo field. Where the user is in the <code>docker</code> group — the
+normal setup — the answer is yes, elevation is not wanted, and asking for a password invited one
+that was then handed to <code>sudo -S</code> for nothing.</li>
+</ul>
+
+<div class="break"></div>
+<h2>13 · Publication figures — all ten</h2>
+
+<h3>13.1 Export configuration</h3>
+<table class="kv">
+<tr><td><code>PUB_THEME</code></td><td><code>"simple_white"</code></td></tr>
+<tr><td><code>PUB_FONT</code></td><td>Arial, 14, black</td></tr>
+<tr><td><code>PUB_SCALE</code></td><td>3 — an 800×600 figure lands at 2400×1800 px, which is 300 DPI across 8×6 in</td></tr>
+<tr><td><code>EXPORT_DPI</code></td><td>600 (the nominal figure used in captions and filenames)</td></tr>
+<tr><td>Grid colour</td><td><code>lightgray</code></td></tr>
+<tr><td>Modebar</td><td><code>displaylogo: false</code>; zoom, pan, select and lasso removed</td></tr>
+</table>
+<p><code>pub_config(slug, width, height, scale)</code> is built <em>per figure</em>. It replaced a single shared dict
+whose <code>toImageButtonOptions</code> hardcoded 800×600 and <code>publication_figure</code> — so a figure resized to
+1200×900 still downloaded at 800×600, and all ten downloaded as <code>publication_figure.png</code>, each
+overwriting the last.</p>
+<p><code>render_figure_downloads()</code> gives every figure an HTML button always, plus PNG/SVG/PDF behind a
+checkbox when kaleido is installed, plus <strong>Save to project</strong> which writes into
+<code>&lt;project&gt;/figures/</code> — a <code>download_button</code> hands the file to the browser, which puts it wherever
+the browser is configured to, not in the project. HTML uses
+<code>include_plotlyjs="cdn"</code>: ~4 KB per file instead of inlining 3.5 MB of plotly.js, which matters
+because <code>download_button</code> data is pushed over the websocket on every render — inlining would cost
+35 MB per page view across ten figures. The saved file does then want a network connection the
+first time it is opened.</p>
+
+<h3>13.2 The ten figures</h3>
+<table>
+<tr><th style="width:6%">#</th><th style="width:19%">Heading · slug</th><th style="width:19%">Default title</th><th style="width:16%">Axes</th><th style="width:9%">Size</th><th>Colours and notable controls</th></tr>
+<tr><td>1</td><td>Peptide Statistics<br><code>fig1_peptide_statistics</code></td><td>Peptide Statistics: Uploaded vs Validated</td><td>Category / Peptide Count</td><td>800×600</td><td>Pastel1, 4 pickers. Labels <em>inside</em>. Broken Y only if the spread exceeds 500.</td></tr>
+<tr><td>2</td><td>Pathogen Peptide Lengths<br><code>fig2_peptide_lengths</code></td><td>Peptide Length Distribution</td><td>Peptide Length / Count</td><td>800×600</td><td>Pastel1+Set3, 7 pickers. One trace per length so each bar is its own series. <code>dtick=1</code>. Legend off by default.</td></tr>
+<tr><td>3</td><td>MHC Binding Summary<br><code>fig3_mhc_binding_summary</code></td><td>MHC Binding Summary</td><td>Binding Category / Peptide Count</td><td>800×600</td><td>Fixed <code class="mono">#AED6F1 #F5B7B1 #F9E79F #D7DBDD</code>. Manual broken-axis bounds.</td></tr>
+<tr><td>4</td><td>Strong Binders by Allele Count<br><code>fig4_strong_binders_by_allele</code></td><td>Peptides: Strong Binding Across Alleles</td><td>Number of Alleles / Peptide</td><td><strong>1000</strong>×600</td><td>Horizontal. One colour <code class="mono">#AED6F1</code>. Max Bars 10–500, default 50. Counting is done once in the cached loader — this block used to re-parse <em>both</em> NetMHC JSONs on every colour-picker nudge, with its own hardcoded <code>rank ≤ 0.5</code> that was wrong for the class II file.</td></tr>
+<tr><td>5</td><td>Subcellular Localization<br><code>fig5_subcellular_localization</code></td><td>Localization Domains</td><td>Domain / Protein Count</td><td>800×600</td><td>Pastel1+Set3+Set2, 5 picker columns</td></tr>
+<tr><td>6</td><td>Antigenic Score of Peptides<br><code>fig6_antigenic_score</code></td><td>Antigenic Score by Peptide</td><td>Antigenic Score / Peptide Sequence</td><td>800×600</td><td>Horizontal, sorted ascending (lowest at top). Font 12, bar width 0.4. Labels rounded to 2 dp.</td></tr>
+<tr><td>7</td><td>Allergenicity Profile<br><code>fig7_allergenicity</code></td><td>Allergenicity Profile (AlgPred)</td><td>Category / Peptide Count</td><td>800×600</td><td>Fixed <code class="mono">#AED6F1 #ABEBC6 #F5B7B1</code> (blue/green/red)</td></tr>
+<tr><td>8</td><td>Toxicity Profile<br><code>fig8_toxicity</code></td><td>Toxicity Profile (ToxinPred)</td><td>Category / Peptide Count</td><td>800×600</td><td>Same three fixed colours as 7</td></tr>
+<tr><td>9</td><td>Cytokine Inducers (IL-2 &amp; IFN-γ)<br><code>fig9_cytokine_inducers</code></td><td>Target Cytokine Inducers</td><td>Category / Peptide Count</td><td>800×600</td><td>Fixed <code class="mono">#D7DBDD #A9CCE3 #A3E4D7</code></td></tr>
+<tr><td>10</td><td>Pipeline Attrition Summary<br><code>fig10_pipeline_attrition</code></td><td>Pipeline Attrition Summary</td><td>Count / Stage</td><td>800×600</td><td>Horizontal, <code>autorange="reversed"</code>. Pastel1+Set3, 7 picker columns. No broken-axis option.</td></tr>
+</table>
+
+<h3>13.3 Per-figure controls</h3>
+<p>Each figure carries 14–18 widgets inside a <code>Customize Figure <em>n</em></code> expander, keyed
+<code>pub_f&lt;n&gt;_*</code>: Title, X-axis Title, Y-axis Title, Font Size (8–24), Bar Width (0.1–1.0), Width
+(200–1600), Height (200–1600), X-grid, Y-grid, Label Position (inside / outside / none), Show
+legend, Enable Broken Y-Axis and — when enabled — Bottom Axis Max, Top Axis Min, Top Axis Max,
+plus one colour picker per category. Roughly 160 widgets on the page.</p>
+<p>Each figure is wrapped in its own <code>@st.fragment</code>. Before that, every control lived in the one
+top-level script run, so nudging a single colour picker re-executed all ten figure blocks and
+re-sent ~80 widgets and ten Plotly charts to the browser.</p>
+<p>The broken-axis implementation is consistent: <code>make_subplots(rows=2, shared_xaxes=True,
+vertical_spacing=0.08, row_heights=[0.7, 0.3])</code>, the same trace added to both rows with
+<code>showlegend=False</code>, and a <code>"///"</code> annotation at <code>y=1.15</code> in paper coordinates at size 24.</p>
+
+<div class="warn"><strong>The figure palette is disconnected from the product's identity.</strong> Every default is a
+Plotly pastel — <code>#AED6F1</code> blue, <code>#ABEBC6</code> green, <code>#F5B7B1</code> <strong>red</strong>, <code>#F9E79F</code> yellow, or a
+qualitative sequence. Nothing in §4.1 appears anywhere in Step 14. The blueprint's stated goal of
+"zero red leakage" is met in the chrome and missed entirely in the figures, which are the artefacts
+that actually leave the building and go into a paper.</div>
+
+<div class="break"></div>
+<h2>14 · Services, workers, data contracts</h2>
+
+<h3>14.1 <code>src/backend/services/</code> — 1,346 lines, all pure</h3>
+<p>The package contract, from its own <code>__init__.py</code>: <em>no Streamlit import, no module-level state
+belonging to a project, no <code>st.session_state</code>. Inputs are arguments, failures are exceptions or
+returned reports, and progress is a callback. The caller decides how any of it is displayed.</em></p>
+<table>
+<tr><th style="width:17%">Module</th><th style="width:7%">Lines</th><th style="width:13%">In blueprint?</th><th>Contents</th></tr>
+<tr><td><code>filtering.py</code></td><td>311</td><td>yes</td><td><code>build_sets()</code>, <code>LEVELS</code>, <code>FilterError</code>; the MHC set builder, DeepLoc filter, Vaxign SB extraction and safety intersection</td></tr>
+<tr><td><code>cancel.py</code></td><td>217</td><td><strong>no</strong></td><td>§11.3</td></tr>
+<tr><td><code>fasta.py</code></td><td>151</td><td>yes</td><td><code>parse_content</code>, <code>split_batches</code>, <code>filter_by_length</code>, <code>count_records</code></td></tr>
+<tr><td><code>telemetry.py</code></td><td>145</td><td>yes</td><td><code>sample(path)</code>, <code>cpu_temperature()</code>; psutil + nvidia-smi + disk</td></tr>
+<tr><td><code>docker_probe.py</code></td><td>142</td><td>partly</td><td>§12.3 — <code>daemon_reachable()</code> is new</td></tr>
+<tr><td><code>uploads.py</code></td><td>119</td><td>yes</td><td><code>safe_path()</code>, <code>LocalFile</code> (an UploadedFile-alike for project-folder files)</td></tr>
+<tr><td><code>bindmount.py</code></td><td>118</td><td><strong>no</strong></td><td>§12.2</td></tr>
+<tr><td><code>fsinfo.py</code></td><td>97</td><td><strong>no</strong></td><td>§12.1</td></tr>
+<tr><td><code>tabular.py</code></td><td>31</td><td><strong>no</strong></td><td><code>count_rows_where(path, column, value)</code> — replaced five private copies of the same CSV-counting loop, each wrapped in a bare <code>except: pass</code></td></tr>
+</table>
+<p class="small">Still to extract: <code>mhc_runner.py</code> and <code>figures.py</code>. See Part II §16.</p>
+
+<h3>14.2 Project folder layout</h3>
+<pre><code>&lt;project&gt;/
+├── project_config.json        # step 1: upload name, input type, species keywords, validation
+├── project_data.json          # provenance: one entry per step (inputs, outputs, parameters)
+├── .veda_lock.json            # written while open; heartbeat refreshed per rerun
+├── peptide.fasta              # step 1 output
+├── master_proteins.fasta      # UniProt fetch output
+├── inputs/                    # inter-step sets
+│   ├── SB|WB|NB_peptides.fasta, SB|WB|NB_proteins.fasta
+│   ├── mhc_filtered_summary.csv
+│   ├── deeploc_filtered_proteins.fasta
+│   ├── vaxign_sb_peptides.fasta, vaxign_peptides.fasta
+│   └── safe_peptides.fasta, safe_proteins.fasta
+├── netmhcpan/  netmhciipan/    # netmhc_results.json, netmhc_stats.json, netmhc_out.txt,
+│                               # &lt;Tool&gt;.log, status.txt, STOP
+├── gibbscluster/              # *.ds.out, logos/*.png, gibbscluster.log, status.txt, STOP
+├── deeploc2/                  # results.csv, deeploc2.log, status.txt, STOP
+├── deeptmhmm/                 # result.json, deeptmhmm.log, status.txt, STOP
+├── vaxign/                    # &lt;stem&gt;.result.tsv, vaxign.log, status.txt, STOP
+├── algpred/algpred/           # algpred_results.csv        ← one level deeper than its own name
+├── toxinpred/toxinpred/       # toxinpred_results.csv      ← same
+├── il2pred/ il4pred/ ifnepitope/
+├── results/                   # 02_netmhcpan.csv … 12_ifnepitope.csv,
+│                              # veda_all_results.xlsx, veda_results.zip
+└── figures/                   # fig&lt;n&gt;_&lt;slug&gt;.html, fig&lt;n&gt;_&lt;slug&gt;_600dpi.png</code></pre>
+<p>Registry: <code>.veda_projects.json</code> in the app directory, <code>SCHEMA_VERSION = 1</code>,
+<code>LOCK_STALE_SECONDS = 180</code>. Progress is recomputed from the directory, never read back as fact —
+the registry caches a stage so the home page can list twenty projects without stat-ing twenty
+trees, but opening one always re-derives it.</p>
+
+<h3>14.3 The five environments</h3>
+<p>Not consolidatable: <code>veda-tools</code> (scikit-learn 1.2 + BLAST), <code>veda-ifn</code> (1.2), <code>veda-il2</code> (1.5),
+<code>veda-tmhmm</code> (pybiolib), <code>veda-ui</code> (streamlit 1.52.1, plotly, psutil, torch, deeploc2).
+<code>veda-ui.pip.txt</code> still pins Streamlit and has never contained fastapi or uvicorn.</p>
+
+<h2>15 · Test suite</h2>
+<p>319 tests, 15 files, ~2.8 s. They exist because a refactor with no tests is a rewrite with extra
+steps. Fixtures are synthetic by policy: <code>.gitignore</code> is an allowlist specifically to keep
+unpublished research data out of a public repository, and a peptide table is still a peptide table
+when it is checked in under <code>tests/</code>.</p>
+<table>
+<tr><th style="width:30%">File</th><th style="width:8%">Tests</th><th>Covers</th></tr>
+<tr><td><code>test_app_parses.py</code></td><td>76</td><td><strong>Every Python file under <code>src/</code> compiles</strong>, and every importable module imports. Written after a commit went in with <code>main.py</code> unparseable and the whole suite still passed — nothing imported it. <code>main.py</code> and <code>dashboard.py</code> are Streamlit scripts, so importing them executes the page; compiling is the part that can be checked, and it is the part that was broken.</td></tr>
+<tr><td><code>test_stoppable.py</code></td><td>24</td><td>Each worker honours <code>stop_file</code></td></tr>
+<tr><td><code>test_cancel.py</code></td><td>18</td><td>The primitive: process groups, grace escalation, retry-safety</td></tr>
+<tr><td><code>test_fsinfo.py</code></td><td>13</td><td>Reuse, expiry, prefix invalidation, and that a falsey answer is still an answer — <code>exists()</code> returning <code>False</code> must not be mistaken for a cache miss</td></tr>
+<tr><td><code>test_bindmount.py</code></td><td>12</td><td>Both failure modes, from the real incident; longest-match wins; <code>\040</code>; an unreadable mount table is not an error</td></tr>
+<tr><td><code>test_telemetry_docker.py</code></td><td>32</td><td>Telemetry sampling and both Docker probes, including that they do not share a cache entry</td></tr>
+<tr><td><code>test_fasta_uploads.py</code></td><td>36</td><td>FASTA parsing, batch splitting, length filtering, and the upload path-traversal guard</td></tr>
+<tr><td><code>test_projects.py</code></td><td>34</td><td>Registry, slugs, progress derivation, locks, relocation, duplication, export</td></tr>
+<tr><td><code>test_filtering.py</code></td><td>20</td><td>MHC set building, promiscuity, the DeepLoc filter, the safety intersection</td></tr>
+<tr><td><code>test_remote_paths.py</code></td><td>17</td><td>GVFS / SFTP / SMB URI resolution against a stand-in mount table</td></tr>
+<tr><td><code>test_provenance.py</code></td><td>12</td><td><code>record_run_start</code> / <code>record_run_finish</code> and <code>project_data.json</code> shape</td></tr>
+<tr><td><code>test_tabular.py</code></td><td>9</td><td><code>count_rows_where</code>, including unreadable and malformed CSVs</td></tr>
+<tr><td><code>test_results.py</code>, <code>test_parsers.py</code>, <code>test_pipeline.py</code></td><td>16</td><td>The canonical results registry, the eleven output parsers, runner signatures</td></tr>
+</table>
+
+<div class="break"></div>
+<h2>16 · Known defects &amp; carried items</h2>
+
+<p>Recorded here so Part II's plan can absorb them rather than rediscover them.</p>
+
+<h3>16.1 Correctness</h3>
+<table>
+<tr><th style="width:24%">Item</th><th style="width:11%">Severity</th><th>Detail</th></tr>
+<tr><td>MHC-II allele coverage is DR-only</td><td><span class="pill no">high</span></td>
+<td>Verified against <code>config.NETMHCIIPAN_SPECIES_ALLELES</code> at <code>ea7f54b</code>: <strong>1,280 class II
+alleles across 3 species, and not one DQ or DP allele</strong> — the table is DRB-only. Class I offers
+3,586 across 9 species by comparison. Any class II run is therefore silently restricted to DR,
+which is a scientific limitation rather than a UI one, and it is the only item in this document
+that changes results.</td></tr>
+<tr><td><code>lismo-2</code>: one unaccounted SB peptide</td><td><span class="pill part">medium</span></td><td>Reported, not yet traced.</td></tr>
+<tr><td>Raghava thresholds not recalibrated</td><td><span class="pill part">medium</span></td><td>Defaults (AlgPred 0.3, ToxinPred 0.6, IL2 0.6, IL4 0.5, IFN 0.50) are the tools' own, not validated against this pipeline's peptide population.</td></tr>
+<tr><td>Single-sequence Raghava guard</td><td><span class="pill no">open</span></td><td>A one-peptide FASTA makes these tools build 1-D arrays and fail scikit-learn's 2-D validation. No UI warning.</td></tr>
+<tr><td>Vaxign output owned by root</td><td><span class="pill part">medium</span></td><td>When the container runs under <code>sudo</code>, result files land owned by root.</td></tr>
+</table>
+
+<h3>16.2 Provenance and messaging</h3>
+<ul>
+<li><code>fetch_sequences</code>, <code>deeploc2</code> and <code>vaxign_sb_extraction</code> still rewrite their
+<code>project_data.json</code> timestamps <em>on render</em>, not on run. The general fix landed in <code>b0348d1</code>;
+these three were missed. Any screenshot pass or page visit updates them.</li>
+<li>The DeepTMHMM worker says "tens of minutes" for local mode. The measured figure on this
+hardware is <strong>104 minutes</strong>.</li>
+<li>README documents a GibbsCluster <code>data/</code> directory that does not exist.</li>
+</ul>
+
+<h3>16.3 Structural</h3>
+<ul>
+<li><code>ToolStep.next_step</code> is vestigial — nothing reads it since the Proceed footers went.</li>
+<li><code>generate_stats.py:6</code> hardcodes <code>/home/&lt;user&gt;/…/IEL_pipeline/data/netmhcpan</code>.</li>
+<li><code>TEAL_SOFT</code> (<code>#4db6ac</code>) is declared and unused in the current theme.</li>
+<li><code>ICONS["ui:clock"]</code> is declared and unused.</li>
+<li>Two dead CSS rules in <code>styles.css</code> (§5.3), plus three dead rule-blocks.</li>
+<li>Steps 2 and 3 are ~200 lines of near-duplicate code — the <code>ToolStep</code> treatment was not extended
+to them because their progress protocol differs.</li>
+<li><code>ui_logic.py</code> is 100 % Streamlit and still called for three result views.</li>
+<li>Step 4's Seq2Logo PNGs are generated and never displayed.</li>
+</ul>
+
+<div class="note"><strong>End of Part I.</strong> Part II — <em>VEDA To Build</em> — corrects the blueprint against this
+record, gives the full target token set, revises the phase plan and the <code>JobManager</code> brief, and
+lists the open decisions.</div>
+
+</body>
+</html>
