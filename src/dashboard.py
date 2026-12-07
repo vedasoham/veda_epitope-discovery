@@ -38,8 +38,8 @@ def _data():
     reads Streamlit session state, and this module is imported before there is
     one.
     """
-    from backend import projects as _projects
-    return _projects.active_dir()
+    import session
+    return session.active_dir()
 
 
 # =============================================================================

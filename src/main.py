@@ -23,7 +23,7 @@ from typing import Callable, Optional
 import config
 from backend import PipelineManager
 from backend import proteins  # Make sure proteins.py is inside /backend
-from backend import ui_logic  # Make sure ui_logic.py is inside /backend
+import ui_logic
 from backend import pipeline
 from backend import parsers
 from backend import results as tool_results
@@ -36,6 +36,7 @@ import dashboard
 import ui
 import widgets
 from backend import projects as projects_mod
+import session
 
 # -----------------------------
 # Streamlit Configuration
@@ -590,11 +591,11 @@ def _restore_session():
         if st.session_state.get("_veda_link") != token:
             st.session_state["_veda_link"] = token
             if view == "home" and not pid:
-                projects_mod.go_home()
+                session.go_home()
                 return
-            rec = projects_mod.get(projects_mod.app_state(), pid)
+            rec = projects_mod.get(session.app_state(), pid)
             if rec is not None:
-                projects_mod.open_project(
+                session.open_project(
                     rec, step if step in projects_mod.STEP_LABELS else None)
                 return
 
@@ -621,8 +622,8 @@ def _sync_url():
     result of this run rather than racing it.
     """
     try:
-        if projects_mod.current_view() == "pipeline":
-            rec = projects_mod.active_record()
+        if session.current_view() == "pipeline":
+            rec = session.active_record()
             if rec is not None:
                 st.query_params.from_dict({
                     "p": rec["id"],
@@ -637,21 +638,21 @@ def _sync_url():
 
 _restore_session()
 
-VIEW = projects_mod.current_view()
-ACTIVE = projects_mod.active_record()
+VIEW = session.current_view()
+ACTIVE = session.active_record()
 
 # Where the app reads and writes: the open project's own folder, wherever the
 # user put it. Resolved on every rerun because Streamlit re-executes the whole
 # script, and falls back to the install's data/ when nothing is open.
-PROJECT_PATH = projects_mod.active_dir()
+PROJECT_PATH = session.active_dir()
 
 # Hold the project while it is open, and notice if another tab holds it. The
 # heartbeat is refreshed on each rerun; a lock with no heartbeat for three
 # minutes is treated as abandoned.
 LOCK_CLASH = None
 if ACTIVE is not None and PROJECT_PATH.is_dir():
-    LOCK_CLASH = projects_mod.held_elsewhere(PROJECT_PATH, projects_mod.session_id())
-    projects_mod.acquire_lock(PROJECT_PATH, projects_mod.session_id())
+    LOCK_CLASH = projects_mod.held_elsewhere(PROJECT_PATH, session.session_id())
+    projects_mod.acquire_lock(PROJECT_PATH, session.session_id())
 
 # Only on a step page: on the home page the chooser should be the first thing
 # on screen, not a collapsed panel of CPU gauges.
@@ -1895,7 +1896,7 @@ with st.sidebar:
     if st.button("Home", key="veda_go_home", use_container_width=True,
                  icon=":material/home:",
                  help="Back to the project chooser"):
-        projects_mod.go_home()
+        session.go_home()
         safe_rerun()
 
     if ACTIVE is not None:
@@ -1939,14 +1940,14 @@ with st.sidebar:
                          use_container_width=True,
                          help="A project that deliberately skips tools is "
                               "finished before 12 of 12"):
-                projects_mod.mark_finished(projects_mod.app_state(),
+                projects_mod.mark_finished(session.app_state(),
                                            ACTIVE["id"])
                 safe_rerun()
         else:
             st.caption("\u2713 Marked finished")
             if st.button("Reopen project", key="veda_unmark_done",
                          use_container_width=True):
-                projects_mod.mark_finished(projects_mod.app_state(),
+                projects_mod.mark_finished(session.app_state(),
                                            ACTIVE["id"], finished=False)
                 safe_rerun()
     else:
@@ -2034,7 +2035,7 @@ if VIEW == "home":
     # with what is actually in each folder. Done on every draw of this page,
     # as asked: a progress bar that disagrees with the directory is worse than
     # no progress bar.
-    REGISTRY = projects_mod.reload_app_state()
+    REGISTRY = session.reload_app_state()
     projects_mod.refresh(REGISTRY)
 
     _all = list(REGISTRY.get("projects", []))
@@ -2243,7 +2244,7 @@ if VIEW == "home":
                         if st.button("Open", key=f"veda_recent_{_r['id']}",
                                      type="primary",
                                      use_container_width=True):
-                            projects_mod.open_project(_r, None)
+                            session.open_project(_r, None)
                             st.session_state["veda_home_panel"] = None
                             safe_rerun()
                     with _rc3:
@@ -2431,7 +2432,7 @@ if VIEW == "home":
                 with _c2:
                     if st.button(action_label, key=f"{prefix}_go_{_r['id']}",
                                  type="primary", use_container_width=True):
-                        projects_mod.open_project(_r, step)
+                        session.open_project(_r, step)
                         st.session_state["veda_home_panel"] = None
                         safe_rerun()
                 _project_actions(_r, prefix)
@@ -2474,7 +2475,7 @@ if VIEW == "home":
                             f"That folder already holds output from "
                             f"{_rec['stage']['done']} steps — adopted "
                             f"as “{_rec['name']}”.")
-                    projects_mod.open_project(
+                    session.open_project(
                         _rec, None if _adopted else "1. Upload & Filter")
                     st.session_state["veda_home_panel"] = None
                     safe_rerun()

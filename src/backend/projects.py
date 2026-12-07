@@ -1284,125 +1284,21 @@ def release_lock(directory, session_id):
             pass
 
 
-# --- session glue -----------------------------------------------------------
-
-ACTIVE_KEY = "veda_active_project"
-VIEW_KEY = "veda_view"
-SESSION_KEY = "veda_session_id"
-
-
-def _session():
-    """Streamlit's session state, or None when running headless."""
-    try:
-        import streamlit as st
-        _ = st.session_state
-        return st.session_state
-    except Exception:
-        return None
-
-
-def session_id():
-    """An id for this browser session, for the lock files."""
-    state = _session()
-    if state is None:
-        return f"headless-{os.getpid()}"
-    if not state.get(SESSION_KEY):
-        state[SESSION_KEY] = f"{socket.gethostname()}-{os.getpid()}-{int(time.time()*1000)%100000}"
-    return state[SESSION_KEY]
-
-
-def app_state():
-    """The registry for this run of the script, cached in session state.
-
-    Re-read from disk whenever the home page asks for it (see `refresh`), but
-    held between reruns so every widget interaction does not re-parse it.
-    """
-    state = _session()
-    if state is None:
-        return load_state()
-    if "veda_registry" not in state:
-        state["veda_registry"] = load_state()
-    return state["veda_registry"]
-
-
-def reload_app_state():
-    state = _session()
-    data = load_state()
-    if state is not None:
-        state["veda_registry"] = data
-    return data
-
-
-def active_id():
-    state = _session()
-    return state.get(ACTIVE_KEY) if state else None
-
-
-def active_record():
-    rec_id = active_id()
-    if not rec_id:
-        return None
-    return get(app_state(), rec_id)
-
-
-def active_dir():
-    """Where the app reads and writes right now.
-
-    Falls back to the install's own `data/`, which is what every path in the
-    app meant before projects existed -- so a code path reached without an
-    open project behaves as it used to rather than raising.
-    """
-    rec = active_record()
-    if rec and rec.get("directory"):
-        return Path(rec["directory"])
-    from config import DATA_DIR
-    return Path(DATA_DIR)
-
-
-def set_active(project_id):
-    state = _session()
-    if state is not None:
-        state[ACTIVE_KEY] = project_id
-
-
-def current_view():
-    state = _session()
-    if state is None:
-        return "home"
-    view = state.get(VIEW_KEY)
-    if view not in ("home", "pipeline"):
-        view = "home"
-    if view == "pipeline" and active_record() is None:
-        return "home"
-    return view
-
-
-def set_view(view):
-    state = _session()
-    if state is not None:
-        state[VIEW_KEY] = view if view in ("home", "pipeline") else "home"
-
-
-def open_project(rec, step=None):
-    """Open a project at a step, and remember it as the one to restore."""
-    if rec is None:
-        return
-    set_active(rec["id"])
-    set_view("pipeline")
-    state = _session()
-    stage = rec.get("stage") or {}
-    if state is not None:
-        state["pipeline_step_radio"] = step or stage.get("next") or PIPELINE_STEPS[0]
-    registry = app_state()
-    touch(registry, rec["id"])
-
-
-def go_home():
-    rec = active_record()
-    if rec:
-        release_lock(Path(rec.get("directory", "")), session_id())
-    set_view("home")
-    set_active(None)
+# --- session glue: moved out -------------------------------------------------
+#
+# Which project is open, in which view, under which session id used to live
+# here, and imported Streamlit to do it. It is now src/session.py.
+#
+# The split is by lifetime. Everything above this line is the registry: state
+# on disk that outlives the browser, that two servers could share, and that
+# the tests exercise with an explicit app_dir. What moved is state that exists
+# only while somebody is looking at a page, and none of it survives the
+# FastAPI rewrite -- the active project becomes a path parameter and the
+# session id becomes a request header.
+#
+# A caller that wants the open project wants src/session.py. A caller that
+# wants a named project should be passing its directory in, which is what
+# every function here already expects.
 
 
 def statuses_for(directory):

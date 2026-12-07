@@ -1,8 +1,19 @@
+"""Three result panels that never became ToolStep hooks.
+
+This lived under `backend/` and imported Streamlit to do it, which made it
+the one thing standing between that package and the rule the rest of it
+keeps. It renders; it belongs up here with `ui.py` and `widgets.py`.
+
+Nothing else moved and nothing changed: `load_css` is still what injects
+styles.css, and the DeepTMHMM and IL4Pred panels are still called from their
+step blocks in main.py.
+"""
+
 import streamlit as st
 from pathlib import Path
 import pandas as pd
 import json
-from . import parsers
+from backend import parsers
 
 def load_css(css_file: Path):
     """
