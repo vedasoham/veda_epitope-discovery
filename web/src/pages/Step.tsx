@@ -1,0 +1,171 @@
+/**
+ * One step's panel: the run controls, then whatever this step produced.
+ *
+ * WHAT IS GENERIC AND WHAT IS NOT
+ * -------------------------------
+ * The run controls are entirely generic -- input, parameters, gate, Run,
+ * Stop, progress, files, log -- because the server describes every step in
+ * the same shape and `StepRunner` renders that shape. Adding a parameter to
+ * a tool needs no change here.
+ *
+ * The *results* are not generic and should not be. A binding table, a
+ * clustering solution with its logos, and a list of protective proteins are
+ * different things to look at, and flattening them into one "results" view
+ * is how the Streamlit pages ended up unreadable. So this switches once, by
+ * step, and each view is its own file.
+ *
+ * `kind === "mhc"` rather than a list of keys: the registry records what a
+ * step is, and a third binding predictor should need nothing here.
+ */
+
+import { useCallback, useEffect, useState } from "react";
+
+import { AntigenPanel } from "../components/AntigenPanel";
+import { FilterBuilder } from "../components/FilterBuilder";
+import { GibbsResults } from "../components/GibbsResults";
+import { LogDrawer } from "../components/LogDrawer";
+import { MhcResults } from "../components/MhcResults";
+import { StepRunner } from "../components/StepRunner";
+import { useJobState } from "../hooks/useJobState";
+import { ApiError, api } from "../lib/api";
+import type { StepDetail } from "../lib/types";
+
+const RUNNING = new Set(["running", "finalizing"]);
+
+function Card({ title, note, children }: {
+  title: string; note?: string; children: React.ReactNode;
+}) {
+  return (
+    <section className="veda-card" style={{
+      padding: "0.9rem 1rem", display: "grid", gap: "0.6rem",
+    }}>
+      <div style={{ display: "grid", gap: 2 }}>
+        <h2 className="veda-section-header" style={{ margin: 0 }}>{title}</h2>
+        {note && (
+          <p style={{
+            margin: 0, fontSize: "0.78rem", color: "var(--veda-muted)",
+            maxWidth: "var(--veda-measure)",
+          }}>{note}</p>
+        )}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+export function Step({ projectId, stepKey, onProgressed }: {
+  projectId: string;
+  stepKey: string;
+  /** The sidebar reads the project's folder, so it needs telling when a
+   *  run finishes and the folder has changed. */
+  onProgressed: () => void;
+}) {
+  const [detail, setDetail] = useState<StepDetail | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const { state, refresh } = useJobState(projectId, stepKey);
+
+  const load = useCallback(async () => {
+    try {
+      setDetail(await api.get<StepDetail>(
+        `/projects/${projectId}/steps/${stepKey}`));
+      setError(null);
+    } catch (exc) {
+      setDetail(null);
+      setError(exc instanceof ApiError ? exc.message : String(exc));
+    }
+  }, [projectId, stepKey]);
+
+  // Fetching on mount is what an effect is for: the project folder is the
+  // external system. The lint rule cannot see that the state updates all
+  // happen after an await, so it is silenced here rather than worked around.
+  // oxlint-disable-next-line react/set-state-in-effect
+  useEffect(() => { void load(); }, [load]);
+
+  // When a run ends, the step's files and its gate have both changed, and so
+  // has the sidebar's view of the project. One reload rather than three
+  // separate subscriptions to the same fact.
+  const status = state?.status;
+  useEffect(() => {
+    if (!status || RUNNING.has(status)) return;
+    // Both of these settle past an await, which the rule cannot trace.
+    // oxlint-disable-next-line react/set-state-in-effect
+    void load();
+    onProgressed();
+    // `load` and `onProgressed` are stable; listing them would re-fire this
+    // on every render of the parent.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [status]);
+
+  if (error) {
+    return (
+      <section className="veda-card" style={{ padding: "1rem" }}>
+        <p role="alert" style={{
+          margin: 0, fontSize: "0.82rem", color: "var(--veda-bad-fg)",
+        }}>{error}</p>
+      </section>
+    );
+  }
+
+  if (!detail) {
+    return (
+      <section className="veda-card" style={{ padding: "1rem" }}>
+        <p style={{ margin: 0, fontSize: "0.82rem",
+                    color: "var(--veda-muted)" }}>Loading the step…</p>
+      </section>
+    );
+  }
+
+  const live = RUNNING.has(state?.status ?? "");
+  const finished = (state?.status ?? detail.state.status) === "completed";
+
+  return (
+    <div style={{ display: "grid", gap: "1rem" }}>
+      <Card title={detail.label} note={detail.blurb}>
+        <StepRunner
+          detail={detail}
+          state={state}
+          onChanged={() => { void refresh(); void load(); }}
+        />
+        <LogDrawer projectId={projectId} stepKey={stepKey} live={live} />
+      </Card>
+
+      {detail.kind === "mhc" && (
+        <Card title="Predictions"
+              note="Paged from an index built once per run, so the table
+                    opens at the same speed whatever the run's size.">
+          <MhcResults projectId={projectId} stepKey={stepKey} />
+        </Card>
+      )}
+
+      {detail.key === "gibbscluster" && (
+        <Card title="Clusters">
+          <GibbsResults projectId={projectId} stepKey={stepKey} />
+        </Card>
+      )}
+
+      {/* The filter belongs to the step that first needs its output.
+          DeepLoc2 runs on `inputs/*_proteins.fasta`, so this is where
+          somebody discovers they have to build them. */}
+      {detail.key === "deeploc2" && (
+        <Card title="Build the MHC filtered sets"
+              note="Shared by every step from here on. Preview writes
+                    nothing.">
+          <FilterBuilder projectId={projectId} />
+        </Card>
+      )}
+
+      {detail.key === "vaxign_ml" && (
+        <Card title="Protective antigens">
+          <AntigenPanel projectId={projectId} />
+        </Card>
+      )}
+
+      {finished && detail.next_step && (
+        <p style={{ margin: 0, fontSize: "0.78rem",
+                    color: "var(--veda-muted)" }}>
+          Next: {detail.next_step}
+        </p>
+      )}
+    </div>
+  );
+}

@@ -85,6 +85,24 @@ def test_a_filter_that_matches_nothing_does_not_write_empty_files(project):
     assert not (project / "inputs").exists()
 
 
+def test_an_impossible_filter_previews_as_zero_rather_than_refusing(project):
+    """The asymmetry between preview and build is deliberate.
+
+    "How many survive at four hundred alleles?" has an answer, and the
+    answer is none. Refusing to say so would make the preview useless for
+    exactly the question it exists to answer.
+
+    `build` refuses the same filter, because six empty files are the harmful
+    case: nine later steps would read them without complaint. See the test
+    above.
+    """
+    out = mhcfilter.preview(project, ["NetMHCpan"], ["SB"],
+                            use_promiscuity=True, promiscuity_threshold=400)
+    assert out["n_selected"] == 0
+    assert out["peptides"]["SB"] == 0
+    assert out["n_peptides_scanned"] > 0      # it did read the results
+
+
 def test_a_missing_source_is_named_rather_than_silently_skipped(project):
     (project / "netmhcpan" / "netmhc_results.json").unlink()
     out = mhcfilter.preview(project, ["NetMHCpan", "NetMHCIIpan"], ALL_LEVELS)

@@ -1,4 +1,7 @@
-import type { BrowseResponse, ProjectSummary, ResourceSample } from "../src/lib/types";
+import type {
+  BrowseResponse, JobState, MhcSummary, ParamSpec, ProjectSummary,
+  ResourceSample, StepDetail,
+} from "../src/lib/types";
 
 export function project(over: Partial<ProjectSummary> = {}): ProjectSummary {
   return {
@@ -65,6 +68,75 @@ export function sample(over: Partial<ResourceSample> = {}): ResourceSample {
       percent: 60.0,
     },
     sampled_at: 1_765_000_000,
+    ...over,
+  };
+}
+
+export function jobState(over: Partial<JobState> = {}): JobState {
+  return {
+    job_id: null,
+    project_id: "p1",
+    step_key: "netmhcpan",
+    status: "idle",
+    stopping: false,
+    started_at: null,
+    elapsed: null,
+    error: null,
+    progress: {
+      phase: null, completed: null, total: null, parts: null, pct: null,
+    },
+    source: "file",
+    gate_reason: null,
+    ...over,
+  };
+}
+
+export function param(over: Partial<ParamSpec> = {}): ParamSpec {
+  return {
+    name: "threads", kind: "int", label: "Threads", default: 4,
+    minimum: 1, maximum: 16, step: 1, options: [], help: "", secret: false,
+    ...over,
+  };
+}
+
+export function stepDetail(over: Partial<StepDetail> = {}): StepDetail {
+  return {
+    key: "netmhcpan",
+    label: "2. NetMHCpan",
+    tool: "NetMHCpan",
+    blurb: "Predicts MHC class I binding for each peptide and allele.",
+    kind: "mhc",
+    next_step: "3. NetMHCIIpan",
+    needs_container: false,
+    may_leave_machine: false,
+    input_label: "Select input peptides",
+    result_label: "Result JSON",
+    min_len: 8,
+    max_len: null,
+    length_note: "NetMHCpan needs at least 8 amino acids",
+    filters_input: true,
+    params: [],
+    project_id: "p1",
+    inputs: ["peptide.fasta"],
+    chosen_input: "peptide.fasta",
+    chosen_input_exists: true,
+    files: [],
+    length_report: null,
+    state: jobState(),
+    defaults: {},
+    ...over,
+  };
+}
+
+export function mhcSummary(over: Partial<MhcSummary> = {}): MhcSummary {
+  return {
+    n_peptides: 1815, n_alleles: 67,
+    n_sb: 45, n_wb: 113, n_nb: 1657,
+    n_sb_events: 1324, n_wb_events: 3670,
+    pct_sb: 2.5, pct_wb: 6.2, pct_nb: 91.3,
+    n_batches: 15, n_parts: 4, elapsed_seconds: 182.5,
+    source: "scan",
+    cutoffs: { strong: 0.5, weak: 2.0 },
     ...over,
   };
 }

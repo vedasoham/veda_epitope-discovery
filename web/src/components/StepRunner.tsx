@@ -1,0 +1,340 @@
+/**
+ * The run controls for any step, built from the server's description of it.
+ *
+ * THE GATE IS THE SERVER'S SENTENCE
+ * ---------------------------------
+ * `gate_reason` is a sentence, not a boolean, and it is rendered verbatim.
+ * The button is disabled when there is one -- but that is a courtesy, not
+ * the control: the server refuses the run too, with the same sentence, so a
+ * client that got the logic wrong cannot start something it should not. A
+ * step that starts when it should not wastes minutes or hours and leaves
+ * half-written output behind.
+ *
+ * WHY THE INPUT IS A CHOICE AND NOT A PATH
+ * ----------------------------------------
+ * The server offers the inputs that exist, in its own order of preference,
+ * and the client sends back a name from that list. It never builds a path.
+ * The on-disk layout is a contract with every project folder the Streamlit
+ * app ever wrote -- AlgPred's results sit two folders deep with the same
+ * name twice -- and exactly one place is allowed to know it.
+ */
+
+import { useMemo, useState } from "react";
+
+import { ApiError, api } from "../lib/api";
+import { bytes, count } from "../lib/format";
+import type { JobState, StepDetail } from "../lib/types";
+import { AlleleField } from "./AlleleField";
+import { Icons } from "./Icon";
+import { ParamField } from "./ParamField";
+
+const RUNNING = new Set(["running", "finalizing"]);
+
+function elapsedText(seconds: number | null) {
+  if (seconds === null) return null;
+  if (seconds < 60) return `${seconds.toFixed(1)}s`;
+  const m = Math.floor(seconds / 60);
+  return `${m}m ${Math.round(seconds - m * 60)}s`;
+}
+
+export function StepRunner({
+  detail, state, onChanged,
+}: {
+  detail: StepDetail;
+  state: JobState | null;
+  onChanged: () => void;
+}) {
+  // Seeded once from the server's defaults, and never re-seeded. The whole
+  // component is remounted when the step changes -- `<Step key={stepKey}>`
+  // in App.tsx -- so there is no stale `machine` or `consent` to carry
+  // across steps, which is the thing that would upload sequences somebody
+  // did not mean to upload.
+  //
+  // Not re-seeding also matters *within* a step: `detail` is refetched when
+  // a run ends, and an effect that copied `detail.defaults` back into state
+  // would throw away whatever the user had set while the last run was
+  // going.
+  const [params, setParams] = useState<Record<string, unknown>>(
+    () => ({ ...(detail.defaults ?? {}) }));
+  const [chosen, setChosen] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // Derived, not stored: before any step has produced an input there is
+  // nothing to pick, and the server's preferred input appears only once an
+  // earlier step has run. Deriving means the select shows it the moment it
+  // exists, without an effect that could also overwrite a real choice.
+  const input = chosen || detail.chosen_input || detail.inputs[0] || "";
+  const setInput = setChosen;
+
+  const status = state?.status ?? detail.state.status;
+  const running = RUNNING.has(status);
+  const stopping = state?.stopping ?? false;
+
+  // The gate the server last computed. It is recomputed per request, so
+  // after a parameter change it is stale until the next poll -- which is
+  // why the server refuses as well, rather than trusting this.
+  const gate = state?.gate_reason ?? detail.state.gate_reason;
+
+  const pct = state?.progress.pct ?? null;
+  const detailBits = useMemo(() => {
+    const d = (state?.progress as { detail?: Record<string, unknown> })
+      ?.detail;
+    if (!d) return null;
+    const parts: string[] = [];
+    if (typeof d.uniprot_id === "string") parts.push(d.uniprot_id);
+    if (typeof d.speed_kbs === "number") {
+      parts.push(`${d.speed_kbs.toFixed(1)} kB/s`);
+    }
+    return parts.length ? parts.join(" · ") : null;
+  }, [state]);
+
+  const mhcClass = detail.key === "netmhciipan" ? "mhc2" : "mhc1";
+
+  const run = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.post(`/projects/${detail.project_id}/steps/${detail.key}/run`,
+                     { params, input: input || null });
+      onChanged();
+    } catch (exc) {
+      setError(exc instanceof ApiError ? exc.message : String(exc));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const stop = async () => {
+    setBusy(true);
+    try {
+      await api.post(`/projects/${detail.project_id}/steps/${detail.key}/stop`);
+      onChanged();
+    } catch (exc) {
+      setError(exc instanceof ApiError ? exc.message : String(exc));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div style={{ display: "grid", gap: "0.8rem" }}>
+      {/* --- the input --- */}
+      {detail.inputs.length > 0 ? (
+        <label style={{ display: "grid", gap: 4 }}>
+          <span style={{ fontSize: "0.78rem", color: "var(--veda-muted)" }}>
+            {detail.input_label}
+          </span>
+          <select
+            value={input}
+            disabled={running}
+            onChange={(e) => setInput(e.target.value)}
+            style={{
+              font: "inherit", fontSize: "0.82rem", padding: "0.34rem 0.5rem",
+              background: "var(--veda-surface)", color: "var(--veda-text)",
+              border: "1px solid var(--veda-line)",
+              borderRadius: "var(--veda-radius-row)",
+            }}
+          >
+            {detail.inputs.map((name) => (
+              <option key={name} value={name}>{name}</option>
+            ))}
+          </select>
+        </label>
+      ) : (
+        <p style={{
+          margin: 0, fontSize: "0.78rem", color: "var(--veda-muted)",
+        }}>
+          Nothing to work from yet. {detail.input_label.toLowerCase()} once an
+          earlier step has produced one.
+        </p>
+      )}
+
+      {/* The length report, which is the one place a user finds out that
+          their peptides are the wrong size for this tool before it runs. */}
+      {detail.length_report && (
+        <p style={{
+          margin: 0, fontSize: "0.76rem", color: "var(--veda-muted)",
+          maxWidth: "var(--veda-measure)",
+        }}>
+          <strong style={{ color: "var(--veda-text)" }}>
+            {count(detail.length_report.usable)}
+          </strong>{" "}
+          of {count(detail.length_report.total)} are usable
+          {detail.length_report.too_short > 0 &&
+            `, ${count(detail.length_report.too_short)} too short`}
+          {detail.length_report.too_long > 0 &&
+            `, ${count(detail.length_report.too_long)} too long`}
+          {detail.length_note && `. ${detail.length_note}.`}
+        </p>
+      )}
+
+      {/* --- the parameters --- */}
+      {detail.params.length > 0 && (
+        <div style={{
+          display: "grid", gap: "0.7rem",
+          gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))",
+          alignItems: "start",
+        }}>
+          {detail.params.map((spec) => (
+            spec.kind === "alleles" && detail.kind === "mhc" ? (
+              <div key={spec.name} style={{ gridColumn: "1 / -1" }}>
+                <AlleleField
+                  mhcClass={mhcClass}
+                  label={spec.label}
+                  value={Array.isArray(params[spec.name])
+                    ? (params[spec.name] as string[]) : []}
+                  disabled={running}
+                  onChange={(next) =>
+                    setParams((p) => ({ ...p, [spec.name]: next }))}
+                />
+              </div>
+            ) : (
+              <ParamField
+                key={spec.name}
+                spec={spec}
+                value={params[spec.name]}
+                disabled={running}
+                onChange={(next) =>
+                  setParams((p) => ({ ...p, [spec.name]: next }))}
+              />
+            )
+          ))}
+        </div>
+      )}
+
+      {/* --- the gate, the server's own words --- */}
+      {gate && !running && (
+        <p role="status" style={{
+          margin: 0, fontSize: "0.78rem",
+          background: "var(--veda-attn-bg)",
+          border: "1px solid var(--veda-attn-line)",
+          color: "var(--veda-attn-fg)",
+          borderRadius: "var(--veda-radius-row)",
+          padding: "0.45rem 0.6rem", maxWidth: "var(--veda-measure)",
+        }}>
+          {gate}
+        </p>
+      )}
+
+      {error && (
+        <p role="alert" style={{
+          margin: 0, fontSize: "0.78rem",
+          background: "var(--veda-bad-bg)",
+          border: "1px solid var(--veda-bad-line)",
+          color: "var(--veda-bad-fg)",
+          borderRadius: "var(--veda-radius-row)",
+          padding: "0.45rem 0.6rem", maxWidth: "var(--veda-measure)",
+        }}>
+          {error}
+        </p>
+      )}
+
+      {/* --- run, stop, progress --- */}
+      <div style={{ display: "flex", alignItems: "center", gap: 10,
+                    flexWrap: "wrap" }}>
+        {running ? (
+          <button
+            type="button"
+            className="veda-focus"
+            onClick={() => void stop()}
+            disabled={busy || stopping}
+            style={{
+              font: "inherit", fontSize: "0.82rem", cursor: "pointer",
+              padding: "0.4rem 0.9rem", display: "inline-flex",
+              alignItems: "center", gap: 6,
+              background: "none", color: "var(--veda-danger-fg)",
+              border: "1px solid var(--veda-danger-line)",
+              borderRadius: "var(--veda-radius-button)",
+            }}
+          >
+            <Icons.stop size={14} />
+            {stopping ? "Stopping…" : "Stop"}
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="veda-focus"
+            onClick={() => void run()}
+            disabled={busy || Boolean(gate)}
+            title={gate ?? undefined}
+            style={{
+              font: "inherit", fontSize: "0.82rem",
+              cursor: gate ? "not-allowed" : "pointer",
+              padding: "0.4rem 0.9rem", display: "inline-flex",
+              alignItems: "center", gap: 6, color: "var(--veda-ink)",
+              background: gate ? "var(--veda-idle-bg)" : "var(--veda-grad-primary)",
+              border: gate ? "1px solid var(--veda-idle-line)" : "none",
+              boxShadow: gate ? "none" : "var(--veda-shadow-primary)",
+              borderRadius: "var(--veda-radius-button)",
+              opacity: gate ? 0.6 : 1,
+            }}
+          >
+            <Icons.run size={14} /> Run {detail.tool}
+          </button>
+        )}
+
+        <span style={{ fontSize: "0.76rem", color: "var(--veda-muted)" }}>
+          {status}
+          {state?.elapsed !== null && state?.elapsed !== undefined &&
+            ` · ${elapsedText(state.elapsed)}`}
+        </span>
+
+        {state?.source === "healed" && (
+          <span style={{ fontSize: "0.72rem", color: "var(--veda-attn-fg)" }}>
+            the server that started this run is gone — marked stopped
+          </span>
+        )}
+      </div>
+
+      {running && (
+        <div style={{ display: "grid", gap: 4 }}>
+          <div style={{
+            height: 6, borderRadius: 999, overflow: "hidden",
+            background: "var(--veda-bar-track)",
+          }}>
+            <div style={{
+              height: "100%", width: pct === null ? "100%" : `${pct}%`,
+              background: "var(--veda-grad-fill)",
+              transition: "width var(--veda-motion-row)",
+              opacity: pct === null ? 0.5 : 1,
+            }} />
+          </div>
+          <span className="veda-mono" style={{
+            fontSize: "0.72rem", color: "var(--veda-muted)",
+          }}>
+            {state?.progress.completed ?? 0} of {state?.progress.total ?? "?"}
+            {state?.progress.parts && state.progress.parts > 1 &&
+              ` · ${state.progress.parts} passes per batch`}
+            {detailBits && ` · ${detailBits}`}
+          </span>
+        </div>
+      )}
+
+      {/* --- what is on disk --- */}
+      {detail.files.length > 0 && (
+        <ul style={{
+          margin: 0, padding: 0, listStyle: "none", display: "grid", gap: 2,
+        }}>
+          {detail.files.map((file) => (
+            <li key={file.path} style={{
+              display: "flex", alignItems: "baseline", gap: 8,
+              fontSize: "0.74rem",
+              color: file.exists ? "var(--veda-muted)" : "var(--veda-status-pending)",
+            }}>
+              <span>{file.label}</span>
+              <code className="veda-mono" style={{ fontSize: "0.72rem" }}>
+                {file.name}
+              </code>
+              <span style={{ marginLeft: "auto" }}>
+                {file.exists
+                  ? (file.size_bytes === null ? "" : bytes(file.size_bytes))
+                  : "not yet"}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}

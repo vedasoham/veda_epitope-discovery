@@ -109,3 +109,55 @@ function jsonResponse(status: number, body: unknown) {
     json: async () => body,
   } as unknown as Response;
 }
+
+/**
+ * A stand-in for EventSource, which jsdom does not provide.
+ *
+ * The step panel's live state comes over SSE, and the hook that reads it
+ * treats a *closed* stream as the normal end of an idle step rather than as
+ * a fault. That behaviour is only testable if the test can close a stream,
+ * so this records every instance and lets a test deliver events to it or
+ * fail it.
+ */
+export class FakeEventSource {
+  static opened: FakeEventSource[] = [];
+
+  url: string;
+  closed = false;
+  onerror: ((e: unknown) => void) | null = null;
+  private listeners = new Map<string, ((e: unknown) => void)[]>();
+
+  constructor(url: string) {
+    this.url = url;
+    FakeEventSource.opened.push(this);
+  }
+
+  addEventListener(name: string, fn: (e: unknown) => void) {
+    const list = this.listeners.get(name) ?? [];
+    list.push(fn);
+    this.listeners.set(name, list);
+  }
+
+  removeEventListener() { /* not needed: close() is what tests assert on */ }
+
+  close() { this.closed = true; }
+
+  /** Deliver one named event, as the server would. */
+  deliver(name: string, data: unknown) {
+    const payload = { data: JSON.stringify(data) };
+    for (const fn of this.listeners.get(name) ?? []) fn(payload);
+  }
+
+  /** Deliver a raw string, for the log stream which is not JSON. */
+  deliverRaw(name: string, data: string) {
+    for (const fn of this.listeners.get(name) ?? []) fn({ data });
+  }
+
+  fail() { this.onerror?.(new Error("stream closed")); }
+
+  static reset() { FakeEventSource.opened = []; }
+
+  static get last() {
+    return FakeEventSource.opened[FakeEventSource.opened.length - 1];
+  }
+}

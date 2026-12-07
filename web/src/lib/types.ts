@@ -117,3 +117,254 @@ export interface JobState {
   source: "live" | "file" | "healed";
   gate_reason: string | null;
 }
+
+// --- the step catalogue, and one step's panel -------------------------------
+//
+// `ParamKind` is the whole reason a generic panel is possible. Streamlit held
+// a step's identity in three places -- a dataclass, a hand-written page, and
+// per-page path rebuilding -- so a second client could not exist. Here the
+// server describes each control and this renders it, which means adding a
+// parameter to a tool is a server-side change only.
+
+export type ParamKind =
+  | "slider" | "int" | "select" | "bool" | "text" | "alleles";
+
+export interface ParamSpec {
+  name: string;
+  kind: ParamKind;
+  label: string;
+  /** null for a secret: the server never sends one back. */
+  default: unknown;
+  minimum: number | null;
+  maximum: number | null;
+  step: number | null;
+  /** [value, label] pairs, for kind "select". */
+  options: [string, string][];
+  help: string;
+  secret: boolean;
+}
+
+export interface StepInfo {
+  key: string;
+  label: string;
+  tool: string;
+  blurb: string;
+  kind: string;
+  next_step: string | null;
+  needs_container: boolean;
+  may_leave_machine: boolean;
+}
+
+export interface StepFile {
+  label: string;
+  path: string;
+  name: string;
+  exists: boolean;
+  size_bytes: number | null;
+  modified: string | null;
+}
+
+export interface LengthReport {
+  usable: number;
+  too_short: number;
+  too_long: number;
+  total: number;
+}
+
+export interface StepDetail extends StepInfo {
+  input_label: string;
+  result_label: string;
+  min_len: number | null;
+  max_len: number | null;
+  length_note: string | null;
+  filters_input: boolean;
+  params: ParamSpec[];
+  project_id: string;
+  inputs: string[];
+  chosen_input: string;
+  chosen_input_exists: boolean;
+  files: StepFile[];
+  length_report: LengthReport | null;
+  state: JobState;
+  defaults: Record<string, unknown>;
+}
+
+// --- the MHC results table --------------------------------------------------
+
+export type BindingLevel = "SB" | "WB" | "NB";
+
+export interface ResultRow {
+  protein_id: string | null;
+  peptide: string;
+  allele: string | null;
+  affinity: number | null;
+  rank: number | null;
+  level: BindingLevel;
+}
+
+export interface ResultPage {
+  total: number;
+  matched: number;
+  offset: number;
+  limit: number;
+  columns: string[];
+  rows: ResultRow[];
+  /** The index is still building. The rows are empty; ask again. */
+  indexing: boolean;
+}
+
+export interface ResultFacet {
+  name: string;
+  count: number;
+}
+
+export interface ResultFacets {
+  levels: ResultFacet[];
+  alleles: ResultFacet[];
+  n_proteins: number;
+  n_peptides: number;
+}
+
+export interface MhcSummary {
+  n_peptides: number;
+  n_alleles: number;
+  n_sb: number;
+  n_wb: number;
+  n_nb: number;
+  n_sb_events: number | null;
+  n_wb_events: number | null;
+  pct_sb: number;
+  pct_wb: number;
+  pct_nb: number;
+  n_batches: number | null;
+  n_parts: number | null;
+  elapsed_seconds: number | null;
+  /** Which of the three sources answered. A zero from "none" means
+   *  nothing was read, not that nothing bound. */
+  source: "stats-file" | "scan" | "none";
+  cutoffs: Record<string, number>;
+}
+
+// --- GibbsCluster -----------------------------------------------------------
+
+export interface Solution {
+  name: string;
+  groups: number | null;
+}
+
+export interface SolutionList {
+  solutions: Solution[];
+}
+
+export interface SolutionTable {
+  name: string;
+  groups: number | null;
+  total: number;
+  offset: number;
+  limit: number;
+  columns: string[];
+  rows: Record<string, unknown>[];
+}
+
+export interface LogoImage {
+  name: string;
+  cluster: number | null;
+  url: string;
+  size_bytes: number;
+}
+
+export interface LogoGallery {
+  solution: string | null;
+  solutions: string[];
+  images: LogoImage[];
+}
+
+// --- the MHC filter ---------------------------------------------------------
+
+export interface FilterSource {
+  source: string;
+  path: string;
+  present: boolean;
+}
+
+export interface FilterSet {
+  path: string;
+  present: boolean;
+  n_records: number;
+}
+
+export interface FilterState {
+  sources: FilterSource[];
+  sets: Record<string, FilterSet>;
+  summary_csv: string | null;
+  recorded: Record<string, unknown> | null;
+}
+
+export interface FilterRung {
+  threshold: number;
+  peptides: Record<string, number>;
+}
+
+export interface FilterPreview {
+  sources_read: string[];
+  warnings: string[];
+  n_peptides_scanned: number;
+  n_selected: number;
+  peptides: Record<string, number>;
+  ladder: FilterRung[];
+}
+
+export interface FilterResult {
+  sources_read: string[];
+  warnings: string[];
+  peptides: Record<string, number>;
+  proteins: Record<string, number>;
+  summary_csv: string | null;
+  written: Record<string, string>;
+}
+
+export interface FilterSummaryPage {
+  total: number;
+  offset: number;
+  limit: number;
+  columns: string[];
+  rows: Record<string, unknown>[];
+}
+
+// --- Vaxign-ML --------------------------------------------------------------
+
+export interface AntigenSummary {
+  n_candidates: number;
+  n_protective: number;
+  protective: string[];
+  source: "results" | "none";
+  note: string | null;
+}
+
+export interface ExtractResult {
+  n_protective: number;
+  n_extracted: number;
+  path: string;
+  written: boolean;
+  note: string | null;
+}
+
+// --- alleles ----------------------------------------------------------------
+
+export interface AlleleSpecies {
+  name: string;
+  count: number;
+}
+
+export interface AlleleCatalogue {
+  mhc_class: "mhc1" | "mhc2";
+  species: AlleleSpecies[];
+  alleles: string[];
+  /** What the installed tool has. */
+  total: number;
+  /** What this build offers. The two differ, and visibly: the class II
+   *  table is DR-only -- no DQ, no DP -- and an endpoint that reported only
+   *  what it offers would hide that. */
+  offered: number;
+  gap_note: string | null;
+}

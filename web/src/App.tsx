@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError } from "./lib/api";
-import type { ProjectSummary, StepState } from "./lib/types";
+import type { ProjectSummary, StepInfo, StepState } from "./lib/types";
 import { Home } from "./pages/Home";
+import { Step } from "./pages/Step";
 import { Icons } from "./components/Icon";
 import { ResourceMonitor } from "./components/ResourceMonitor";
 import { Sidebar } from "./components/Sidebar";
@@ -41,7 +42,25 @@ function Workspace({
   const [steps, setSteps] = useState<StepState[]>([]);
   const [current, setCurrent] = useState<string | undefined>(
     project.next_step ?? undefined);
+  const [catalogue, setCatalogue] = useState<StepInfo[]>([]);
   const [error, setError] = useState<string | null>(null);
+
+  // The sidebar speaks labels ("2. NetMHCpan") because that is what the
+  // project's own progress file records; the API speaks keys. The catalogue
+  // is the only thing that knows the mapping, so it is asked once rather
+  // than the mapping being written out here where it would drift.
+  useEffect(() => {
+    let live = true;
+    void (async () => {
+      try {
+        const all = await api.get<StepInfo[]>("/steps");
+        if (live) setCatalogue(all);
+      } catch { /* the sidebar still works; the panel says why it cannot */ }
+    })();
+    return () => { live = false; };
+  }, []);
+
+  const currentKey = catalogue.find((s) => s.label === current)?.key;
 
   const load = useCallback(async () => {
     try {
@@ -114,17 +133,25 @@ function Workspace({
           </div>
         )}
 
-        <section className="veda-card" style={{ padding: "1rem", display: "grid", gap: "0.5rem" }}>
-          <h2 className="veda-section-header">{current ?? "Pick a step"}</h2>
-          <p style={{
-            margin: 0, fontSize: "0.82rem", color: "var(--veda-muted)",
-            maxWidth: "var(--veda-measure)",
-          }}>
-            The step panels are the next piece of work. The sidebar beside
-            this is reading real state from this project's folder, so what it
-            shows as finished really is on disk.
-          </p>
-        </section>
+        {currentKey ? (
+          <Step
+            key={currentKey}
+            projectId={project.id}
+            stepKey={currentKey}
+            onProgressed={() => { void load(); }}
+          />
+        ) : (
+          <section className="veda-card" style={{ padding: "1rem", display: "grid", gap: "0.5rem" }}>
+            <h2 className="veda-section-header">Pick a step</h2>
+            <p style={{
+              margin: 0, fontSize: "0.82rem", color: "var(--veda-muted)",
+              maxWidth: "var(--veda-measure)",
+            }}>
+              The sidebar is reading real state from this project's folder, so
+              what it shows as finished really is on disk.
+            </p>
+          </section>
+        )}
 
         <section style={{ display: "grid", gap: "0.5rem" }}>
           <h2 className="veda-section-header">This machine</h2>

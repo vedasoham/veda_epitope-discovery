@@ -22,6 +22,23 @@ export function bytes(n: number | null | undefined, digits = 1): string {
   return `${value.toFixed(digits)} ${UNITS[unit]}`;
 }
 
+/**
+ * A count, grouped the way the reader's own system groups numbers.
+ *
+ * `toLocaleString()` and not a hand-rolled comma every three digits, which
+ * was the first thing written here and was wrong: on this project's own
+ * machines 143782 reads as "1,43,782", because Indian grouping is lakhs and
+ * crores. Forcing en-US thousands onto that would be the app telling the
+ * people using it that their number format is incorrect.
+ *
+ * The practical consequence is that a test must not assert a particular
+ * grouping. `tests/` matches digits-with-separators rather than a literal.
+ */
+export function count(n: number | null | undefined): string {
+  if (n == null || !Number.isFinite(n)) return "—";
+  return n.toLocaleString();
+}
+
 export function percent(n: number | null | undefined, digits = 0): string {
   if (n == null || !Number.isFinite(n)) return "—";
   return `${n.toFixed(digits)}%`;

@@ -1,0 +1,295 @@
+/**
+ * The step panel: the controls every step shares.
+ *
+ * The thing most worth testing here is the gate. `gate_reason` is a sentence
+ * the server wrote, and it has to arrive on screen as the server wrote it --
+ * a client that paraphrases ends up with two explanations that drift, and
+ * the server's is the one that knows why. The disabled button is a
+ * courtesy; the server refuses too, which is what a test for the refusal
+ * path checks.
+ */
+
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { StepRunner } from "../src/components/StepRunner";
+import { Step } from "../src/pages/Step";
+import { TooltipProvider } from "../src/components/Tooltip";
+import { jobState, mhcSummary, param, stepDetail } from "./fixtures";
+import { FakeEventSource, Refusal, routes } from "./setup";
+
+function show(ui: React.ReactElement) {
+  return render(<TooltipProvider>{ui}</TooltipProvider>);
+}
+
+beforeEach(() => {
+  FakeEventSource.reset();
+  vi.stubGlobal("EventSource", FakeEventSource);
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+// --- the gate ---------------------------------------------------------------
+
+describe("the gate", () => {
+  it("shows the server's sentence, not a paraphrase of it", () => {
+    const detail = stepDetail({
+      state: jobState({ gate_reason: "Choose at least one allele." }),
+    });
+    show(<StepRunner detail={detail} state={detail.state} onChanged={() => {}} />);
+    expect(screen.getByText("Choose at least one allele.")).toBeTruthy();
+  });
+
+  it("disables Run while there is a reason not to", () => {
+    const detail = stepDetail({
+      state: jobState({ gate_reason: "Choose at least one allele." }),
+    });
+    show(<StepRunner detail={detail} state={detail.state} onChanged={() => {}} />);
+    const button = screen.getByRole("button", { name: /Run NetMHCpan/ });
+    expect((button as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("enables Run once the reason is gone", () => {
+    const detail = stepDetail();
+    show(<StepRunner detail={detail} state={detail.state} onChanged={() => {}} />);
+    const button = screen.getByRole("button", { name: /Run NetMHCpan/ });
+    expect((button as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("shows the server's refusal when a run is rejected anyway", async () => {
+    // The disabled button is a courtesy; this is the control. A client that
+    // got the gate logic wrong must still not be able to start a run, and
+    // the person must be told why in the server's words.
+    routes({
+      "POST /api/projects/p1/steps/netmhcpan/run": () =>
+        new Refusal(422, "peptide.fasta has no sequences of 8 or more."),
+    });
+    const detail = stepDetail();
+    show(<StepRunner detail={detail} state={detail.state} onChanged={() => {}} />);
+    await userEvent.click(screen.getByRole("button", { name: /Run NetMHCpan/ }));
+    await waitFor(() => {
+      expect(screen.getByText(
+        "peptide.fasta has no sequences of 8 or more.")).toBeTruthy();
+    });
+  });
+});
+
+// --- the input --------------------------------------------------------------
+
+describe("the input", () => {
+  it("offers what the server offered and nothing else", () => {
+    const detail = stepDetail({
+      inputs: ["inputs/SB_peptides.fasta", "peptide.fasta"],
+      chosen_input: "inputs/SB_peptides.fasta",
+    });
+    show(<StepRunner detail={detail} state={detail.state} onChanged={() => {}} />);
+    const select = screen.getByLabelText("Select input peptides") as HTMLSelectElement;
+    expect([...select.options].map((o) => o.value)).toEqual([
+      "inputs/SB_peptides.fasta", "peptide.fasta"]);
+    expect(select.value).toBe("inputs/SB_peptides.fasta");
+  });
+
+  it("sends back a name from that list, never a path it built", async () => {
+    const { calls } = routes({
+      "POST /api/projects/p1/steps/netmhcpan/run": () => jobState(),
+    });
+    const detail = stepDetail({ inputs: ["peptide.fasta"] });
+    show(<StepRunner detail={detail} state={detail.state} onChanged={() => {}} />);
+    await userEvent.click(screen.getByRole("button", { name: /Run NetMHCpan/ }));
+    await waitFor(() => expect(calls.length).toBe(1));
+    expect(calls[0].body.input).toBe("peptide.fasta");
+  });
+
+  it("says so plainly when there is nothing to work from", () => {
+    const detail = stepDetail({ inputs: [], chosen_input: "" });
+    show(<StepRunner detail={detail} state={detail.state} onChanged={() => {}} />);
+    expect(screen.getByText(/Nothing to work from yet/)).toBeTruthy();
+  });
+
+  it("reports how many sequences are the wrong length before running", () => {
+    const detail = stepDetail({
+      length_report: { usable: 1815, too_short: 42, too_long: 0, total: 1857 },
+    });
+    show(<StepRunner detail={detail} state={detail.state} onChanged={() => {}} />);
+    expect(screen.getByText(/1,815/)).toBeTruthy();
+    expect(screen.getByText(/42 too short/)).toBeTruthy();
+  });
+});
+
+// --- the parameters ---------------------------------------------------------
+
+describe("the parameters", () => {
+  it("renders each control from the kind the server gave it", () => {
+    const detail = stepDetail({
+      params: [
+        param({ name: "length", kind: "slider", label: "Peptide length",
+                default: 9, minimum: 8, maximum: 14 }),
+        param({ name: "threads", kind: "int", label: "Threads", default: 4 }),
+        param({ name: "model", kind: "select", label: "Model",
+                default: "Fast", options: [["Fast", "Fast"], ["Accurate", "Accurate"]] }),
+        param({ name: "plot", kind: "bool", label: "Make plots",
+                default: false }),
+      ],
+      defaults: { length: 9, threads: 4, model: "Fast", plot: false },
+    });
+    show(<StepRunner detail={detail} state={detail.state} onChanged={() => {}} />);
+    expect((screen.getByLabelText("Peptide length") as HTMLInputElement).type)
+      .toBe("range");
+    expect(screen.getByLabelText("Model").tagName).toBe("SELECT");
+    expect((screen.getByLabelText("Make plots") as HTMLInputElement).type)
+      .toBe("checkbox");
+  });
+
+  it("never shows a secret's value, because the server never sends one", () => {
+    const detail = stepDetail({
+      params: [param({ name: "sudo_password", kind: "text",
+                       label: "Sudo password", default: null, secret: true })],
+      defaults: { sudo_password: null },
+    });
+    show(<StepRunner detail={detail} state={detail.state} onChanged={() => {}} />);
+    const box = screen.getByLabelText("Sudo password") as HTMLInputElement;
+    expect(box.type).toBe("password");
+    expect(box.value).toBe("");
+  });
+
+  it("sends the changed parameters with the run", async () => {
+    const { calls } = routes({
+      "POST /api/projects/p1/steps/gibbscluster/run": () => jobState(),
+    });
+    const detail = stepDetail({
+      key: "gibbscluster", tool: "GibbsCluster", kind: "tool",
+      params: [param({ name: "clusters", kind: "slider",
+                       label: "Number of clusters", default: 5,
+                       minimum: 1, maximum: 10 })],
+      defaults: { clusters: 5 },
+    });
+    show(<StepRunner detail={detail} state={detail.state} onChanged={() => {}} />);
+    // fireEvent.change, not a hand-dispatched native event: React tracks
+    // the value on the DOM node and ignores a change it did not see set.
+    fireEvent.change(screen.getByLabelText("Number of clusters"),
+                     { target: { value: "3" } });
+    await userEvent.click(screen.getByRole("button", { name: /Run GibbsCluster/ }));
+    await waitFor(() => expect(calls.length).toBe(1));
+    expect(calls[0].body.params.clusters).toBe(3);
+  });
+});
+
+// --- running ----------------------------------------------------------------
+
+describe("while a step runs", () => {
+  it("offers Stop instead of Run", () => {
+    const detail = stepDetail();
+    const state = jobState({
+      status: "running",
+      progress: { phase: "running", completed: 3, total: 15, parts: 4, pct: 20 },
+    });
+    show(<StepRunner detail={detail} state={state} onChanged={() => {}} />);
+    expect(screen.getByRole("button", { name: /Stop/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Run NetMHCpan/ })).toBeNull();
+  });
+
+  it("shows the accession in flight, which is what a stalled bar hides", () => {
+    // "431 of 1,815" during a network stall looks exactly like a bar about
+    // to move. The accession and the speed are what tell them apart.
+    const detail = stepDetail({ key: "upload", tool: "Upload & Filter" });
+    const state = jobState({
+      status: "running",
+      progress: {
+        phase: "running", completed: 431, total: 1815, parts: 1, pct: 23.7,
+        detail: { uniprot_id: "P0DQD2", speed_kbs: 12.5 },
+      } as never,
+    });
+    show(<StepRunner detail={detail} state={state} onChanged={() => {}} />);
+    expect(screen.getByText(/P0DQD2/)).toBeTruthy();
+    expect(screen.getByText(/12\.5 kB\/s/)).toBeTruthy();
+  });
+
+  it("says a run whose server died was marked stopped, not that it is going", () => {
+    const detail = stepDetail();
+    const state = jobState({ status: "stopped", source: "healed" });
+    show(<StepRunner detail={detail} state={state} onChanged={() => {}} />);
+    expect(screen.getByText(/the server that started this run is gone/))
+      .toBeTruthy();
+  });
+
+  it("disables Stop once it has been pressed", () => {
+    const detail = stepDetail();
+    const state = jobState({ status: "running", stopping: true });
+    show(<StepRunner detail={detail} state={state} onChanged={() => {}} />);
+    const button = screen.getByRole("button", { name: /Stopping/ });
+    expect((button as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+// --- which results view a step gets -----------------------------------------
+
+describe("the panel for a step", () => {
+  it("gives a binding predictor its table, by kind and not by key", async () => {
+    routes({
+      "GET /api/projects/p1/steps/netmhcpan": () => stepDetail(),
+      "GET /api/projects/p1/steps/netmhcpan/state": () => jobState(),
+      "GET /api/projects/p1/steps/netmhcpan/results/summary": () => mhcSummary(),
+      "GET /api/projects/p1/steps/netmhcpan/results": () => ({
+        total: 0, matched: 0, offset: 0, limit: 100,
+        columns: ["peptide"], rows: [], indexing: false,
+      }),
+      "GET /api/projects/p1/steps/netmhcpan/results/facets": () => ({
+        levels: [], alleles: [], n_proteins: 0, n_peptides: 0,
+      }),
+    });
+    show(<Step projectId="p1" stepKey="netmhcpan" onProgressed={() => {}} />);
+    await waitFor(() => expect(screen.getByText("Predictions")).toBeTruthy());
+  });
+
+  it("gives GibbsCluster its clusters and not a binding table", async () => {
+    routes({
+      "GET /api/projects/p1/steps/gibbscluster": () => stepDetail({
+        key: "gibbscluster", label: "4. GibbsCluster", tool: "GibbsCluster",
+        kind: "tool",
+      }),
+      "GET /api/projects/p1/steps/gibbscluster/state": () => jobState(),
+      "GET /api/projects/p1/steps/gibbscluster/solutions": () => ({
+        solutions: [],
+      }),
+      "GET /api/projects/p1/steps/gibbscluster/logos": () => ({
+        solution: null, solutions: [], images: [],
+      }),
+    });
+    show(<Step projectId="p1" stepKey="gibbscluster" onProgressed={() => {}} />);
+    await waitFor(() => expect(screen.getByText("Clusters")).toBeTruthy());
+    expect(screen.queryByText("Predictions")).toBeNull();
+  });
+
+  it("puts the filter builder on the step that first needs its output", async () => {
+    routes({
+      "GET /api/projects/p1/steps/deeploc2": () => stepDetail({
+        key: "deeploc2", label: "5. DeepLoc2", tool: "DeepLoc2", kind: "tool",
+      }),
+      "GET /api/projects/p1/steps/deeploc2/state": () => jobState(),
+      "GET /api/projects/p1/filters/mhc": () => ({
+        sources: [], sets: {}, summary_csv: null, recorded: null,
+      }),
+      "GET /api/projects/p1/filters/mhc/summary": () =>
+        new Refusal(404, "No filtered summary yet."),
+    });
+    show(<Step projectId="p1" stepKey="deeploc2" onProgressed={() => {}} />);
+    await waitFor(() => expect(
+      screen.getByText("Build the MHC filtered sets")).toBeTruthy());
+  });
+
+  it("shows the server's 404 sentence for a step this build has no panel for", async () => {
+    routes({
+      "GET /api/projects/p1/steps/algpred": () =>
+        new Refusal(404, "No step named 'algpred'. This build has: upload, "
+                    + "netmhcpan, netmhciipan, gibbscluster, deeploc2, "
+                    + "deeptmhmm, vaxign_ml"),
+      "GET /api/projects/p1/steps/algpred/state": () => jobState(),
+    });
+    show(<Step projectId="p1" stepKey="algpred" onProgressed={() => {}} />);
+    await waitFor(() => expect(
+      screen.getByText(/This build has: upload/)).toBeTruthy());
+  });
+});
