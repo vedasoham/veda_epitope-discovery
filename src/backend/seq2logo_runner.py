@@ -125,16 +125,42 @@ def run_seq2logo(gibbscluster_base_dir, output_subdir="logos"):
         print(f"❌ ERROR: cores/ subdirectory not found: {cores_dir}")
         return {"success": False, "error": "cores/ subdirectory not found"}
     
-    # Seq2Logo path
+    # Seq2Logo path.
+    #
+    # `config.SEQ2LOGO_SCRIPT` first: config already names this exact file,
+    # under the tools root that `install.sh` resolved, which is how every
+    # other tool in this family is found. This function ignored it and
+    # rebuilt the path from `PROJECT_ROOT / "resources" / "tools"` -- wrong
+    # whenever the tools are installed anywhere but inside the checkout, and
+    # they are: on this machine they sit in a third checkout entirely, and
+    # there is no `resources/tools/seq2logo-2.2` here at all. The symptom
+    # was silent. GibbsCluster finished, logged one warning line, and left
+    # an empty `logos/` folder -- so every sequence logo this pipeline was
+    # meant to draw simply never existed.
+    #
+    # The two older guesses are kept below it as fallbacks, for a checkout
+    # that does vendor its tools.
+    candidates = []
     if config:
-        seq2logo_path = config.PROJECT_ROOT / "resources" / "tools" / "seq2logo-2.2" / "Seq2Logo.py"
-    else:
-        # Fallback if config is unimportable
-        seq2logo_path = Path(__file__).resolve().parent.parent.parent.parent / "resources" / "tools" / "seq2logo-2.2" / "Seq2Logo.py"
-        
-    if not seq2logo_path.exists():
-        print(f"❌ ERROR: Seq2Logo.py not found at: {seq2logo_path}")
-        return {"success": False, "error": "Seq2Logo.py not found"}
+        for attr in ("SEQ2LOGO_SCRIPT", "SEQ2LOGO_DIR"):
+            value = getattr(config, attr, None)
+            if value:
+                value = Path(value)
+                candidates.append(value / "Seq2Logo.py"
+                                  if attr.endswith("_DIR") else value)
+        candidates.append(config.PROJECT_ROOT / "resources" / "tools"
+                          / "seq2logo-2.2" / "Seq2Logo.py")
+    candidates.append(Path(__file__).resolve().parent.parent.parent.parent
+                      / "resources" / "tools" / "seq2logo-2.2" / "Seq2Logo.py")
+
+    seq2logo_path = next((c for c in candidates if c.exists()), None)
+    if seq2logo_path is None:
+        print("❌ ERROR: Seq2Logo.py not found. Looked in:")
+        for c in candidates:
+            print(f"     {c}")
+        return {"success": False,
+                "error": "Seq2Logo.py not found in "
+                         + ", ".join(str(c.parent) for c in candidates)}
 
     seq2logo_python = str(getattr(config, "SEQ2LOGO_PYTHON", "") or "") if config else ""
     if not seq2logo_python or not Path(seq2logo_python).exists():
