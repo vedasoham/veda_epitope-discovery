@@ -81,12 +81,16 @@
   --veda-shadow-lift: 0 2px 4px rgb(15 61 58 / 0.08), 0 18px 36px -16px rgb(15 61 58 / 0.28);
   --veda-shadow-primary: 0 8px 18px -10px rgb(0 121 107 / 0.9);
   --veda-shadow-primary-hover: 0 10px 22px -18px rgb(0 121 107 / 1);
-  --veda-shadow-banner: 0 8px 20px -10px rgb(0 121 107 / 0.5);
+  --veda-shadow-banner: 0 10px 25px rgb(0 121 107 / 0.3);
   --veda-shadow-brand: 0 6px 14px -6px rgb(0 121 107 / 0.7);
 
   /* gradients */
   --veda-grad-primary: linear-gradient(135deg, #00acc1, #00796b);
-  --veda-grad-banner: linear-gradient(135deg, #00acc1 0%, #00796b 100%);
+  /* Three stops, not two, and 120deg rather than 135deg. The banner is
+   * roughly twelve times wider than it is tall, so a 135deg sweep spends
+   * almost all of its length on the horizontal and the eye sees a flat
+   * field. Brightening the first third gives the sweep somewhere to go. */
+  --veda-grad-banner: linear-gradient(120deg, #00bcd4 0%, #00acc1 32%, #00796b 100%);
   --veda-grad-fill: linear-gradient(90deg, #00acc1, #26a69a);
   --veda-grad-sidebar: linear-gradient(180deg, #f3fbfb 0%, #ffffff 42%, #f7fcfc 100%);
   --veda-grad-row-selected: linear-gradient(90deg, rgb(0 172 193 / 0.14), rgb(38 166 154 / 0.07));
@@ -101,8 +105,11 @@
    * which is why they are clamps: a fixed 180px banner pushed content below
    * the fold on a laptop and a fixed 96px letterboxed a wide screen. */
   --veda-gutter: clamp(0.7rem, 2.2%, 3.5rem);
-  --veda-banner-h: clamp(88px, 7.2vw, 172px);
-  --veda-logo-institute: clamp(46px, 4.8vw, 108px);
+  --veda-banner-h: clamp(104px, 8.4vw, 196px);
+  /* The crest sits in a white disc and is the anchor of the masthead, so
+   * it is the largest mark on it -- the Streamlit banner drew it at
+   * 7vw and this is a shade over. */
+  --veda-logo-institute: clamp(72px, 7.4vw, 144px);
   --veda-logo-lab: clamp(40px, 4.2vw, 96px);
   --veda-card-min-h: clamp(148px, 20vh, 290px);
   --veda-measure: 27rem;
@@ -155,6 +162,33 @@ body {
   font-weight: 700;
   color: var(--veda-ink);
   margin: 0;
+}
+
+/* The banner's surface.
+ *
+ * The dots are the texture the Streamlit banner carried and the first
+ * rebuild dropped. They are most of why the gradient read as flat: the
+ * banner is far wider than it is tall, the sweep moves very little per
+ * pixel, and the sheen is what makes that movement visible. Two radial
+ * stops tiled at 40px, the same as the original.
+ *
+ * It lives here and not in Banner.tsx because an inline style cannot carry
+ * a pseudo-element. overflow: hidden keeps the tile inside the rounded
+ * corners; the crest, the wordmark and the lab badges each set
+ * position: relative so they paint above it without a z-index race.
+ */
+.veda-banner { position: relative; overflow: hidden; }
+
+.veda-banner::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image:
+    radial-gradient(circle at 20% 50%, rgb(255 255 255 / 0.1) 2px, transparent 2px),
+    radial-gradient(circle at 80% 30%, rgb(255 255 255 / 0.1) 2px, transparent 2px);
+  background-size: 40px 40px;
+  opacity: 0.6;
+  pointer-events: none;
 }
 
 .veda-card {

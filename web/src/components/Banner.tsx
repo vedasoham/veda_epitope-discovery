@@ -3,14 +3,19 @@
  *
  * Geometry is clamped rather than fixed, because both fixed answers were
  * tried and both were wrong: 180px pushed content below the fold on a
- * laptop, 96px letterboxed a wide screen. clamp(88px, 7.2vw, 172px) is a
- * share of the window with floor and ceiling.
+ * laptop, 96px letterboxed a wide screen. The clamps in theme.css are a
+ * share of the window with a floor and a ceiling.
  *
  * Below 900px the three columns stack instead of squeezing, which is the
  * one breakpoint in the whole design.
  *
- * Lab badges use object-fit: contain, the fix Part II §25 asks for. The
- * Streamlit version let them fill, which cropped the wordmarks.
+ * The surface -- gradient, dot texture, the stacking that keeps the logos
+ * above it -- is in theme.css under .veda-banner, because a texture needs a
+ * pseudo-element and an inline style cannot carry one. That texture was in
+ * the Streamlit banner and the first rebuild dropped it, which is most of
+ * why the gradient read as flat here: a diagonal sweep across a box eight
+ * times wider than it is tall moves very little per pixel, and the sheen is
+ * what makes the movement legible.
  */
 
 /**
@@ -22,7 +27,7 @@
  * another deployment, say -- not to get the ordinary thing.
  *
  * Served from web/public, downscaled to 256px on the long edge: the banner
- * draws them at 108px at the very most, and web/dist is tracked, so the
+ * draws them at 144px at the very most, and web/dist is tracked, so the
  * crest at its original 920x984 would land in the repository twice at
  * nearly a megabyte each time.
  */
@@ -35,6 +40,24 @@ const LAB_LOGOS = [
 /** One wordmark, so the home page and the step pages cannot drift apart. */
 const TITLE = "VEDA";
 const SUBTITLE = "Vaccine Epitope Discovery & Analysis";
+
+/**
+ * The masthead face.
+ *
+ * Both the Streamlit app and the first rebuild asked for Orbitron, and
+ * neither ever loaded it -- there is no @font-face and no font link in
+ * either tree, and Orbitron is not installed on the machine. So the
+ * banner in every screenshot of the Streamlit version is the browser's
+ * default serif, which is what the name on the banner is supposed to look
+ * like: a heavy serif over the university crest, which is the register a
+ * masthead wants. Naming the serif stack is what the screenshots actually
+ * show; "Orbitron" in the stack was a font that was never there.
+ *
+ * The subtitle keeps Lato, which IS installed and IS what the screenshots
+ * render -- the one line of the old banner that got the face it asked for.
+ */
+const TITLE_FACE = "'Noto Serif', Georgia, 'Times New Roman', serif";
+const SUBTITLE_FACE = "Lato, 'Segoe UI', sans-serif";
 
 interface Props {
   title?: string;
@@ -74,41 +97,75 @@ export function Banner({
             width: "var(--veda-logo-institute)",
             height: "var(--veda-logo-institute)",
             borderRadius: "50%",
-            objectFit: "cover",
+            // contain inside a white disc, not cover. cover filled the
+            // circle by cropping, and the crest is a ring of text around a
+            // device: cropping it to a circle cuts the ring off. The disc
+            // is also what the crest is drawn for -- it has no background
+            // of its own, so on teal it was a tricolour smudge.
+            objectFit: "contain",
+            background: "#ffffff",
+            padding: 4,
+            boxShadow: "0 4px 15px rgb(0 0 0 / 0.28)",
             flexShrink: 0,
+            position: "relative",
           }}
         />
       )}
 
-      <div style={{ flex: "1 1 14rem", minWidth: 0 }}>
+      <div
+        style={{
+          flex: "1 1 14rem",
+          minWidth: 0,
+          textAlign: "center",
+          position: "relative",
+        }}
+      >
         <h1
           style={{
             margin: 0,
-            fontFamily: "Orbitron, 'Segoe UI', sans-serif",
+            fontFamily: TITLE_FACE,
             fontWeight: 900,
-            fontSize: "clamp(1.05rem, 1.9vw, 2.45rem)",
-            letterSpacing: "4px",
+            fontSize: "clamp(1.45rem, 2.6vw, 3rem)",
+            letterSpacing: "6px",
             color: "#ffffff",
-            lineHeight: 1.1,
+            lineHeight: 1.05,
+            textShadow: "0 4px 12px rgb(0 0 0 / 0.4)",
           }}
         >
           {title}
         </h1>
+
         {subtitle && (
-          <p
-            style={{
-              margin: "0.35rem 0 0",
-              fontFamily: "Lato, 'Segoe UI', sans-serif",
-              fontWeight: 500,
-              fontSize: "clamp(0.8rem, 1.45vw, 1.75rem)",
-              textTransform: "uppercase",
-              letterSpacing: "0.5px",
-              color: "#e0f2f1",
-              lineHeight: 1.25,
-            }}
-          >
-            {subtitle}
-          </p>
+          <>
+            {/* The rule between the two lines. It fades at both ends
+              * rather than stopping, so it reads as a flourish under the
+              * name and not as a table border across the banner. */}
+            <div
+              aria-hidden="true"
+              style={{
+                height: 1,
+                margin: "0.5rem auto",
+                background:
+                  "linear-gradient(90deg, rgb(255 255 255 / 0), "
+                  + "rgb(255 255 255 / 0.55), rgb(255 255 255 / 0))",
+              }}
+            />
+            <p
+              style={{
+                margin: 0,
+                fontFamily: SUBTITLE_FACE,
+                fontWeight: 500,
+                fontSize: "clamp(0.8rem, 1.45vw, 1.75rem)",
+                textTransform: "uppercase",
+                letterSpacing: "1px",
+                color: "#e0f2f1",
+                lineHeight: 1.25,
+                textShadow: "0 2px 4px rgb(0 0 0 / 0.2)",
+              }}
+            >
+              {subtitle}
+            </p>
+          </>
         )}
       </div>
 
@@ -118,6 +175,7 @@ export function Banner({
             display: "flex",
             gap: "clamp(6px, 0.8vw, 12px)",
             flexShrink: 0,
+            position: "relative",
           }}
         >
           {labLogos.map((logo) => (
@@ -133,6 +191,7 @@ export function Banner({
                 objectFit: "contain",
                 background: "rgb(255 255 255 / 0.12)",
                 padding: 4,
+                boxShadow: "0 4px 10px rgb(0 0 0 / 0.2)",
               }}
             />
           ))}

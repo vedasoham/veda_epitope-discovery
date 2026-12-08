@@ -63,6 +63,36 @@ describe("the banner", () => {
       ["/logo.png", "/iel.png", "/cxbl.png"]));
   });
 
+  it("shows the whole crest instead of cropping it to a circle", () => {
+    // It was object-fit: cover inside a 50% radius, which filled the disc
+    // by cutting the ring of university text off the crest. Everything
+    // here is a visual failure that no test could see, so the style is
+    // what gets asserted -- these are inline styles precisely so they can
+    // be read back.
+    render(<Banner />);
+    const crest = screen.getByAltText("Gujarat Biotechnology University");
+    expect(crest.style.objectFit).toBe("contain");
+    // and a white disc behind it: the crest is drawn with no background of
+    // its own, so straight onto teal it was a smudge.
+    expect(crest.style.background).toContain("rgb(255, 255, 255)");
+    expect(crest.style.borderRadius).toBe("50%");
+  });
+
+  it("rules the name off from the subtitle", () => {
+    const { container } = render(<Banner />);
+    const subtitle = screen.getByText(/Vaccine Epitope Discovery & Analysis/);
+    const rule = subtitle.previousElementSibling;
+    expect(rule?.getAttribute("aria-hidden")).toBe("true");
+    // Decorative, so it must not reach the accessibility tree as content.
+    expect(container.textContent).toBe("VEDAVaccine Epitope Discovery & Analysis");
+  });
+
+  it("centres the wordmark rather than hanging it off the crest", () => {
+    render(<Banner />);
+    const heading = screen.getByRole("heading", { name: "VEDA" });
+    expect((heading.parentElement as HTMLElement).style.textAlign).toBe("center");
+  });
+
   it("is on the home page", async () => {
     routes(base);
     render(<TooltipProvider><App /></TooltipProvider>);

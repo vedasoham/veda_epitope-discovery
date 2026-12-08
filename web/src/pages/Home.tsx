@@ -103,7 +103,12 @@ export function Home({ onOpen }: { onOpen?: (project: ProjectSummary) => void })
   return (
     <div style={{
       padding: `1rem var(--veda-gutter)`, display: "grid", gap: "1rem",
-      maxWidth: "none", width: "100%",
+      // Ten per cent narrower than the window, centred. The home page has
+      // no sidebar -- it is the one page that runs edge to edge -- so on a
+      // wide monitor the banner and the cards stretched the full span and
+      // the page had no margin at all. Everything else on the page keeps
+      // its own measure; this only takes the outer edge in.
+      maxWidth: "none", width: "90%", marginInline: "auto",
     }}>
       <Banner />
 
