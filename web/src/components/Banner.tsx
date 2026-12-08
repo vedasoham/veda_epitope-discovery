@@ -1,3 +1,6 @@
+import { HELP } from "../lib/help";
+import { Tooltip } from "./Tooltip";
+
 /**
  * The page banner.
  *
@@ -33,8 +36,8 @@
  */
 const INSTITUTE_LOGO = "/logo.png";
 const LAB_LOGOS = [
-  { src: "/iel.png", alt: "Immuno Engineering Lab" },
-  { src: "/cxbl.png", alt: "CxBL" },
+  { src: "/iel.png", alt: "Immuno Engineering Lab", help: HELP.banner.iel },
+  { src: "/cxbl.png", alt: "CxBL", help: HELP.banner.cxbl },
 ];
 
 /** One wordmark, so the home page and the step pages cannot drift apart. */
@@ -64,7 +67,7 @@ interface Props {
   subtitle?: string;
   instituteLogo?: string;
   instituteAlt?: string;
-  labLogos?: { src: string; alt: string }[];
+  labLogos?: { src: string; alt: string; help?: string }[];
 }
 
 export function Banner({
@@ -90,6 +93,7 @@ export function Banner({
       className="veda-banner"
     >
       {instituteLogo && (
+        <Tooltip content={HELP.banner.crest} side="bottom">
         <img
           src={instituteLogo}
           alt={instituteAlt}
@@ -110,14 +114,20 @@ export function Banner({
             position: "relative",
           }}
         />
+        </Tooltip>
       )}
 
+      <Tooltip content={HELP.banner.wordmark} side="bottom">
       <div
+        tabIndex={0}
+        className="veda-focus"
         style={{
           flex: "1 1 14rem",
           minWidth: 0,
           textAlign: "center",
           position: "relative",
+          cursor: "help",
+          borderRadius: "var(--veda-radius-row)",
         }}
       >
         <h1
@@ -168,6 +178,7 @@ export function Banner({
           </>
         )}
       </div>
+      </Tooltip>
 
       {labLogos.length > 0 && (
         <div
@@ -179,8 +190,8 @@ export function Banner({
           }}
         >
           {labLogos.map((logo) => (
+            <Tooltip key={logo.src} content={logo.help} side="bottom">
             <img
-              key={logo.src}
               src={logo.src}
               alt={logo.alt}
               style={{
@@ -194,6 +205,7 @@ export function Banner({
                 boxShadow: "0 4px 10px rgb(0 0 0 / 0.2)",
               }}
             />
+            </Tooltip>
           ))}
         </div>
       )}

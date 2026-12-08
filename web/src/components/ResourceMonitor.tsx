@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { socketUrl } from "../lib/api";
 import { bytes, celsius, percent } from "../lib/format";
+import { HELP } from "../lib/help";
 import {
-  fillFor, levelFor, LEVEL_BAR, LEVEL_TEXT, type MetricKey,
+  fillFor, levelFor, LEVEL_BAR, LEVEL_TEXT, THRESHOLDS, type MetricKey,
 } from "../lib/thresholds";
 import type { ResourceSample } from "../lib/types";
 import { Tooltip } from "./Tooltip";
@@ -69,12 +70,38 @@ function useTelemetry(path?: string, interval = 2) {
   return { sample, connected };
 }
 
+/**
+ * "Amber above 70%, red above 90%" -- generated from the threshold table
+ * rather than written out in lib/help.ts beside it. The colours ARE the
+ * rule here, and a hand-written sentence is a second copy of a number that
+ * is already a design decision somebody may revisit. Temperature reads in
+ * degrees, everything else in per cent.
+ */
+function thresholdLine(key: MetricKey) {
+  const t = THRESHOLDS[key];
+  const unit = key === "cpuTemp" ? " °C" : "%";
+  return `Amber from ${t.warn}${unit}, red from ${t.hot}${unit}.`;
+}
+
 function Gauge({ tile }: { tile: Tile }) {
   const level = levelFor(tile.key, tile.value);
   const fill = fillFor(tile.key, tile.value);
   return (
+    <Tooltip
+      content={
+        <>
+          <div>{HELP.resources[tile.key]}</div>
+          <div style={{ marginTop: 6, opacity: 0.85 }}>
+            {thresholdLine(tile.key)}
+          </div>
+        </>
+      }
+    >
     <div
+      tabIndex={0}
+      className="veda-focus"
       style={{
+        cursor: "help",
         border: "1px solid var(--veda-line)",
         borderRadius: "var(--veda-radius-tile)",
         background: "var(--veda-surface)",
@@ -124,6 +151,7 @@ function Gauge({ tile }: { tile: Tile }) {
         </div>
       )}
     </div>
+    </Tooltip>
   );
 }
 
@@ -202,8 +230,9 @@ export function ResourceMonitor({ path }: { path?: string }) {
       <Tooltip
         content={
           connected
-            ? "Updating every 2 seconds over a WebSocket."
-            : "The connection dropped. Retrying every 2 seconds."
+            ? HELP.resources.live
+            : "The connection dropped. Retrying every 2 seconds. The "
+              + "numbers above are the last ones that arrived."
         }
       >
         <div

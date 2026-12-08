@@ -16,6 +16,26 @@ if (!globalThis.crypto?.randomUUID) {
 }
 
 /**
+ * ResizeObserver, which jsdom does not implement.
+ *
+ * Only needed once a tooltip actually opens: Radix measures the arrow so it
+ * can point at the middle of the trigger. Nothing observed here changes
+ * size, so a stub that never fires is the whole of it -- and the
+ * alternative, not opening tooltips in tests, means the hover text is
+ * never checked by anything.
+ */
+if (!("ResizeObserver" in globalThis)) {
+  Object.defineProperty(globalThis, "ResizeObserver", {
+    value: class {
+      observe() { /* nothing here ever resizes */ }
+      unobserve() { /* ditto */ }
+      disconnect() { /* ditto */ }
+    },
+    configurable: true, writable: true,
+  });
+}
+
+/**
  * A WebSocket stand-in.
  *
  * jsdom has no WebSocket, and a real one would make these tests depend on a

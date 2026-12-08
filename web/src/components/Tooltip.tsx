@@ -1,5 +1,5 @@
 import * as RadixTooltip from "@radix-ui/react-tooltip";
-import type { ReactNode } from "react";
+import { createContext, useContext, type ReactNode } from "react";
 import { lookup } from "../lib/glossary";
 
 /**
@@ -12,11 +12,29 @@ import { lookup } from "../lib/glossary";
  * what it is, the second says why the number is not what you expected.
  */
 
+/**
+ * Whether an app-level provider is above us.
+ *
+ * Radix throws if a tooltip is rendered without its provider, which makes
+ * hover documentation able to take a page down -- and did: adding a
+ * tooltip to the banner broke six tests that render the banner on its own,
+ * and the same thing would happen to any component rendered outside the
+ * shell. Help text must never be the reason a render fails. When no
+ * provider is found, each tooltip brings its own.
+ *
+ * The app-level one is still worth having, and is still what App renders:
+ * `skipDelayDuration` is what lets a row of tiles open instantly once the
+ * first has opened, and that only works when they share a provider.
+ */
+const HasProvider = createContext(false);
+
 export function TooltipProvider({ children }: { children: ReactNode }) {
   return (
-    <RadixTooltip.Provider delayDuration={250} skipDelayDuration={400}>
-      {children}
-    </RadixTooltip.Provider>
+    <HasProvider value={true}>
+      <RadixTooltip.Provider delayDuration={250} skipDelayDuration={400}>
+        {children}
+      </RadixTooltip.Provider>
+    </HasProvider>
   );
 }
 
@@ -44,7 +62,7 @@ export function Tooltip({ children, content, term, side = "top" }: Props) {
 
   if (!body) return <>{children}</>;
 
-  return (
+  const root = (
     <RadixTooltip.Root>
       <RadixTooltip.Trigger asChild>{children}</RadixTooltip.Trigger>
       <RadixTooltip.Portal>
@@ -68,6 +86,74 @@ export function Tooltip({ children, content, term, side = "top" }: Props) {
         </RadixTooltip.Content>
       </RadixTooltip.Portal>
     </RadixTooltip.Root>
+  );
+
+  return <Standalone>{root}</Standalone>;
+}
+
+/** The provider of last resort. See HasProvider. */
+function Standalone({ children }: { children: ReactNode }) {
+  if (useContext(HasProvider)) return <>{children}</>;
+  return (
+    <RadixTooltip.Provider delayDuration={250}>
+      {children}
+    </RadixTooltip.Provider>
+  );
+}
+
+/**
+ * The `?` affordance: a small circle that says "there is an explanation
+ * here, hover or focus me".
+ *
+ * It is a span and not a button on purpose. Most of these sit inside a
+ * <label>, and a button there forwards its click to the label's control --
+ * which on a checkbox means reading the help toggles the setting. A span
+ * with tabIndex and role="button" is reachable from the keyboard, which is
+ * the part that matters, and preventDefault stops the label forwarding.
+ *
+ * The explanation is also the accessible name, so a screen reader gets the
+ * text rather than the word "question mark".
+ */
+export function HelpDot({
+  content, term, side = "top", size = 14,
+}: {
+  content?: ReactNode;
+  term?: string;
+  side?: "top" | "right" | "bottom" | "left";
+  size?: number;
+}) {
+  const entry = term ? lookup(term) : undefined;
+  if (!content && !entry) return null;
+  const spoken = typeof content === "string"
+    ? content
+    : entry ? `${entry.term}. ${entry.short}` : "Help";
+
+  return (
+    <Tooltip content={content} term={term} side={side}>
+      <span
+        role="button"
+        tabIndex={0}
+        aria-label={spoken}
+        className="veda-focus"
+        onClick={(e) => e.preventDefault()}
+        style={{
+          cursor: "help",
+          color: "var(--veda-muted)",
+          fontSize: Math.round(size * 0.72),
+          lineHeight: 1,
+          border: "1px solid var(--veda-line)",
+          borderRadius: "999px",
+          width: size,
+          height: size,
+          minWidth: size,
+          display: "inline-flex",
+          alignItems: "center",
+          justifyContent: "center",
+          userSelect: "none",
+          verticalAlign: "middle",
+        }}
+      >?</span>
+    </Tooltip>
   );
 }
 

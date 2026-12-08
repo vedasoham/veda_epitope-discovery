@@ -6,7 +6,8 @@ import { DirectoryPicker } from "../components/DirectoryPicker";
 import { Icons } from "../components/Icon";
 import { ProjectCard } from "../components/ProjectCard";
 import { ResourceMonitor } from "../components/ResourceMonitor";
-import { Tooltip } from "../components/Tooltip";
+import { HelpDot, Tooltip } from "../components/Tooltip";
+import { HELP } from "../lib/help";
 
 /**
  * The home page.
@@ -121,20 +122,28 @@ export function Home({ onOpen }: { onOpen?: (project: ProjectSummary) => void })
         }}>
           <Icons.error size={15} style={{ flexShrink: 0, marginTop: 1 }} />
           <span style={{ flex: 1 }}>{error}</span>
-          <button type="button" onClick={() => setError(null)}
-                  className="veda-focus"
-                  style={{ background: "none", border: "none", cursor: "pointer",
-                           color: "inherit", font: "inherit" }}>
-            dismiss
-          </button>
+          <Tooltip content={HELP.home.dismiss}>
+            <button type="button" onClick={() => setError(null)}
+                    className="veda-focus"
+                    style={{ background: "none", border: "none", cursor: "pointer",
+                             color: "inherit", font: "inherit" }}>
+              dismiss
+            </button>
+          </Tooltip>
         </div>
       )}
 
       {mode.kind === "create" && (
         <section className="veda-card" style={{ padding: "0.9rem", display: "grid", gap: "0.7rem" }}>
-          <h2 className="veda-section-header">New project</h2>
+          <h2 className="veda-section-header">
+            New project <HelpDot content={HELP.home.newProject} />
+          </h2>
           <label style={{ display: "grid", gap: 4 }}>
-            <span className="veda-eyebrow">Name</span>
+            <span className="veda-eyebrow" style={{
+              display: "inline-flex", alignItems: "center", gap: 5,
+            }}>
+              Name <HelpDot content={HELP.home.name} />
+            </span>
             <input
               autoFocus
               value={newName}
@@ -148,7 +157,11 @@ export function Home({ onOpen }: { onOpen?: (project: ProjectSummary) => void })
               }}
             />
           </label>
-          <span className="veda-eyebrow">Where its data lives</span>
+          <span className="veda-eyebrow" style={{
+            display: "inline-flex", alignItems: "center", gap: 5,
+          }}>
+            Where its data lives <HelpDot content={HELP.home.folder} />
+          </span>
           <DirectoryPicker
             onChoose={(path) => void create(path)}
             onCancel={() => setMode({ kind: "list" })}
@@ -159,8 +172,11 @@ export function Home({ onOpen }: { onOpen?: (project: ProjectSummary) => void })
 
       {mode.kind === "locate" && (
         <section className="veda-card" style={{ padding: "0.9rem", display: "grid", gap: "0.7rem" }}>
-          <h2 className="veda-section-header">
+          <h2 className="veda-section-header" style={{
+            display: "flex", alignItems: "center", gap: 6,
+          }}>
             Where is “{mode.project.name}” now?
+            <HelpDot content={HELP.home.relocate} />
           </h2>
           <p style={{ margin: 0, fontSize: "0.8rem", color: "var(--veda-muted)",
                       maxWidth: "var(--veda-measure)" }}>
@@ -188,6 +204,7 @@ export function Home({ onOpen }: { onOpen?: (project: ProjectSummary) => void })
                                overflow: "hidden", clip: "rect(0 0 0 0)" }}>
                   Search projects
                 </span>
+                <Tooltip content={HELP.home.search}>
                 <input
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
@@ -199,9 +216,10 @@ export function Home({ onOpen }: { onOpen?: (project: ProjectSummary) => void })
                     borderRadius: "var(--veda-radius-button)", color: "var(--veda-text)",
                   }}
                 />
+                </Tooltip>
               </label>
             )}
-            <Tooltip content="Archived projects are hidden, not deleted.">
+            <Tooltip content={HELP.home.showArchived}>
               <label style={{ display: "flex", alignItems: "center", gap: 5,
                               fontSize: "0.76rem", color: "var(--veda-muted)" }}>
                 <input
@@ -213,6 +231,7 @@ export function Home({ onOpen }: { onOpen?: (project: ProjectSummary) => void })
                 show archived
               </label>
             </Tooltip>
+            <Tooltip content={HELP.home.newProject}>
             <button
               type="button"
               className="veda-focus"
@@ -227,6 +246,7 @@ export function Home({ onOpen }: { onOpen?: (project: ProjectSummary) => void })
             >
               <Icons.plus size={15} /> New project
             </button>
+            </Tooltip>
           </div>
 
           {loading && <p className="veda-eyebrow">Reading the registry…</p>}
@@ -261,7 +281,11 @@ export function Home({ onOpen }: { onOpen?: (project: ProjectSummary) => void })
       )}
 
       <section style={{ display: "grid", gap: "0.5rem" }}>
-        <h2 className="veda-section-header">This machine</h2>
+        <h2 className="veda-section-header" style={{
+          display: "flex", alignItems: "center", gap: 6,
+        }}>
+          This machine <HelpDot content={HELP.home.machine} />
+        </h2>
         <ResourceMonitor path="/" />
       </section>
     </div>

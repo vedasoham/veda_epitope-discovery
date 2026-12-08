@@ -1,6 +1,7 @@
 import { ago, shortPath } from "../lib/format";
 import type { ProjectSummary } from "../lib/types";
 import { Icons } from "./Icon";
+import { HELP } from "../lib/help";
 import { Tooltip } from "./Tooltip";
 
 /**
@@ -78,7 +79,14 @@ export function ProjectCard({ project, onOpen, onLocate }: Props) {
       }}
     >
       <div style={{ display: "flex", alignItems: "flex-start", gap: 10 }}>
-        <ProgressRing value={progress} missing={project.missing} />
+        <Tooltip content={`${HELP.project.ring} ${project.steps_done} of `
+                          + `${project.steps_total} so far.`}>
+          <span tabIndex={0} className="veda-focus"
+                style={{ cursor: "help", display: "inline-flex",
+                         borderRadius: "var(--veda-radius-step-icon)" }}>
+            <ProgressRing value={progress} missing={project.missing} />
+          </span>
+        </Tooltip>
         <div style={{ flex: 1, minWidth: 0 }}>
           <h3
             title={project.name}
@@ -117,41 +125,55 @@ export function ProjectCard({ project, onOpen, onLocate }: Props) {
             {chip.text}
           </span>
         </Tooltip>
-        <span className="veda-eyebrow" style={{ letterSpacing: "0.6px" }}>
-          opened {ago(project.last_opened)}
-        </span>
+        <Tooltip content={HELP.project.opened
+                          + (project.last_opened
+                             ? ` ${new Date(project.last_opened).toLocaleString()}`
+                             : " It has not been opened yet.")}>
+          <span className="veda-eyebrow" tabIndex={0}
+                style={{ letterSpacing: "0.6px", cursor: "help" }}>
+            opened {ago(project.last_opened)}
+          </span>
+        </Tooltip>
       </div>
 
       {project.note && (
-        <p style={{
-          margin: 0, fontSize: "0.76rem", color: "var(--veda-muted)",
-          maxWidth: "var(--veda-measure)",
-          display: "-webkit-box", WebkitLineClamp: 2,
-          WebkitBoxOrient: "vertical", overflow: "hidden",
-        }}>
-          {project.note}
-        </p>
+        <Tooltip content={project.note}>
+          <p tabIndex={0} style={{
+            margin: 0, fontSize: "0.76rem", color: "var(--veda-muted)",
+            maxWidth: "var(--veda-measure)", cursor: "help",
+            display: "-webkit-box", WebkitLineClamp: 2,
+            WebkitBoxOrient: "vertical", overflow: "hidden",
+          }}>
+            {project.note}
+          </p>
+        </Tooltip>
       )}
 
       <div style={{ marginTop: "auto", display: "flex", gap: 8 }}>
         {project.missing ? (
-          <button
-            type="button"
-            className="veda-focus"
-            onClick={() => onLocate(project)}
-            style={locateButton}
-          >
-            <Icons.search size={14} /> Locate
-          </button>
+          <Tooltip content={HELP.project.locate}>
+            <button
+              type="button"
+              className="veda-focus"
+              onClick={() => onLocate(project)}
+              style={locateButton}
+            >
+              <Icons.search size={14} /> Locate
+            </button>
+          </Tooltip>
         ) : (
-          <button
-            type="button"
-            className="veda-focus"
-            onClick={() => onOpen(project)}
-            style={openButton}
-          >
-            Open
-          </button>
+          <Tooltip content={project.next_step
+                            ? `${HELP.project.open} Next: ${project.next_step}.`
+                            : HELP.project.open}>
+            <button
+              type="button"
+              className="veda-focus"
+              onClick={() => onOpen(project)}
+              style={openButton}
+            >
+              Open
+            </button>
+          </Tooltip>
         )}
       </div>
     </article>
