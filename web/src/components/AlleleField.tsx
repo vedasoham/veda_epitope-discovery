@@ -26,6 +26,8 @@ import { useEffect, useMemo, useState } from "react";
 
 import { ApiError, api } from "../lib/api";
 import { count } from "../lib/format";
+import { HELP } from "../lib/help";
+import { HelpDot, Tooltip } from "./Tooltip";
 import type { AlleleCatalogue } from "../lib/types";
 
 /** Matches `mhc_runner.ALLELE_LIMIT`: a command-line length limit. */
@@ -80,17 +82,28 @@ export function AlleleField({
       <div style={{
         display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap",
       }}>
-        <span style={{ fontSize: "0.78rem", color: "var(--veda-muted)" }}>
-          {label}
+        <span style={{
+          fontSize: "0.78rem", color: "var(--veda-muted)",
+          display: "inline-flex", alignItems: "center", gap: 5,
+        }}>
+          {label} <HelpDot content={HELP.alleles.field} />
         </span>
-        <strong className="veda-mono" style={{ fontSize: "0.8rem" }}>
-          {value.length} chosen
-        </strong>
+        <Tooltip content={HELP.alleles.chosen}>
+          <strong className="veda-mono" tabIndex={0}
+                  style={{ fontSize: "0.8rem", cursor: "help" }}>
+            {value.length} chosen
+          </strong>
+        </Tooltip>
         {value.length > CHUNK_SIZE && (
-          <span style={{ fontSize: "0.72rem", color: "var(--veda-attn-fg)" }}>
-            run in {Math.ceil(value.length / CHUNK_SIZE)} passes of{" "}
-            {CHUNK_SIZE} — slower, not less accurate
-          </span>
+          <Tooltip content={HELP.alleles.chunking}>
+            <span tabIndex={0} style={{
+              fontSize: "0.72rem", color: "var(--veda-attn-fg)",
+              cursor: "help",
+            }}>
+              run in {Math.ceil(value.length / CHUNK_SIZE)} passes of{" "}
+              {CHUNK_SIZE} — slower, not less accurate
+            </span>
+          </Tooltip>
         )}
       </div>
 
@@ -101,9 +114,10 @@ export function AlleleField({
       )}
 
       {catalogue && (
-        <p style={{
+        <Tooltip content={HELP.alleles.catalogue}>
+        <p tabIndex={0} style={{
           margin: 0, fontSize: "0.72rem", color: "var(--veda-muted)",
-          maxWidth: "var(--veda-measure)",
+          maxWidth: "var(--veda-measure)", cursor: "help",
         }}>
           {count(catalogue.offered)} offered of{" "}
           {count(catalogue.total)} the installed tool knows.
@@ -113,8 +127,10 @@ export function AlleleField({
             </span>
           )}
         </p>
+        </Tooltip>
       )}
 
+      <Tooltip content={HELP.alleles.search}>
       <input
         type="search"
         value={query}
@@ -129,12 +145,13 @@ export function AlleleField({
           borderRadius: "var(--veda-radius-row)",
         }}
       />
+      </Tooltip>
 
       {value.length > 0 && (
         <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
           {value.map((allele) => (
+            <Tooltip key={allele} content={HELP.alleles.remove}>
             <button
-              key={allele}
               type="button"
               className="veda-focus veda-mono"
               disabled={disabled}
@@ -151,6 +168,7 @@ export function AlleleField({
             >
               {allele} ×
             </button>
+            </Tooltip>
           ))}
         </div>
       )}

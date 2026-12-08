@@ -26,9 +26,11 @@ import { useCallback, useEffect, useState } from "react";
 
 import { ApiError, api } from "../lib/api";
 import { count } from "../lib/format";
+import { HELP } from "../lib/help";
 import type {
   BindingLevel, MhcSummary, ResultFacets, ResultPage,
 } from "../lib/types";
+import { Tooltip } from "./Tooltip";
 
 const PAGE = 100;
 const LEVELS: BindingLevel[] = ["SB", "WB", "NB"];
@@ -189,6 +191,7 @@ export function MhcResults({ projectId, stepKey }: {
       {/* --- filters --- */}
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap",
                     alignItems: "center" }}>
+        <Tooltip content={HELP.table.level}>
         <select
           value={level}
           onChange={(e) => {
@@ -208,7 +211,9 @@ export function MhcResults({ projectId, stepKey }: {
             );
           })}
         </select>
+        </Tooltip>
 
+        <Tooltip content={HELP.table.allele}>
         <select
           value={allele}
           onChange={(e) => { setAllele(e.target.value); setOffset(0); }}
@@ -222,7 +227,9 @@ export function MhcResults({ projectId, stepKey }: {
             </option>
           ))}
         </select>
+        </Tooltip>
 
+        <Tooltip content={HELP.table.peptide}>
         <input
           type="search"
           value={peptide}
@@ -231,6 +238,7 @@ export function MhcResults({ projectId, stepKey }: {
           onChange={(e) => { setPeptide(e.target.value); setOffset(0); }}
           style={{ ...select, minWidth: 160 }}
         />
+        </Tooltip>
 
         {page && !page.indexing && (
           <span style={{
@@ -255,12 +263,15 @@ export function MhcResults({ projectId, stepKey }: {
       )}
 
       {page?.indexing && (
-        <p role="status" style={{
+        <Tooltip content={HELP.table.indexing}>
+        <p role="status" tabIndex={0} style={{
           margin: 0, fontSize: "0.78rem", color: "var(--veda-muted)",
+          cursor: "help",
         }}>
           Indexing the results so they can be paged. This happens once per
           run and takes about a second.
         </p>
+        </Tooltip>
       )}
 
       {page && !page.indexing && page.rows.length > 0 && (
@@ -280,6 +291,7 @@ export function MhcResults({ projectId, stepKey }: {
                     color: "var(--veda-muted)", fontWeight: 600,
                     whiteSpace: "nowrap",
                   }}>
+                    <Tooltip content={`${HELP.table.sort}`}>
                     <button
                       type="button"
                       className="veda-focus"
@@ -292,6 +304,7 @@ export function MhcResults({ projectId, stepKey }: {
                       {column}
                       {sort === column && (descending ? " ↓" : " ↑")}
                     </button>
+                    </Tooltip>
                   </th>
                 ))}
               </tr>
@@ -330,7 +343,8 @@ export function MhcResults({ projectId, stepKey }: {
       )}
 
       {page && !page.indexing && page.matched > PAGE && (
-        <div style={{ display: "flex", gap: 8 }}>
+        <Tooltip content={HELP.table.pager}>
+        <div tabIndex={0} style={{ display: "flex", gap: 8, cursor: "help" }}>
           <button
             type="button" className="veda-focus"
             disabled={offset === 0}
@@ -354,6 +368,7 @@ export function MhcResults({ projectId, stepKey }: {
             }}
           >Next</button>
         </div>
+        </Tooltip>
       )}
     </div>
   );

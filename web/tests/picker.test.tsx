@@ -57,8 +57,13 @@ describe("choosing a folder", () => {
     // 92% used: past the 85 attention mark, short of the 95 alarm, and the
     // bar has to be scaled on the disk's own thresholds rather than a
     // generic 0-100.
-    expect(await screen.findByText(/40\.0 GB free of 500\.0 GB/)).toBeTruthy();
-    expect(screen.getByText(/92(\.0)?% used/)).toBeTruthy();
+    //
+    // Used before free, as on the machine tiles. This line used to read
+    // "40.0 GB free of 500.0 GB", which puts the free figure where every
+    // other reading in the app puts the consumed one.
+    expect(await screen.findByText(/460\.0 GB used/)).toBeTruthy();
+    expect(screen.getByText(/40\.0 GB free/)).toBeTruthy();
+    expect(screen.getByText(/92(\.0)?%/)).toBeTruthy();
   });
 
   it("carries the server's low-space warning rather than inventing one", async () => {

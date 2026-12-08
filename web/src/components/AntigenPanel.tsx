@@ -18,6 +18,8 @@ import { useCallback, useEffect, useState } from "react";
 import { ApiError, api } from "../lib/api";
 import type { AntigenSummary, ExtractResult } from "../lib/types";
 
+import { HELP } from "../lib/help";
+import { HelpDot, Tooltip } from "./Tooltip";
 export function AntigenPanel({ projectId }: { projectId: string }) {
   const [summary, setSummary] = useState<AntigenSummary | null>(null);
   const [result, setResult] = useState<ExtractResult | null>(null);
@@ -68,11 +70,16 @@ export function AntigenPanel({ projectId }: { projectId: string }) {
 
   return (
     <div style={{ display: "grid", gap: "0.7rem" }}>
-      <p style={{ margin: 0, fontSize: "0.86rem" }}>
-        <strong className="veda-mono">{summary.n_protective}</strong> of{" "}
-        <strong className="veda-mono">{summary.n_candidates}</strong>{" "}
-        candidates scored as protective antigens.
-      </p>
+      <Tooltip content={HELP.safety.antigens}>
+        <p tabIndex={0} style={{
+          margin: 0, fontSize: "0.86rem", cursor: "help",
+          justifySelf: "start",
+        }}>
+          <strong className="veda-mono">{summary.n_protective}</strong> of{" "}
+          <strong className="veda-mono">{summary.n_candidates}</strong>{" "}
+          candidates scored as protective antigens.
+        </p>
+      </Tooltip>
 
       {summary.note && (
         <p style={{ margin: 0, fontSize: "0.76rem",
@@ -93,8 +100,11 @@ export function AntigenPanel({ projectId }: { projectId: string }) {
       )}
 
       <div style={{ display: "grid", gap: 6 }}>
-        <h3 className="veda-section-header" style={{ margin: 0 }}>
+        <h3 className="veda-section-header" style={{
+          margin: 0, display: "flex", alignItems: "center", gap: 6,
+        }}>
           Narrow the strong binders to these proteins
+          <HelpDot content={HELP.safety.writeAntigens} />
         </h3>
         <p style={{
           margin: 0, fontSize: "0.78rem", color: "var(--veda-muted)",
@@ -104,6 +114,10 @@ export function AntigenPanel({ projectId }: { projectId: string }) {
           the peptides NetMHCpan called strong binders that belong to the
           proteins above. The safety and cytokine steps offer it first.
         </p>
+        <Tooltip content={summary.n_protective === 0
+          ? "No protein scored as protective, so there is nothing to "
+            + "narrow the strong binders to."
+          : HELP.safety.writeAntigens}>
         <button
           type="button" className="veda-focus"
           onClick={() => void extract()}
@@ -122,6 +136,7 @@ export function AntigenPanel({ projectId }: { projectId: string }) {
         >
           {busy ? "Extracting…" : "Extract SB peptides"}
         </button>
+        </Tooltip>
       </div>
 
       {error && (

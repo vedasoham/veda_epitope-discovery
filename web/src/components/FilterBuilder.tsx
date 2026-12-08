@@ -24,9 +24,11 @@ import { useCallback, useEffect, useState } from "react";
 
 import { ApiError, api } from "../lib/api";
 import { count } from "../lib/format";
+import { HELP } from "../lib/help";
 import type {
   FilterPreview, FilterResult, FilterState, FilterSummaryPage,
 } from "../lib/types";
+import { HelpDot, Tooltip } from "./Tooltip";
 
 const LEVELS = ["SB", "WB", "NB"] as const;
 const LEVEL_WORDS: Record<string, string> = {
@@ -127,7 +129,7 @@ export function FilterBuilder({ projectId }: { projectId: string }) {
       }}>
         <legend style={{ fontSize: "0.74rem", color: "var(--veda-muted)",
                          padding: "0 0.3rem" }}>
-          Read predictions from
+          Read predictions from <HelpDot content={HELP.filter.sources} />
         </legend>
         {(state?.sources ?? []).map((source) => (
           <label key={source.source} style={{
@@ -141,10 +143,14 @@ export function FilterBuilder({ projectId }: { projectId: string }) {
             />
             {source.source}
             {!source.present && (
-              <span style={{ fontSize: "0.72rem",
-                             color: "var(--veda-status-pending)" }}>
-                no results on disk
-              </span>
+              <Tooltip content={HELP.filter.missingSource}>
+                <span tabIndex={0} style={{
+                  fontSize: "0.72rem", cursor: "help",
+                  color: "var(--veda-status-pending)",
+                }}>
+                  no results on disk
+                </span>
+              </Tooltip>
             )}
           </label>
         ))}
@@ -162,7 +168,7 @@ export function FilterBuilder({ projectId }: { projectId: string }) {
       }}>
         <legend style={{ fontSize: "0.74rem", color: "var(--veda-muted)",
                          padding: "0 0.3rem" }}>
-          Write sets for
+          Write sets for <HelpDot content={HELP.filter.levels} />
         </legend>
         {LEVELS.map((level) => (
           <label key={level} style={{
@@ -190,14 +196,19 @@ export function FilterBuilder({ projectId }: { projectId: string }) {
           />
           Require binding to several alleles
         </label>
+        <span style={{ marginTop: -4 }}>
+          <HelpDot content={HELP.filter.promiscuity} />
+        </span>
         {usePromiscuity && (
           <div style={{ display: "grid", gap: 4,
                         maxWidth: "var(--veda-measure)" }}>
-            <input
-              type="range" min={1} max={12} step={1} value={threshold}
-              onChange={(e) => setThreshold(Number(e.target.value))}
-              aria-label="Minimum alleles"
-            />
+            <Tooltip content={HELP.filter.threshold}>
+              <input
+                type="range" min={1} max={12} step={1} value={threshold}
+                onChange={(e) => setThreshold(Number(e.target.value))}
+                aria-label="Minimum alleles"
+              />
+            </Tooltip>
             <span style={{ fontSize: "0.76rem", color: "var(--veda-muted)" }}>
               at least <strong className="veda-mono"
                 style={{ color: "var(--veda-text)" }}>{threshold}</strong>
@@ -218,6 +229,7 @@ export function FilterBuilder({ projectId }: { projectId: string }) {
       {/* --- the two buttons, in that order --- */}
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap",
                     alignItems: "center" }}>
+        <Tooltip content={HELP.filter.preview}>
         <button
           type="button" className="veda-focus"
           onClick={() => void ask()}
@@ -231,13 +243,15 @@ export function FilterBuilder({ projectId }: { projectId: string }) {
         >
           {busy === "preview" ? "Counting…" : "Preview"}
         </button>
+        </Tooltip>
+        <Tooltip content={existing.length
+          ? `${HELP.filter.build} ${existing.length} `
+            + `file${existing.length === 1 ? "" : "s"} will be replaced.`
+          : HELP.filter.build}>
         <button
           type="button" className="veda-focus"
           onClick={() => void build()}
           disabled={busy !== "" || sources.length === 0 || levels.length === 0}
-          title={existing.length
-            ? `Overwrites ${existing.length} file${existing.length === 1 ? "" : "s"} in inputs/`
-            : undefined}
           style={{
             font: "inherit", fontSize: "0.82rem", cursor: "pointer",
             padding: "0.4rem 0.9rem", color: "var(--veda-ink)",
@@ -248,11 +262,17 @@ export function FilterBuilder({ projectId }: { projectId: string }) {
         >
           {busy === "build" ? "Writing…" : "Build the sets"}
         </button>
+        </Tooltip>
         {existing.length > 0 && (
-          <span style={{ fontSize: "0.72rem", color: "var(--veda-attn-fg)" }}>
-            overwrites {existing.length} existing file
-            {existing.length === 1 ? "" : "s"}
-          </span>
+          <Tooltip content={HELP.filter.overwrite}>
+            <span tabIndex={0} style={{
+              fontSize: "0.72rem", color: "var(--veda-attn-fg)",
+              cursor: "help",
+            }}>
+              overwrites {existing.length} existing file
+              {existing.length === 1 ? "" : "s"}
+            </span>
+          </Tooltip>
         )}
       </div>
 

@@ -39,6 +39,8 @@ import { ApiError, api } from "../lib/api";
 import { count } from "../lib/format";
 import type { LogoGallery, SolutionList, SolutionTable } from "../lib/types";
 
+import { HELP } from "../lib/help";
+import { HelpDot, Tooltip } from "./Tooltip";
 const PAGE = 200;
 
 export function GibbsResults({ projectId, stepKey }: {
@@ -119,9 +121,13 @@ export function GibbsResults({ projectId, stepKey }: {
       <div style={{ display: "flex", alignItems: "center", gap: 8,
                     flexWrap: "wrap" }}>
         <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <span style={{ fontSize: "0.78rem", color: "var(--veda-muted)" }}>
+          <span style={{
+            fontSize: "0.78rem", color: "var(--veda-muted)",
+            display: "inline-flex", alignItems: "center", gap: 5,
+          }}>
             Clustering solution
           </span>
+          <Tooltip content={HELP.gibbs.solution}>
           <select
             value={chosen}
             onChange={(e) => { setChosen(e.target.value); setOffset(0); }}
@@ -139,6 +145,7 @@ export function GibbsResults({ projectId, stepKey }: {
               </option>
             ))}
           </select>
+          </Tooltip>
         </label>
         <span style={{ fontSize: "0.72rem", color: "var(--veda-muted)" }}>
           every solution the run produced — comparing them is the point
@@ -153,8 +160,10 @@ export function GibbsResults({ projectId, stepKey }: {
 
       {/* --- the logos --- */}
       <div style={{ display: "grid", gap: 6 }}>
-        <h3 className="veda-section-header" style={{ margin: 0 }}>
-          Sequence logos
+        <h3 className="veda-section-header" style={{
+          margin: 0, display: "flex", alignItems: "center", gap: 6,
+        }}>
+          Sequence logos <HelpDot content={HELP.gibbs.logo} />
         </h3>
         {clusterLogos.length === 0 ? (
           <p style={{
@@ -178,6 +187,7 @@ export function GibbsResults({ projectId, stepKey }: {
                 borderRadius: "var(--veda-radius-tile)",
                 padding: "0.4rem", background: "var(--veda-surface)",
               }}>
+                <Tooltip content={HELP.gibbs.logo}>
                 <img
                   src={image.url}
                   alt={image.cluster === null
@@ -187,6 +197,7 @@ export function GibbsResults({ projectId, stepKey }: {
                   loading="lazy"
                   style={{ width: "100%", height: "auto", display: "block" }}
                 />
+                </Tooltip>
                 <figcaption style={{
                   fontSize: "0.72rem", color: "var(--veda-muted)",
                 }}>
@@ -255,7 +266,10 @@ export function GibbsResults({ projectId, stepKey }: {
             </table>
           </div>
           {table.total > PAGE && (
-            <div style={{ display: "flex", gap: 8 }}>
+            <Tooltip content={HELP.table.pager}>
+            <div tabIndex={0} style={{
+              display: "flex", gap: 8, cursor: "help",
+            }}>
               <button
                 type="button" className="veda-focus"
                 disabled={offset === 0}
@@ -281,6 +295,7 @@ export function GibbsResults({ projectId, stepKey }: {
                 }}
               >Next</button>
             </div>
+            </Tooltip>
           )}
         </div>
       )}

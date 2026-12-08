@@ -7,6 +7,7 @@ import type {
 } from "../lib/types";
 import { Icons } from "./Icon";
 import { Tooltip } from "./Tooltip";
+import { HELP } from "../lib/help";
 
 /**
  * Choosing a folder on the machine running the server.
@@ -119,8 +120,9 @@ export function DirectoryPicker({
     <div className="veda-card" style={{ padding: "0.9rem", display: "grid", gap: "0.7rem" }}>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
         {quick.map((location) => (
+          <Tooltip key={location.path}
+                   content={`${location.path} — ${HELP.picker.quick}`}>
           <button
-            key={location.path}
             type="button"
             className="veda-focus"
             onClick={() => void open(location.path)}
@@ -136,17 +138,19 @@ export function DirectoryPicker({
             <Icons.folder size={13} />
             {location.label}
             {location.kind === "remote" && (
-              <Tooltip content="A network mount. Containerised steps may not be able to read it.">
+              <Tooltip content={HELP.picker.remote}>
                 <span aria-label="network mount" style={{ color: "var(--veda-status-view)", display: "flex" }}>
                   <Icons.info size={12} />
                 </span>
               </Tooltip>
             )}
           </button>
+          </Tooltip>
         ))}
       </div>
 
       <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+        <Tooltip content={HELP.picker.parent}>
         <button
           type="button"
           className="veda-focus"
@@ -164,10 +168,13 @@ export function DirectoryPicker({
         >
           <Icons.chevron size={15} style={{ transform: "rotate(180deg)" }} />
         </button>
+        </Tooltip>
+        <Tooltip content={`${path || "No folder open"} — ${HELP.picker.path}`}>
         <code
           className="veda-mono"
-          title={path}
+          tabIndex={0}
           style={{
+            cursor: "help",
             flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis",
             whiteSpace: "nowrap", background: "var(--veda-tint)",
             border: "1px solid var(--veda-line)",
@@ -177,6 +184,7 @@ export function DirectoryPicker({
         >
           {path || "—"}
         </code>
+        </Tooltip>
       </div>
 
       <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
@@ -185,6 +193,7 @@ export function DirectoryPicker({
           position: "absolute", width: 1, height: 1, overflow: "hidden",
           clip: "rect(0 0 0 0)",
         }}>Filter folders</span>
+        <Tooltip content={HELP.picker.filter}>
         <input
           ref={filterRef}
           value={filter}
@@ -202,11 +211,14 @@ export function DirectoryPicker({
             padding: "0.3rem 0.5rem", color: "var(--veda-text)",
           }}
         />
+        </Tooltip>
       </label>
 
+      <Tooltip content={HELP.picker.list}>
       <div
         role="listbox"
         aria-label="Folders"
+        tabIndex={0}
         style={{
           border: "1px solid var(--veda-line)",
           borderRadius: "var(--veda-radius-row)",
@@ -255,14 +267,23 @@ export function DirectoryPicker({
           </button>
         ))}
       </div>
+      </Tooltip>
 
       {disk && (
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <Icons.disk size={14} style={{ color: "var(--veda-muted)", flexShrink: 0 }} />
-          <span className="veda-nums" style={{ fontSize: "0.72rem", color: "var(--veda-muted)" }}>
-            {bytes(disk.free_bytes)} free of {bytes(disk.total_bytes)}
-            {" · "}{percent(disk.percent)} used
-          </span>
+          <Tooltip content={HELP.picker.space}>
+            <span className="veda-nums" tabIndex={0} style={{
+              fontSize: "0.72rem", color: "var(--veda-muted)", cursor: "help",
+            }}>
+              {/* Used first, then free, as on the machine tiles. "293.8 GB
+                  free of 983.1 GB" put the free figure where every other
+                  reading puts the consumed one. */}
+              {bytes(disk.used_bytes)} used{" · "}
+              {bytes(disk.free_bytes)} free{" · "}
+              {percent(disk.percent)}
+            </span>
+          </Tooltip>
           <span style={{
             width: 74, height: 6, borderRadius: 999, marginLeft: "auto",
             background: "var(--veda-bar-track)", overflow: "hidden", flexShrink: 0,
@@ -293,10 +314,14 @@ export function DirectoryPicker({
 
       <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
         {onCancel && (
-          <button type="button" onClick={onCancel} className="veda-focus" style={ghost}>
-            Cancel
-          </button>
+          <Tooltip content={HELP.picker.cancel}>
+            <button type="button" onClick={onCancel} className="veda-focus"
+                    style={ghost}>
+              Cancel
+            </button>
+          </Tooltip>
         )}
+        <Tooltip content={validation?.problem ?? HELP.picker.choose}>
         <button
           type="button"
           className="veda-focus"
@@ -311,6 +336,7 @@ export function DirectoryPicker({
         >
           {confirmLabel}
         </button>
+        </Tooltip>
       </div>
     </div>
   );

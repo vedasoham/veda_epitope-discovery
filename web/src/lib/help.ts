@@ -195,6 +195,160 @@ export const HELP = {
       + "not an order — skipping tools is normal.",
   },
 
+  // --- the binding-prediction table ---------------------------------------
+  table: {
+    level:
+      "Narrows the table to one binding strength. The counts in brackets "
+      + "are how many rows each would show, computed over the whole run "
+      + "rather than the page on screen.",
+    allele:
+      "Narrows the table to one allele. The list is only the alleles this "
+      + "run actually scored.",
+    peptide:
+      "Shows rows whose peptide contains what you type. It matches "
+      + "anywhere in the sequence, not just the start, and ignores case.",
+    sort:
+      "Sorts the whole result by this column, not just the rows on "
+      + "screen. Click again to reverse it.",
+    pager:
+      "The table is paged because a run can produce millions of rows. "
+      + "Filtering and sorting apply to all of them, not to this page.",
+    indexing:
+      "The index over this run's output is still being built. It is made "
+      + "once, after the run, and is what lets the table open at the same "
+      + "speed whatever the run's size.",
+  },
+
+  // --- the protective-antigen and safety panels ---------------------------
+  safety: {
+    antigens:
+      "Vaxign-ML's score for each protein, highest first. Higher means "
+      + "more likely to be a protective antigen.",
+    writeAntigens:
+      "Writes the peptides belonging to these proteins into inputs/, "
+      + "where the safety and cytokine steps can read them.",
+    venn:
+      "What each tool cleared, and the overlap. Only the overlap — "
+      + "peptides AlgPred called non-allergenic AND ToxinPred called "
+      + "non-toxic — is written as the safe set.",
+    buildSafe:
+      "Writes inputs/safe_peptides.fasta and inputs/safe_proteins.fasta "
+      + "from the overlap. Steps 10, 11 and 12 all read them, so this has "
+      + "to happen before any of those will run.",
+    notReady:
+      "Both AlgPred and ToxinPred have to have finished before there is "
+      + "an overlap to take. Run whichever is missing first.",
+  },
+
+  // --- the clustering view -------------------------------------------------
+  gibbs: {
+    solution:
+      "GibbsCluster is run once per cluster count and every solution is "
+      + "kept. Comparing them is the work: the right number of clusters "
+      + "is read off the logos and the KLD, not known in advance.",
+    logo:
+      "The sequence logo for this cluster. Letter height is how strongly "
+      + "that residue is conserved at that position; the tallest columns "
+      + "are the anchor positions of the motif.",
+  },
+
+  // --- the folder picker ---------------------------------------------------
+  picker: {
+    quick:
+      "Places worth starting from: your home and desktop, and any disk or "
+      + "drive currently plugged in.",
+    remote:
+      "A network mount. The containerised steps may not be able to read "
+      + "it: Docker splits its -v argument on colons and these paths "
+      + "contain them, and a FUSE mount made without allow_other is "
+      + "invisible to root inside the container.",
+    parent:
+      "Up one folder.",
+    path:
+      "The folder currently open. This is what gets chosen.",
+    filter:
+      "Narrows the list below to folder names containing what you type. "
+      + "Enter opens the first match, Escape clears it. It filters what "
+      + "is in this folder — it does not search inside subfolders.",
+    list:
+      "Folders inside the one above. Only folders are listed: a project "
+      + "is a folder, not a file.",
+    choose:
+      "Use the folder shown above. It must exist and be writable; if it "
+      + "is not, the reason appears here rather than when the first step "
+      + "tries to write.",
+    cancel:
+      "Close without choosing. Nothing is created or changed.",
+    space:
+      "Free space where this folder lives. The binding predictors write "
+      + "the largest files in the pipeline, so this is the number that "
+      + "runs out first.",
+  },
+
+  // --- the MHC filter builder ---------------------------------------------
+  filter: {
+    sources:
+      "Which binding predictions to read. Both can be ticked, and that is "
+      + "the point of the promiscuity rule below: a peptide seen by class "
+      + "I and class II is only visible as such when both are read.",
+    missingSource:
+      "This predictor has no results in the project folder, so there is "
+      + "nothing to read from it. Run that step first, or leave it "
+      + "unticked.",
+    levels:
+      "Which binding strengths get their own files. Each ticked level "
+      + "writes a peptide set and a protein set into inputs/, and the "
+      + "later steps offer them by name.",
+    promiscuity:
+      "Keeps only peptides that bind at least this many alleles at the "
+      + "chosen level. Off, a single allele is enough. A promiscuous "
+      + "epitope covers more of a population with one sequence, which is "
+      + "usually the point.",
+    threshold:
+      "The least number of alleles a peptide must bind. Accepts 1 to 12. "
+      + "With a preview counted, the figures beside it are what each "
+      + "level would keep at this setting.",
+    preview:
+      "Counts what the current rules would keep and writes nothing. It is "
+      + "the first button because the answer to \u201chow many peptides is "
+      + "this?\u201d is what decides the rules, and six files get overwritten "
+      + "either way.",
+    build:
+      "Writes the sets into the project's inputs/ folder. Files already "
+      + "there with the same names are replaced.",
+    overwrite:
+      "Files with these names already exist in inputs/ and Build will "
+      + "replace them. Nothing else in the folder is touched.",
+  },
+
+  // --- choosing alleles ---------------------------------------------------
+  alleles: {
+    field:
+      "Which MHC alleles to score every peptide against. Pick the ones "
+      + "common in the population the vaccine is for — a peptide that "
+      + "binds an allele nobody in that population carries covers nobody.",
+    chosen:
+      "How many alleles are selected. Every peptide is scored against "
+      + "every one of them, so the run's size is peptides times alleles.",
+    chunking:
+      "More than twenty alleles are run in passes of twenty. The tool "
+      + "takes its alleles on the command line and a longer line exceeds "
+      + "what the operating system accepts, so this is a limit rather "
+      + "than a preference. It costs time, not accuracy — the results are "
+      + "the same as one long run.",
+    catalogue:
+      "How many alleles this build offers against how many the installed "
+      + "tool actually knows. The difference is real and worth reading "
+      + "before concluding an allele cannot be scored.",
+    search:
+      "Filters the list below. Matching is on the text anywhere in the "
+      + "name and ignores case, so \u201cA*02\u201d and \u201ca*02\u201d find the same "
+      + "alleles. Long lists are cut to the first 300 matches, so narrow "
+      + "the search rather than scrolling.",
+    remove:
+      "Takes this allele out of the selection.",
+  },
+
   // --- the cards each step adds below its runner -------------------------
   panel: {
     predictions:

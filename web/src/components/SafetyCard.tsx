@@ -30,6 +30,8 @@ import { ApiError, api } from "../lib/api";
 import { count } from "../lib/format";
 import type { SafetyResult, SafetySummary, SafetyTool } from "../lib/types";
 
+import { HELP } from "../lib/help";
+import { Tooltip } from "./Tooltip";
 /** Circle radii, in px, for the diagram's own geometry. */
 const R_MAX = 52;
 const R_MIN = 18;
@@ -58,7 +60,10 @@ function Venn({ left, right, both }: {
   const cxr = width / 2 + gap / 2;
 
   return (
+    <Tooltip content={HELP.safety.venn}>
     <svg width={width} height={148} viewBox={`0 0 ${width} 148`}
+         tabIndex={0}
+         style={{ cursor: "help" }}
          role="img"
          aria-label={`AlgPred cleared ${left.safe}, ToxinPred cleared `
                      + `${right.safe}, ${both} passed both`}>
@@ -86,6 +91,7 @@ function Venn({ left, right, both }: {
         {count(both)} passed both
       </text>
     </svg>
+    </Tooltip>
   );
 }
 
@@ -194,13 +200,15 @@ export function SafetyCard({ projectId, onBuilt }: {
         </p>
       )}
 
+      <Tooltip content={summary.ready
+        ? HELP.safety.buildSafe : HELP.safety.notReady}>
       <button
         type="button" className="veda-focus"
         onClick={() => void build()}
         disabled={busy || !summary.ready}
-        title={summary.ready ? undefined
-          : "Both AlgPred and ToxinPred have to have run, with something "
-            + "surviving both."}
+        // Kept: a disabled button gets no pointer events in some browsers,
+        // and this is the refusal people most need to read.
+        title={summary.ready ? undefined : HELP.safety.notReady}
         style={{
           font: "inherit", fontSize: "0.82rem", justifySelf: "start",
           cursor: summary.ready ? "pointer" : "not-allowed",
@@ -215,6 +223,7 @@ export function SafetyCard({ projectId, onBuilt }: {
       >
         {busy ? "Writing…" : "Build the safe peptide set"}
       </button>
+      </Tooltip>
 
       {error && (
         <p role="alert" style={{
