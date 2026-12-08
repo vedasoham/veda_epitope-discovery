@@ -27,22 +27,27 @@ import { useEffect, useState } from "react";
 
 import { api } from "../lib/api";
 import { count } from "../lib/format";
+import { HELP } from "../lib/help";
+import { Tooltip } from "./Tooltip";
 import type { LengthFilter } from "../lib/types";
 
 /** Long enough that dragging a slider does not fire a read per pixel. */
 const SETTLE_MS = 180;
 
-function Chip({ tone, children }: {
-  tone: "ok" | "attn" | "bad"; children: React.ReactNode;
+function Chip({ tone, help, children }: {
+  tone: "ok" | "attn" | "bad"; help: string; children: React.ReactNode;
 }) {
   return (
-    <span className="veda-nums" style={{
+    <Tooltip content={help}>
+    <span className="veda-nums" tabIndex={0} style={{
+      cursor: "help",
       fontSize: "0.72rem", padding: "0.12rem 0.45rem",
       background: `var(--veda-${tone}-bg)`,
       border: `1px solid var(--veda-${tone}-line)`,
       color: `var(--veda-${tone}-fg)`,
       borderRadius: "var(--veda-radius-pill)",
     }}>{children}</span>
+    </Tooltip>
   );
 }
 
@@ -97,15 +102,18 @@ export function LengthBadge({
       display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap",
       fontSize: "0.76rem", color: "var(--veda-muted)",
     }}>
-      <Chip tone="ok">{range}</Chip>
-      <span>
-        <strong className="veda-nums" style={{ color: "var(--veda-text)" }}>
-          {count(report.kept)}
-        </strong>{" "}
-        of {count(report.total)} kept
-      </span>
+      <Chip tone="ok" help={HELP.length.range}>{range}</Chip>
+      <Tooltip content={HELP.length.kept}>
+        <span tabIndex={0} style={{ cursor: "help" }}>
+          <strong className="veda-nums" style={{ color: "var(--veda-text)" }}>
+            {count(report.kept)}
+          </strong>{" "}
+          of {count(report.total)} kept
+        </span>
+      </Tooltip>
       {dropped > 0 && (
-        <Chip tone={report.kept === 0 ? "bad" : "attn"}>
+        <Chip tone={report.kept === 0 ? "bad" : "attn"}
+              help={HELP.length.dropped}>
           {report.too_short > 0 && `${count(report.too_short)} too short`}
           {report.too_short > 0 && report.too_long > 0 && " · "}
           {report.too_long > 0 && `${count(report.too_long)} too long`}

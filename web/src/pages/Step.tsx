@@ -36,21 +36,28 @@ import { MhcResults } from "../components/MhcResults";
 import { ResultsPanel } from "../components/ResultsPanel";
 import { SafetyCard } from "../components/SafetyCard";
 import { StepRunner } from "../components/StepRunner";
+import { HelpDot, Tooltip } from "../components/Tooltip";
 import { useJobState } from "../hooks/useJobState";
 import { ApiError, api } from "../lib/api";
+import { HELP } from "../lib/help";
 import type { StepDetail } from "../lib/types";
 
 const RUNNING = new Set(["running", "finalizing"]);
 
-function Card({ title, note, children }: {
-  title: string; note?: string; children: React.ReactNode;
+function Card({ title, note, help, children }: {
+  title: string; note?: string; help?: string; children: React.ReactNode;
 }) {
   return (
     <section className="veda-card" style={{
       padding: "0.9rem 1rem", display: "grid", gap: "0.6rem",
     }}>
       <div style={{ display: "grid", gap: 2 }}>
-        <h2 className="veda-section-header" style={{ margin: 0 }}>{title}</h2>
+        <h2 className="veda-section-header" style={{
+          margin: 0, display: "flex", alignItems: "center", gap: 6,
+        }}>
+          {title}
+          {help && <HelpDot content={help} />}
+        </h2>
         {note && (
           <p style={{
             margin: 0, fontSize: "0.78rem", color: "var(--veda-muted)",
@@ -129,7 +136,9 @@ export function Step({ projectId, stepKey, onProgressed }: {
   if (detail.kind === "view") {
     return (
       <div style={{ display: "grid", gap: "1rem" }}>
-        <Card title={detail.label} note={detail.blurb}>
+        <Card title={detail.label} note={detail.blurb}
+              help={detail.key === "results"
+                ? HELP.panel.results : HELP.panel.figures}>
           {detail.key === "results" && <ResultsPanel projectId={projectId} />}
           {detail.key === "figures" && <FiguresPanel projectId={projectId} />}
         </Card>
@@ -152,7 +161,7 @@ export function Step({ projectId, stepKey, onProgressed }: {
       </Card>
 
       {detail.kind === "mhc" && (
-        <Card title="Predictions"
+        <Card title="Predictions" help={HELP.panel.predictions}
               note="Paged from an index built once per run, so the table
                     opens at the same speed whatever the run's size.">
           <MhcResults projectId={projectId} stepKey={stepKey} />
@@ -160,7 +169,7 @@ export function Step({ projectId, stepKey, onProgressed }: {
       )}
 
       {detail.key === "gibbscluster" && (
-        <Card title="Clusters">
+        <Card title="Clusters" help={HELP.panel.clusters}>
           <GibbsResults projectId={projectId} stepKey={stepKey} />
         </Card>
       )}
@@ -169,7 +178,7 @@ export function Step({ projectId, stepKey, onProgressed }: {
           DeepLoc2 runs on `inputs/*_proteins.fasta`, so this is where
           somebody discovers they have to build them. */}
       {detail.key === "deeploc2" && (
-        <Card title="Build the MHC filtered sets"
+        <Card title="Build the MHC filtered sets" help={HELP.panel.mhcFilter}
               note="Shared by every step from here on. Preview writes
                     nothing.">
           <FilterBuilder projectId={projectId} />
@@ -177,7 +186,7 @@ export function Step({ projectId, stepKey, onProgressed }: {
       )}
 
       {detail.key === "vaxign_ml" && (
-        <Card title="Protective antigens">
+        <Card title="Protective antigens" help={HELP.panel.antigens}>
           <AntigenPanel projectId={projectId} />
         </Card>
       )}
@@ -187,6 +196,7 @@ export function Step({ projectId, stepKey, onProgressed }: {
           and step 10 is where somebody discovers they have to build it. */}
       {detail.key === "il2pred" && (
         <Card title="Safe peptides: AlgPred ∩ ToxinPred"
+              help={HELP.panel.safePeptides}
               note="The peptides both tools cleared. Shared by steps 10, 11
                     and 12.">
           <SafetyCard projectId={projectId}
@@ -195,10 +205,12 @@ export function Step({ projectId, stepKey, onProgressed }: {
       )}
 
       {finished && detail.next_step && (
-        <p style={{ margin: 0, fontSize: "0.78rem",
-                    color: "var(--veda-muted)" }}>
-          Next: {detail.next_step}
-        </p>
+        <Tooltip content={HELP.step.nextStep}>
+          <p tabIndex={0} style={{ margin: 0, fontSize: "0.78rem",
+                      color: "var(--veda-muted)", cursor: "help" }}>
+            Next: {detail.next_step}
+          </p>
+        </Tooltip>
       )}
     </div>
   );

@@ -6,6 +6,8 @@ import { Step } from "./pages/Step";
 import { Icons } from "./components/Icon";
 import { ResourceMonitor } from "./components/ResourceMonitor";
 import { Banner } from "./components/Banner";
+import { HelpDot, Tooltip } from "./components/Tooltip";
+import { HELP } from "./lib/help";
 import { Sidebar } from "./components/Sidebar";
 
 /**
@@ -124,6 +126,7 @@ function Workspace({
         onSelect={setCurrent}
         projectName={project.name}
         footer={
+          <Tooltip content={HELP.shell.allProjects} side="right">
           <button
             type="button"
             className="veda-focus"
@@ -138,6 +141,7 @@ function Workspace({
           >
             <Icons.home size={14} /> All projects
           </button>
+          </Tooltip>
         }
       />
 
@@ -151,12 +155,20 @@ function Workspace({
         <Banner />
 
         <header style={{ display: "grid", gap: 2 }}>
-          <h1 className="veda-page-title" style={{ margin: 0 }}>{project.name}</h1>
-          <code className="veda-mono" style={{
-            fontSize: "0.74rem", color: "var(--veda-muted)",
-          }}>
-            {project.directory}
-          </code>
+          <Tooltip content={HELP.shell.project}>
+            <h1 className="veda-page-title" tabIndex={0}
+                style={{ margin: 0, cursor: "help", justifySelf: "start" }}>
+              {project.name}
+            </h1>
+          </Tooltip>
+          <Tooltip content={HELP.shell.directory}>
+            <code className="veda-mono" tabIndex={0} style={{
+              fontSize: "0.74rem", color: "var(--veda-muted)",
+              cursor: "help", justifySelf: "start",
+            }}>
+              {project.directory}
+            </code>
+          </Tooltip>
         </header>
 
         {error && (
@@ -178,7 +190,11 @@ function Workspace({
           />
         ) : (
           <section className="veda-card" style={{ padding: "1rem", display: "grid", gap: "0.5rem" }}>
-            <h2 className="veda-section-header">Pick a step</h2>
+            <h2 className="veda-section-header" style={{
+              display: "flex", alignItems: "center", gap: 6,
+            }}>
+              Pick a step <HelpDot content={HELP.shell.steps} />
+            </h2>
             <p style={{
               margin: 0, fontSize: "0.82rem", color: "var(--veda-muted)",
               maxWidth: "var(--veda-measure)",
@@ -190,7 +206,11 @@ function Workspace({
         )}
 
         <section style={{ display: "grid", gap: "0.5rem" }}>
-          <h2 className="veda-section-header">This machine</h2>
+          <h2 className="veda-section-header" style={{
+            display: "flex", alignItems: "center", gap: 6,
+          }}>
+            This machine <HelpDot content={HELP.home.machine} />
+          </h2>
           <ResourceMonitor path={project.directory} />
         </section>
       </main>

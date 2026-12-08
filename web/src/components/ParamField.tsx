@@ -25,8 +25,52 @@
  * passed `options: []`.
  */
 
+import { useId } from "react";
+
 import type { ParamSpec } from "../lib/types";
-import { Tooltip } from "./Tooltip";
+import { HelpDot } from "./Tooltip";
+
+/**
+ * What this parameter will and will not accept, built from the server's own
+ * description of it rather than written out again in lib/help.ts.
+ *
+ * The range IS the rule, and it already exists as data: steps.py gives every
+ * numeric parameter a minimum and a maximum and every select its list of
+ * options, and `Param.coerce` enforces both. A sentence typed next to the
+ * control would be a second copy that nothing keeps in step -- and these
+ * numbers are the ones somebody actually needs. A threshold with a stated
+ * range is a control; one without is a guess.
+ *
+ * The two halves of `coerce` behave differently and the text says so,
+ * because the difference matters: a number outside its range is clamped (it
+ * came from a slider, where the value was unreachable, so a client sending
+ * 11 clusters has a bug that should not become a failed run three minutes
+ * later), while a select value outside its list is refused outright.
+ */
+function ruleFor(spec: ParamSpec): string | null {
+  if (spec.kind === "select") {
+    const names = spec.options.map((o) => o.label).join(", ");
+    return names
+      ? `One of: ${names}. Anything else is refused by the server.`
+      : null;
+  }
+  if (spec.kind === "slider" || spec.kind === "int") {
+    const { minimum: min, maximum: max, step } = spec;
+    let range: string | null = null;
+    if (min !== null && max !== null) range = `Accepts ${min} to ${max}`;
+    else if (min !== null) range = `At least ${min}`;
+    else if (max !== null) range = `At most ${max}`;
+    if (range === null) return null;
+    const grain = step !== null && step !== 1 ? `, in steps of ${step}` : "";
+    return `${range}${grain}. A value outside that is pulled back to the `
+      + "nearest end rather than refused.";
+  }
+  if (spec.kind === "text" && spec.secret) {
+    return "Sent with the run and never written down. The server does not "
+      + "send it back, so this box is empty every time the step is opened.";
+  }
+  return null;
+}
 
 const labelStyle: React.CSSProperties = {
   display: "flex", alignItems: "center", gap: 6,
@@ -48,17 +92,36 @@ export function ParamField({
   onChange: (next: unknown) => void;
   disabled?: boolean;
 }) {
-  const help = spec.help
-    ? <Tooltip content={spec.help}><span style={{
-        cursor: "help", color: "var(--veda-muted)", fontSize: "0.72rem",
-        border: "1px solid var(--veda-line)", borderRadius: "999px",
-        width: 14, height: 14, display: "inline-flex",
-        alignItems: "center", justifyContent: "center",
-      }} aria-label={spec.help}>?</span></Tooltip>
-    : null;
+  const id = useId();
+  const rule = ruleFor(spec);
+  const sentence = [spec.help, rule].filter(Boolean).join(" ");
+  const help = sentence ? <HelpDot content={sentence} /> : null;
+
+  /**
+   * The label, the dot, and the control, with an explicit htmlFor.
+   *
+   * Not a <label> wrapping all three: the dot carries its sentence as an
+   * aria-label, and everything inside a <label> becomes part of the
+   * control's accessible name -- so wrapping would make every parameter's
+   * name be the label followed by its entire paragraph of help.
+   */
+  const field = (control: React.ReactNode, trailing?: React.ReactNode) => (
+    <div style={{ display: "grid", gap: 4 }}>
+      <span style={labelStyle}>
+        <label htmlFor={id}>{spec.label}</label>
+        {help}
+        {trailing}
+      </span>
+      {control}
+    </div>
+  );
 
   if (spec.kind === "bool") {
     return (
+      // The one kind that keeps its help as text under the label rather
+      // than behind a dot: a checkbox's label is one line and there is room,
+      // and a tick box with no stated consequence is the control people
+      // most often leave alone out of caution.
       <label style={{
         display: "flex", alignItems: "flex-start", gap: 8,
         fontSize: "0.82rem", maxWidth: "var(--veda-measure)",
@@ -84,10 +147,9 @@ export function ParamField({
   }
 
   if (spec.kind === "select") {
-    return (
-      <label style={{ display: "grid", gap: 4 }}>
-        <span style={labelStyle}>{spec.label} {help}</span>
+    return field(
         <select
+          id={id}
           value={String(value ?? "")}
           disabled={disabled}
           onChange={(e) => onChange(
@@ -100,23 +162,17 @@ export function ParamField({
               {option.label}
             </option>
           ))}
-        </select>
-      </label>
+        </select>,
     );
   }
 
   if (spec.kind === "slider") {
     const min = spec.minimum ?? 0;
     const max = spec.maximum ?? 100;
-    return (
-      <label style={{ display: "grid", gap: 4 }}>
-        <span style={labelStyle}>
-          {spec.label} {help}
-          <strong className="veda-mono" style={{
-            marginLeft: "auto", color: "var(--veda-text)", fontSize: "0.82rem",
-          }}>{String(value ?? "")}</strong>
-        </span>
+    return field(
+      <>
         <input
+          id={id}
           type="range"
           min={min} max={max} step={spec.step ?? 1}
           value={Number(value ?? min)}
@@ -131,15 +187,17 @@ export function ParamField({
         }}>
           <span>{min}</span><span>{max}</span>
         </span>
-      </label>
+      </>,
+      <strong className="veda-mono" style={{
+        marginLeft: "auto", color: "var(--veda-text)", fontSize: "0.82rem",
+      }}>{String(value ?? "")}</strong>,
     );
   }
 
   if (spec.kind === "int") {
-    return (
-      <label style={{ display: "grid", gap: 4 }}>
-        <span style={labelStyle}>{spec.label} {help}</span>
+    return field(
         <input
+          id={id}
           type="number"
           min={spec.minimum ?? undefined}
           max={spec.maximum ?? undefined}
@@ -148,8 +206,7 @@ export function ParamField({
           disabled={disabled}
           onChange={(e) => onChange(Number(e.target.value))}
           style={inputStyle}
-        />
-      </label>
+        />,
     );
   }
 
@@ -162,17 +219,17 @@ export function ParamField({
   // test looking the field up by its label found nothing.
   return (
     <div style={{ display: "grid", gap: 4 }}>
-      <label style={{ display: "grid", gap: 4 }}>
-        <span style={labelStyle}>{spec.label} {help}</span>
+      {field(
         <input
+          id={id}
           type={spec.secret ? "password" : "text"}
           value={String(value ?? "")}
           disabled={disabled}
           autoComplete={spec.secret ? "new-password" : "off"}
           onChange={(e) => onChange(e.target.value)}
           style={inputStyle}
-        />
-      </label>
+        />,
+      )}
       {spec.secret && (
         <span style={{ fontSize: "0.7rem", color: "var(--veda-muted)" }}>
           Sent with the run and never stored. The server does not send it

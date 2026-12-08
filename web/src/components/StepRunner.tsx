@@ -19,15 +19,17 @@
  * name twice -- and exactly one place is allowed to know it.
  */
 
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 
 import { ApiError, api } from "../lib/api";
 import { bytes } from "../lib/format";
+import { HELP } from "../lib/help";
 import type { JobState, ParamSpec, StepDetail } from "../lib/types";
 import { AlleleField } from "./AlleleField";
 import { Icons } from "./Icon";
 import { LengthBadge } from "./LengthBadge";
 import { ParamField } from "./ParamField";
+import { HelpDot, Tooltip } from "./Tooltip";
 
 const RUNNING = new Set(["running", "finalizing"]);
 
@@ -59,6 +61,7 @@ export function StepRunner({
     () => ({ ...(detail.defaults ?? {}) }));
   const [chosen, setChosen] = useState("");
   const [busy, setBusy] = useState(false);
+  const inputId = useId();
   const [error, setError] = useState<string | null>(null);
 
   // Nothing is chosen until somebody chooses it. This used to fall back to
@@ -182,11 +185,23 @@ export function StepRunner({
     <div style={{ display: "grid", gap: "0.8rem" }}>
       {/* --- the input --- */}
       {detail.inputs.length > 0 ? (
-        <label style={{ display: "grid", gap: 4 }}>
-          <span style={{ fontSize: "0.78rem", color: "var(--veda-muted)" }}>
-            {detail.input_label}
+        // A div with an explicit htmlFor, not a <label> wrapping both.
+        // The help dot carries its sentence as an aria-label, and anything
+        // inside a <label> becomes part of the control's accessible name --
+        // so wrapping made the select's name the label plus the whole
+        // paragraph. Seven tests looking the field up by its label found
+        // nothing, which is exactly what a screen reader would have found.
+        <div style={{ display: "grid", gap: 4 }}>
+          <span style={{
+            fontSize: "0.78rem", color: "var(--veda-muted)",
+            display: "inline-flex", alignItems: "center", gap: 5,
+          }}>
+            <label htmlFor={inputId}>{detail.input_label}</label>
+            <HelpDot content={HELP.step.input} />
           </span>
+          <Tooltip content={HELP.step.input}>
           <select
+            id={inputId}
             value={input}
             disabled={running}
             onChange={(e) => setInput(e.target.value)}
@@ -202,14 +217,18 @@ export function StepRunner({
               <option key={name} value={name}>{name}</option>
             ))}
           </select>
-        </label>
+          </Tooltip>
+        </div>
       ) : (
-        <p style={{
-          margin: 0, fontSize: "0.78rem", color: "var(--veda-muted)",
-        }}>
-          Nothing to work from yet. {detail.input_label.toLowerCase()} once an
-          earlier step has produced one.
-        </p>
+        <Tooltip content={HELP.step.noInput}>
+          <p tabIndex={0} style={{
+            margin: 0, fontSize: "0.78rem", color: "var(--veda-muted)",
+            cursor: "help",
+          }}>
+            Nothing to work from yet. {detail.input_label.toLowerCase()} once an
+            earlier step has produced one.
+          </p>
+        </Tooltip>
       )}
 
       {/* The one place a user finds out that their peptides are the wrong
@@ -262,8 +281,9 @@ export function StepRunner({
 
       {/* --- the gate, the server's own words --- */}
       {gate && !running && (
-        <p role="status" style={{
-          margin: 0, fontSize: "0.78rem",
+        <Tooltip content={HELP.step.gate}>
+        <p role="status" tabIndex={0} style={{
+          margin: 0, fontSize: "0.78rem", cursor: "help",
           background: "var(--veda-attn-bg)",
           border: "1px solid var(--veda-attn-line)",
           color: "var(--veda-attn-fg)",
@@ -272,6 +292,7 @@ export function StepRunner({
         }}>
           {gate}
         </p>
+        </Tooltip>
       )}
 
       {error && (
@@ -291,6 +312,7 @@ export function StepRunner({
       <div style={{ display: "flex", alignItems: "center", gap: 10,
                     flexWrap: "wrap" }}>
         {running ? (
+          <Tooltip term="stop">
           <button
             type="button"
             className="veda-focus"
@@ -308,12 +330,17 @@ export function StepRunner({
             <Icons.stop size={14} />
             {stopping ? "Stopping…" : "Stop"}
           </button>
+          </Tooltip>
         ) : (
+          <Tooltip content={blocked ?? HELP.step.run}>
           <button
             type="button"
             className="veda-focus"
             onClick={() => void run()}
             disabled={busy || Boolean(blocked)}
+            // Kept alongside the tooltip. A disabled button receives no
+            // pointer events in some browsers, so the hover may never fire
+            // on the one control whose refusal most needs reading.
             title={blocked ?? undefined}
             style={{
               font: "inherit", fontSize: "0.82rem",
@@ -329,23 +356,34 @@ export function StepRunner({
           >
             <Icons.run size={14} /> Run {detail.tool}
           </button>
+          </Tooltip>
         )}
 
-        <span style={{ fontSize: "0.76rem", color: "var(--veda-muted)" }}>
-          {status}
-          {state?.elapsed !== null && state?.elapsed !== undefined &&
-            ` · ${elapsedText(state.elapsed)}`}
-        </span>
+        <Tooltip content={HELP.step.status}>
+          <span tabIndex={0} style={{
+            fontSize: "0.76rem", color: "var(--veda-muted)", cursor: "help",
+          }}>
+            {status}
+            {state?.elapsed !== null && state?.elapsed !== undefined &&
+              ` · ${elapsedText(state.elapsed)}`}
+          </span>
+        </Tooltip>
 
         {state?.source === "healed" && (
-          <span style={{ fontSize: "0.72rem", color: "var(--veda-attn-fg)" }}>
-            the server that started this run is gone — marked stopped
-          </span>
+          <Tooltip content={HELP.step.healed}>
+            <span tabIndex={0} style={{
+              fontSize: "0.72rem", color: "var(--veda-attn-fg)",
+              cursor: "help",
+            }}>
+              the server that started this run is gone — marked stopped
+            </span>
+          </Tooltip>
         )}
       </div>
 
       {running && (
-        <div style={{ display: "grid", gap: 4 }}>
+        <Tooltip content={HELP.step.progress}>
+        <div tabIndex={0} style={{ display: "grid", gap: 4, cursor: "help" }}>
           <div style={{
             height: 6, borderRadius: 999, overflow: "hidden",
             background: "var(--veda-bar-track)",
@@ -366,12 +404,15 @@ export function StepRunner({
             {detailBits && ` · ${detailBits}`}
           </span>
         </div>
+        </Tooltip>
       )}
 
       {/* --- what is on disk --- */}
       {detail.files.length > 0 && (
-        <ul style={{
+        <Tooltip content={HELP.step.files}>
+        <ul tabIndex={0} style={{
           margin: 0, padding: 0, listStyle: "none", display: "grid", gap: 2,
+          cursor: "help",
         }}>
           {detail.files.map((file) => (
             <li key={file.path} style={{
@@ -391,6 +432,7 @@ export function StepRunner({
             </li>
           ))}
         </ul>
+        </Tooltip>
       )}
     </div>
   );

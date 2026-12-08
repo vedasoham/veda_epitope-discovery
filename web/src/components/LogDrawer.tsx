@@ -12,7 +12,9 @@
 import { useEffect, useRef, useState } from "react";
 
 import { API_BASE, sessionId } from "../lib/api";
+import { HELP } from "../lib/help";
 import { Icons } from "./Icon";
+import { Tooltip } from "./Tooltip";
 
 export function LogDrawer({
   projectId, stepKey, live, label = "Log",
@@ -48,6 +50,7 @@ export function LogDrawer({
 
   return (
     <div style={{ display: "grid", gap: 6 }}>
+      <Tooltip content={HELP.step.log}>
       <button
         type="button"
         className="veda-focus"
@@ -67,6 +70,7 @@ export function LogDrawer({
         />
         {label}
       </button>
+      </Tooltip>
       {open && (
         <pre
           ref={box}

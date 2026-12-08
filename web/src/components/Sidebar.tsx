@@ -1,4 +1,5 @@
 import { iconForStep, Icons } from "./Icon";
+import { HELP } from "../lib/help";
 import { Tooltip } from "./Tooltip";
 import type { StepState } from "../lib/types";
 
@@ -53,7 +54,11 @@ export function Sidebar({ steps, current, onSelect, projectName, footer }: Props
         overflowY: "auto",
       }}
     >
-      <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "0 0.3rem" }}>
+      <Tooltip content={HELP.shell.brand} side="right">
+      <div tabIndex={0} style={{
+        display: "flex", alignItems: "center", gap: 10, padding: "0 0.3rem",
+        cursor: "help", borderRadius: "var(--veda-radius-row)",
+      }}>
         <span
           aria-hidden
           style={{
@@ -76,21 +81,32 @@ export function Sidebar({ steps, current, onSelect, projectName, footer }: Props
           VEDA
         </span>
       </div>
+      </Tooltip>
 
       {projectName && (
         <div style={{ padding: "0 0.3rem", minWidth: 0 }}>
           <div className="veda-eyebrow">Project</div>
+          <Tooltip content={`${projectName} — ${HELP.shell.project}`}
+                   side="right">
           <div
-            title={projectName}
+            tabIndex={0}
             style={{
+              cursor: "help",
               fontWeight: 650, color: "var(--veda-ink)", fontSize: "0.82rem",
               overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
             }}
           >
             {projectName}
           </div>
+          </Tooltip>
         </div>
       )}
+
+      <Tooltip content={HELP.shell.steps} side="right">
+        <div className="veda-eyebrow" tabIndex={0} style={{
+          padding: "0 0.3rem", cursor: "help",
+        }}>Steps</div>
+      </Tooltip>
 
       <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 1 }}>
         {steps.map((step) => {
