@@ -173,7 +173,29 @@ class ProjectDetail(ProjectSummary):
 
 class CreateProjectRequest(BaseModel):
     name: str = Field(min_length=1, max_length=120)
+    directory: Optional[str] = Field(
+        None,
+        description="Where the project's data goes. Leave it out and VEDA "
+                    "makes the folder itself, under its own projects "
+                    "directory. Give one to put the project somewhere "
+                    "specific -- an external drive, a share -- or to adopt a "
+                    "folder that already holds pipeline output.")
+
+
+class DefaultDirectory(BaseModel):
+    """The folder VEDA would make for a project of this name, if asked now.
+
+    A preview, for the page that says where the project is about to go. It
+    is not a reservation: nothing is created, and two tabs asking at the
+    same moment are told the same path. The one that creates first gets it
+    and the other is given the next free name.
+    """
     directory: str
+    root: str
+    name: str
+    exists: bool = Field(
+        False, description="The folder is already there and empty, so VEDA "
+                           "would reuse it rather than make it.")
 
 
 class RenameProjectRequest(BaseModel):
@@ -186,7 +208,9 @@ class RelocateProjectRequest(BaseModel):
 
 class DuplicateProjectRequest(BaseModel):
     new_name: str = Field(min_length=1, max_length=120)
-    directory: str
+    directory: Optional[str] = Field(
+        None, description="As on create: leave it out and VEDA makes the "
+                          "folder.")
     copy_data: bool = False
 
 

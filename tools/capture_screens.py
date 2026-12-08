@@ -544,12 +544,18 @@ def main():
         if not args.steps_only:
             capture(f"{n:02d}-home")
             n += 1
-            # Creating a project is a panel rather than a page -- it opens
-            # behind "New project" and carries the directory browser, which
-            # is the piece worth a picture.
+            # Creating a project is a panel rather than a page, and it has
+            # two states worth a picture. By default it is a name and the
+            # folder VEDA will make; the directory browser is behind
+            # "Choose a folder myself", for a share or an adoption.
             if chrome.click_text("New project"):
                 capture(f"{n:02d}-home-new-project")
                 n += 1
+                if chrome.click_text("Choose a folder myself"):
+                    capture(f"{n:02d}-home-choose-folder")
+                    n += 1
+                else:
+                    print("  skip  the folder browser: no button to open it")
             else:
                 print("  skip  the new-project panel: no button to open it")
             chrome.goto(args.url)

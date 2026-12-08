@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, ApiError } from "../lib/api";
-import type { ProjectSummary } from "../lib/types";
+import type { DefaultDirectory, ProjectSummary } from "../lib/types";
 import { Banner } from "../components/Banner";
 import { DirectoryPicker } from "../components/DirectoryPicker";
 import { Icons } from "../components/Icon";
@@ -30,6 +30,11 @@ export function Home({ onOpen }: { onOpen?: (project: ProjectSummary) => void })
   const [showArchived, setShowArchived] = useState(false);
   const [mode, setMode] = useState<Mode>({ kind: "list" });
   const [newName, setNewName] = useState("");
+  // Off by default, which is the change: a project is a name, and VEDA makes
+  // the folder. Turning it on is for an external drive, a share, or a folder
+  // that already holds output and is to be adopted.
+  const [pickFolder, setPickFolder] = useState(false);
+  const [suggested, setSuggested] = useState<DefaultDirectory | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -53,6 +58,29 @@ export function Home({ onOpen }: { onOpen?: (project: ProjectSummary) => void })
   // oxlint-disable-next-line react/set-state-in-effect
   useEffect(() => { void reload(); }, [reload]);
 
+  // Where VEDA will put the project, shown as the name is typed.
+  //
+  // Asked of the server rather than worked out here. The slug rule and the
+  // "-2" that avoids a folder already in use are one decision, and a second
+  // copy of them in the client would be a second copy to keep in step --
+  // the page would promise a path and the server would create another.
+  //
+  // Debounced, because the answer depends on what is on disk and a request
+  // per keystroke is a directory scan per keystroke. A failure leaves the
+  // last answer standing: the line is a preview, and the create itself does
+  // not depend on it.
+  // oxlint-disable-next-line react/set-state-in-effect
+  useEffect(() => {
+    if (mode.kind !== "create" || pickFolder) return;
+    const timer = setTimeout(() => {
+      void api.get<DefaultDirectory>(
+        `/projects/default-directory?name=${encodeURIComponent(newName)}`)
+        .then(setSuggested)
+        .catch(() => undefined);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [mode.kind, pickFolder, newName]);
+
   // Filtering happens here rather than on the server: the list is small,
   // and a round trip per keystroke would make the box feel worse than
   // useless on a slow link.
@@ -75,17 +103,24 @@ export function Home({ onOpen }: { onOpen?: (project: ProjectSummary) => void })
     }
   };
 
-  const create = async (directory: string) => {
+  const closeCreate = () => {
+    setMode({ kind: "list" });
+    setNewName("");
+    setPickFolder(false);
+    setSuggested(null);
+  };
+
+  /**
+   * Make the project. With no `directory` the server chooses one -- see
+   * `POST /projects` -- which is the ordinary case.
+   */
+  const create = async (directory?: string) => {
     try {
-      const created = await api.post<ProjectSummary>("/projects", {
-        name: newName.trim(), directory,
-      });
-      setMode({ kind: "list" });
-      setNewName("");
+      await api.post<ProjectSummary>("/projects", directory
+        ? { name: newName.trim(), directory }
+        : { name: newName.trim() });
+      closeCreate();
       await reload();
-      if (created.adopted) {
-        setError(null);
-      }
     } catch (exc) {
       setError(exc instanceof ApiError ? exc.message : String(exc));
     }
@@ -148,6 +183,16 @@ export function Home({ onOpen }: { onOpen?: (project: ProjectSummary) => void })
               autoFocus
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
+              // A project is a name now, so Enter in the name field is the
+              // whole gesture. Only on the automatic path: with the browser
+              // open, Enter belongs to the browser's own search, where it
+              // opens the first matching folder.
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !pickFolder && newName.trim()) {
+                  e.preventDefault();
+                  void create();
+                }
+              }}
               placeholder="Listeria surface proteins"
               className="veda-focus"
               style={{
@@ -157,16 +202,88 @@ export function Home({ onOpen }: { onOpen?: (project: ProjectSummary) => void })
               }}
             />
           </label>
-          <span className="veda-eyebrow" style={{
-            display: "inline-flex", alignItems: "center", gap: 5,
-          }}>
-            Where its data lives <HelpDot content={HELP.home.folder} />
-          </span>
-          <DirectoryPicker
-            onChoose={(path) => void create(path)}
-            onCancel={() => setMode({ kind: "list" })}
-            confirmLabel="Create here"
-          />
+          {!pickFolder && (
+            <>
+              <span className="veda-eyebrow" style={{
+                display: "inline-flex", alignItems: "center", gap: 5,
+              }}>
+                Folder <HelpDot content={HELP.home.autoFolder} />
+              </span>
+              <p style={{ margin: 0, fontSize: "0.8rem",
+                          color: "var(--veda-muted)",
+                          maxWidth: "var(--veda-measure)" }}>
+                {/* With no name there is no folder name yet, and the
+                    server's fallback slug is "project" -- shown as a path,
+                    that reads as a promise to make a folder called
+                    "project". So until something is typed this names the
+                    directory the folder will go in, not the folder. */}
+                {newName.trim() ? (
+                  <>
+                    VEDA will make it:{" "}
+                    <code className="veda-mono" style={{ wordBreak: "break-all" }}>
+                      {suggested ? suggested.directory : "…"}
+                    </code>
+                    {suggested?.exists && (
+                      <> — that folder is already there and empty, so it is
+                         used rather than made again.</>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    VEDA will make a folder named after the project, in{" "}
+                    <code className="veda-mono" style={{ wordBreak: "break-all" }}>
+                      {suggested ? suggested.root : "…"}
+                    </code>
+                  </>
+                )}
+              </p>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                <Tooltip content={HELP.home.createIt}>
+                  <button
+                    type="button"
+                    className="veda-focus"
+                    disabled={!newName.trim()}
+                    onClick={() => void create()}
+                    style={{
+                      ...primaryButton,
+                      opacity: newName.trim() ? 1 : 0.5,
+                      cursor: newName.trim() ? "pointer" : "not-allowed",
+                    }}
+                  >
+                    Create project
+                  </button>
+                </Tooltip>
+                <Tooltip content={HELP.home.chooseFolder}>
+                  <button type="button" className="veda-focus"
+                          onClick={() => setPickFolder(true)}
+                          style={ghostButton}>
+                    Choose a folder myself…
+                  </button>
+                </Tooltip>
+                <Tooltip content={HELP.home.cancelCreate}>
+                  <button type="button" className="veda-focus"
+                          onClick={closeCreate} style={ghostButton}>
+                    Cancel
+                  </button>
+                </Tooltip>
+              </div>
+            </>
+          )}
+
+          {pickFolder && (
+            <>
+              <span className="veda-eyebrow" style={{
+                display: "inline-flex", alignItems: "center", gap: 5,
+              }}>
+                Where its data lives <HelpDot content={HELP.home.folder} />
+              </span>
+              <DirectoryPicker
+                onChoose={(path) => void create(path)}
+                onCancel={() => setPickFolder(false)}
+                confirmLabel="Create here"
+              />
+            </>
+          )}
         </section>
       )}
 
@@ -256,9 +373,9 @@ export function Home({ onOpen }: { onOpen?: (project: ProjectSummary) => void })
               <p style={{ margin: 0, color: "var(--veda-muted)", fontSize: "0.85rem" }}>
                 {query
                   ? "No project matches that."
-                  : "No projects yet. A project is a name and a folder — " +
-                    "point one at a folder that already has results and it " +
-                    "adopts them."}
+                  : "No projects yet. A project is a name — VEDA makes the " +
+                    "folder. Point one at a folder that already has results " +
+                    "and it adopts them instead."}
               </p>
             </div>
           )}
@@ -291,3 +408,31 @@ export function Home({ onOpen }: { onOpen?: (project: ProjectSummary) => void })
     </div>
   );
 }
+
+// The same two shapes the folder picker's own buttons use. Repeated rather
+// than exported from there: the picker is a component, not a style sheet,
+// and a shared button is a decision for a design pass rather than a side
+// effect of this page needing one.
+const primaryButton: React.CSSProperties = {
+  background: "var(--veda-grad-primary)",
+  color: "#fff",
+  border: "none",
+  borderRadius: "var(--veda-radius-button)",
+  padding: "0.4rem 0.95rem",
+  font: "inherit",
+  fontWeight: 650,
+  fontSize: "0.8rem",
+  boxShadow: "var(--veda-shadow-primary)",
+  cursor: "pointer",
+};
+
+const ghostButton: React.CSSProperties = {
+  background: "var(--veda-surface)",
+  color: "var(--veda-text)",
+  border: "1px solid var(--veda-line)",
+  borderRadius: "var(--veda-radius-button)",
+  padding: "0.4rem 0.95rem",
+  font: "inherit",
+  fontSize: "0.8rem",
+  cursor: "pointer",
+};

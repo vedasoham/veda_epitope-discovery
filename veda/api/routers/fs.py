@@ -27,7 +27,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Query, status
 
-from veda import projects
+from veda import config, projects
 from veda.api import schemas
 from veda.services import bindmount
 
@@ -75,12 +75,27 @@ def browse(path: str = Query(..., description="Folder to list"),
 def quick_locations():
     """Places a project's data plausibly lives, for the browser's shortcuts.
 
-    Home, Desktop, Documents, a VEDA folder if there is one, and every
-    removable or mounted volume. The mounts matter most: they are the reason
-    this browser exists.
+    VEDA's own projects folder first, then home, Desktop, Documents, and
+    every removable or mounted volume. The mounts matter most: they are the
+    reason this browser exists.
+
+    The first entry is the one place the user cannot be expected to know:
+    it is where VEDA puts a project when it makes the folder itself, so
+    somebody who chose their own folder once can still find the rest.
+    Listed only when it is there -- a fresh install has made no project yet
+    and a shortcut to a folder that does not exist is a dead end.
     """
     out = []
+    seen = set()
+    mine = config.projects_root()
+    if mine.is_dir():
+        out.append({"label": "VEDA projects", "path": str(mine),
+                    "kind": "folder"})
+        seen.add(str(mine))
     for label, path in projects.quick_locations():
+        if str(path) in seen:
+            continue
+        seen.add(str(path))
         remote = projects.remote_mount_for(path)
         out.append({"label": label, "path": str(path),
                     "kind": "remote" if remote else "folder"})

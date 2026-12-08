@@ -54,6 +54,18 @@ export interface ProjectDetail extends ProjectSummary {
   held_elsewhere: boolean;
 }
 
+/**
+ * Where VEDA would put a project of this name, from
+ * `GET /projects/default-directory`. A preview, not a reservation: the
+ * server creates nothing to answer it.
+ */
+export interface DefaultDirectory {
+  directory: string;
+  root: string;
+  name: string;
+  exists: boolean;
+}
+
 export interface DirEntry {
   name: string;
   path: string;

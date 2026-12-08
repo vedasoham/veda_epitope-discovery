@@ -26,6 +26,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Query, status
 
+from veda import config
 from veda import projects as registry_mod
 from veda.api import schemas
 from veda.api.deps import JobsDep, ProjectDep, RegistryDep, SessionDep
@@ -140,14 +141,44 @@ def create_project(req: schemas.CreateProjectRequest, registry: RegistryDep,
                    session_id: SessionDep):
     """Register a project and make its folder.
 
+    `directory` is optional, and leaving it out is the ordinary case: VEDA
+    makes the folder itself under `config.projects_root()`, so creating a
+    project is a name and nothing else. Choosing one is still there, for an
+    external drive, a share, or a folder that already holds pipeline output.
+
     A folder that already holds pipeline output is adopted rather than
     refused. That is how an analysis run before this version, or copied from
     a colleague, gets a project -- and refusing it would mean the only way
     to open existing results is to recreate them.
+
+    The default is resolved inside `registry.mutate`, under its lock,
+    rather than out here: two tabs creating at once would otherwise be
+    handed the same path, and the second would be told its own new project
+    is already using the folder.
     """
     rec, adopted = _guard(registry.mutate, registry_mod.create,
-                          req.name, req.directory)
+                          req.name, req.directory,
+                          root=config.projects_root())
     return _detail(rec, session_id, adopted=adopted)
+
+
+# Declared above `/{project_id}`: route matching is in declaration order, and
+# below it this would be read as a project whose id is "default-directory".
+@router.get("/default-directory", response_model=schemas.DefaultDirectory)
+def default_directory(registry: RegistryDep,
+                      name: str = Query("", max_length=120)):
+    """Where a project called `name` would go, for the page to show.
+
+    Creates nothing -- see `projects.default_project_dir`. An empty name
+    still answers, with the fallback slug, so the field can show the
+    destination before anything has been typed rather than appearing when
+    the first letter lands.
+    """
+    root = config.projects_root()
+    directory = _guard(registry_mod.default_project_dir,
+                       registry.load(), name, root)
+    return {"directory": str(directory), "root": str(root),
+            "name": directory.name, "exists": directory.is_dir()}
 
 
 # --- one project --------------------------------------------------------------
@@ -217,7 +248,8 @@ def duplicate_project(project_id: str, req: schemas.DuplicateProjectRequest,
     """
     registry.record(project_id)
     rec = _guard(registry.mutate, registry_mod.duplicate, project_id,
-                 req.new_name, req.directory, copy_data=req.copy_data)
+                 req.new_name, req.directory, copy_data=req.copy_data,
+                 root=config.projects_root())
     if isinstance(rec, tuple):
         rec = rec[0]
     return _detail(rec, session_id)

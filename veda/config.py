@@ -57,9 +57,55 @@ WEB_DIST = Path(os.environ.get("VEDA_WEB_DIST")
                 or PROJECT_ROOT / "web" / "dist")
 
 # --- Data Storage ---
-DATA_DIR = PROJECT_ROOT / "data"
-PROJECTS_DIR = DATA_DIR / "projects"
-RESULTS_DIR = DATA_DIR / "results"
+#
+# MOVED OUT OF THE SOURCE TREE, and this is the second time that argument has
+# been made in this codebase -- see `projects.state_path` for the first.
+#
+# These three names used to be PROJECT_ROOT/"data", PROJECT_ROOT/"data/projects"
+# and PROJECT_ROOT/"data/results", carried over from the Streamlit tree where
+# `data/` really is where runs live. Here that is wrong twice over. This
+# repository's .gitignore states the rule as a structural one rather than a
+# gitignore one: run outputs live OUTSIDE this directory, the API is handed a
+# path to them and does not host them. And an installed copy of this package
+# sits in site-packages, where PROJECT_ROOT is not somewhere a user's results
+# can go at all.
+#
+# So VEDA's own project folders go in a visible directory of the user's,
+# default ~/VEDA -- which `projects.quick_locations` has always offered as a
+# shortcut in the folder browser, so the two now name the same place.
+# $VEDA_DATA_DIR moves it: a lab machine that keeps research data on a second
+# disk or a mounted share sets that once and every project VEDA makes lands
+# there.
+#
+# Functions rather than the module constants they replace, so the
+# environment is read at call time: a test, and a user, can change
+# $VEDA_DATA_DIR without re-importing this module. The constants they
+# replace -- DATA_DIR, PROJECTS_DIR, RESULTS_DIR -- had no reader anywhere in
+# this tree, which is how they came to point at the source directory without
+# anybody noticing.
+
+def data_root():
+    """Where VEDA puts data it creates on the user's behalf.
+
+    `$VEDA_DATA_DIR`, or `~/VEDA`. Not created here: whoever is about to
+    write into it creates it, so merely importing config or drawing a page
+    never makes a folder.
+    """
+    return Path(os.environ.get("VEDA_DATA_DIR") or (Path.home() / "VEDA"))
+
+
+def projects_root():
+    """Where a project folder VEDA makes itself goes: `<data root>/projects`.
+
+    A new project is `<data root>/projects/<slug>/`, and the results it
+    collects land in `results/` inside that -- see
+    `projects.RESULTS_SUBDIR`. There is deliberately no top-level
+    `results/` beside `projects/`: results belong to the project that
+    produced them, and a shared folder would make two runs of the same
+    pipeline overwrite each other's answers, which is the bug a project is.
+    """
+    return data_root() / "projects"
+
 
 # --- Backend Code ---
 BACKEND_DIR = BASE_DIR

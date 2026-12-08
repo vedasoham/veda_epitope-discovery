@@ -32,6 +32,22 @@ const fsStubs = {
   }),
 };
 
+/**
+ * The create form asks where VEDA would put the project, debounced, as the
+ * name is typed. Echoing the name back through the same slug rule the server
+ * uses keeps the assertion about what the page *shows* rather than about what
+ * the stub happens to return.
+ */
+const suggestStub = {
+  "GET /api/projects/default-directory": ({ url }: any) => {
+    const name = url.searchParams.get("name") ?? "";
+    const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "") || "project";
+    return { directory: `/home/u/VEDA/projects/${slug}`,
+             root: "/home/u/VEDA/projects", name: slug, exists: false };
+  },
+};
+
 describe("the project list", () => {
   it("opens a project: touch, lock, then hand it to the shell", async () => {
     const { calls } = routes({
@@ -193,18 +209,19 @@ describe("the project list", () => {
     // The server writes its refusals for the person reading them. A client
     // that paraphrases ends up with two explanations that drift apart.
     const sentence =
-      "Create the parent folder first: /data/a/b/c is more than one level "
-      + "below a folder that exists.";
+      "Could not make /srv/veda/projects, where VEDA keeps the projects it "
+      + "creates: Permission denied. Set $VEDA_DATA_DIR to a folder you can "
+      + "write to, or choose a folder for this project yourself.";
     routes({
       "GET /api/projects": () => [],
       "POST /api/projects": () => new Refusal(400, sentence),
-      ...fsStubs,
+      ...fsStubs, ...suggestStub,
     });
     show(<Home />);
 
     await userEvent.click(await screen.findByRole("button", { name: /New project/ }));
     await userEvent.type(screen.getByPlaceholderText(/Listeria surface/), "Nested");
-    await userEvent.click(await screen.findByRole("button", { name: "Create here" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Create project" }));
 
     expect(await screen.findByText(sentence)).toBeTruthy();
   });
@@ -212,6 +229,127 @@ describe("the project list", () => {
   it("says what a project is when there are none", async () => {
     routes({ "GET /api/projects": () => [], ...fsStubs });
     show(<Home />);
-    expect(await screen.findByText(/A project is a name and a folder/)).toBeTruthy();
+    expect(await screen.findByText(/A project is a name/)).toBeTruthy();
+  });
+});
+
+/**
+ * Creating a project is a name and nothing else.
+ *
+ * The folder used to be the user's to find, which meant a biologist starting
+ * their first analysis was asked, before anything else, to decide where on a
+ * lab machine gigabytes of tool output should live. VEDA picks the folder,
+ * and these tests pin the two halves of that: the request carries no
+ * directory at all, and the page says where the folder will be before it is
+ * made.
+ */
+describe("creating a project", () => {
+  const open = async () => {
+    show(<Home />);
+    await userEvent.click(await screen.findByRole("button", { name: /New project/ }));
+    await userEvent.type(screen.getByPlaceholderText(/Listeria surface/),
+                         "Listeria surface proteins");
+  };
+
+  it("sends a name and no directory, letting the server choose", async () => {
+    const { calls } = routes({
+      "GET /api/projects": () => [],
+      "POST /api/projects": () => project(),
+      ...fsStubs, ...suggestStub,
+    });
+    await open();
+    await userEvent.click(screen.getByRole("button", { name: "Create project" }));
+
+    await waitFor(() => {
+      const post = calls.find((c) => c.method === "POST"
+                                  && c.path === "/api/projects");
+      // Not `{ directory: "" }` and not the suggested path echoed back: the
+      // server resolves it under the registry lock, so two tabs creating at
+      // once cannot be handed the same folder.
+      expect(post?.body).toEqual({ name: "Listeria surface proteins" });
+    });
+  });
+
+  it("shows the folder it is about to make, named after the project", async () => {
+    routes({
+      "GET /api/projects": () => [],
+      "POST /api/projects": () => project(),
+      ...fsStubs, ...suggestStub,
+    });
+    await open();
+    expect(await screen.findByText(
+      "/home/u/VEDA/projects/listeria-surface-proteins")).toBeTruthy();
+  });
+
+  it("asks the server for the path rather than working it out", async () => {
+    // The slug rule and the -2 that avoids a folder already in use live on
+    // the server. A client that built the path itself would promise one
+    // folder and get another.
+    const { calls } = routes({
+      "GET /api/projects": () => [],
+      ...fsStubs, ...suggestStub,
+    });
+    await open();
+    await waitFor(() => {
+      expect(calls.some((c) =>
+        c.path === "/api/projects/default-directory")).toBe(true);
+    });
+  });
+
+  it("still lets the folder be chosen, for a share or an adoption", async () => {
+    const { calls } = routes({
+      "GET /api/projects": () => [],
+      "POST /api/projects": () => project(),
+      ...fsStubs, ...suggestStub,
+    });
+    await open();
+    await userEvent.click(
+      screen.getByRole("button", { name: /Choose a folder myself/ }));
+    await userEvent.click(await screen.findByRole("button", { name: /Data/ }));
+    await userEvent.click(await screen.findByText("klebsiella"));
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Create here" }));
+
+    await waitFor(() => {
+      const post = calls.find((c) => c.method === "POST"
+                                  && c.path === "/api/projects");
+      expect(post?.body).toEqual({ name: "Listeria surface proteins",
+                                   directory: "/data/klebsiella" });
+    });
+  });
+
+  it("takes Enter in the name field as the whole gesture", async () => {
+    const { calls } = routes({
+      "GET /api/projects": () => [],
+      "POST /api/projects": () => project(),
+      ...fsStubs, ...suggestStub,
+    });
+    await open();
+    await userEvent.keyboard("{Enter}");
+
+    await waitFor(() => {
+      expect(calls.some((c) => c.method === "POST"
+                            && c.path === "/api/projects")).toBe(true);
+    });
+  });
+
+  it("will not create a project with no name", async () => {
+    routes({ "GET /api/projects": () => [], ...fsStubs, ...suggestStub });
+    show(<Home />);
+    await userEvent.click(await screen.findByRole("button", { name: /New project/ }));
+    const button = await screen.findByRole("button", { name: "Create project" });
+    expect(button.hasAttribute("disabled")).toBe(true);
+  });
+
+  it("names the directory, not a folder, until something is typed", async () => {
+    // The server's fallback slug is "project". Drawn as a path it reads as
+    // a promise to make a folder called "project", which is not what
+    // pressing Create with a name typed would do.
+    routes({ "GET /api/projects": () => [], ...fsStubs, ...suggestStub });
+    show(<Home />);
+    await userEvent.click(await screen.findByRole("button", { name: /New project/ }));
+
+    expect(await screen.findByText("/home/u/VEDA/projects")).toBeTruthy();
+    expect(screen.queryByText("/home/u/VEDA/projects/project")).toBeNull();
   });
 });

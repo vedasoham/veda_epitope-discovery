@@ -115,6 +115,19 @@ STEP1_MARKERS = (
 FIGURES_SUBDIR = "figures"
 RESULTS_SUBDIR = "results"
 
+#: Written into a project folder that VEDA made itself, naming the project it
+#: was made for and when.
+#:
+#: It is not decoration. `looks_like_project` is the guard on deleting a
+#: folder, and it answers by looking for pipeline output -- so a project
+#: created and then abandoned before anything ran had no output, did not look
+#: like a project, and could not be deleted with its folder. That was
+#: defensible while the *user* chose the folder: refusing to delete a
+#: directory VEDA did not create is the right instinct. It stops being
+#: defensible now that VEDA chooses the folder, because the answer became
+#: "delete it yourself" about a path the user never typed.
+STAMP_FILENAME = ".veda_project.json"
+
 _SLUG_STRIP = re.compile(r"[^a-z0-9]+")
 
 
@@ -489,8 +502,97 @@ def validate_directory(directory, expect_existing=False):
     return path.resolve()
 
 
-def create(state, name, directory, app_dir=None):
+#: A failed search for a free folder name stops here rather than spinning.
+#: Reaching it means five hundred folders named after the same project, which
+#: is a fault to report, not a counter to keep incrementing.
+_MAX_SUFFIX = 500
+
+
+def default_project_dir(state, name, root):
+    """Where VEDA will put a project called `name`: `<root>/<slug>`.
+
+    Pure, and deliberately so -- the page that previews the path calls this
+    on every keystroke, and a function that made a directory would leave a
+    trail of empty folders named after everything the user half-typed.
+    `create` makes the folder.
+
+    A name whose slug is taken gets `-2`, `-3`, and so on. Two things count
+    as taken: a folder another project already uses, and a folder that
+    exists with anything in it. An existing *empty* folder is reused, which
+    is what makes a cancelled create leave nothing behind to work around.
+    """
+    root = Path(root).expanduser()
+    taken = set()
+    for rec in state.get("projects", []):
+        raw = str(rec.get("directory") or "").strip()
+        if not raw:
+            continue
+        here = Path(raw).expanduser()
+        taken.add(str(here))
+        try:
+            taken.add(str(here.resolve()))
+        except OSError:
+            pass
+
+    def free(candidate):
+        if str(candidate) in taken:
+            return False
+        try:
+            if str(candidate.resolve()) in taken:
+                return False
+        except OSError:
+            pass
+        try:
+            return not any(candidate.iterdir())
+        except FileNotFoundError:
+            return True          # nothing there: ours to make
+        except NotADirectoryError:
+            return False         # a file of that name is in the way
+        except OSError:
+            return False         # unreadable: do not assume it is free
+
+    base = slugify(name)
+    if free(root / base):
+        return root / base
+    for n in range(2, _MAX_SUFFIX + 1):
+        candidate = root / f"{base}-{n}"
+        if free(candidate):
+            return candidate
+    raise ProjectError(
+        f"{root} already holds {_MAX_SUFFIX} folders named after “{name}”. "
+        "Give this project a different name, or tidy that folder up.")
+
+
+def write_stamp(directory, rec):
+    """Leave a note in a folder VEDA made, saying which project it is for.
+
+    Best-effort on purpose. The stamp is what lets `looks_like_project` --
+    and so deleting a project with its files -- recognise a folder VEDA
+    created and nothing has run in yet. Failing to write it costs that
+    recognition and nothing else, so it must not cost the user their
+    project.
+    """
+    payload = {"veda_project": True,
+               "id": rec.get("id"),
+               "name": rec.get("name"),
+               "created": rec.get("created")}
+    try:
+        (Path(directory) / STAMP_FILENAME).write_text(
+            json.dumps(payload, indent=2) + "\n")
+        return True
+    except OSError:
+        return False
+
+
+def create(state, name, directory=None, app_dir=None, root=None):
     """Register a new project and make its directory.
+
+    With no `directory`, VEDA chooses one: `<root>/<slug>`, made along with
+    the two folders the app writes into. That is the ordinary path now --
+    the user gives a name and nothing else. `root` comes from
+    `config.projects_root()`; it is passed in rather than imported because
+    this module reads no config, and because a test must be able to say
+    where its projects go.
 
     A directory that already holds pipeline output is accepted rather than
     refused -- that is how an analysis run before this version, or copied
@@ -500,7 +602,28 @@ def create(state, name, directory, app_dir=None):
     name = str(name or "").strip()
     if not name:
         raise ProjectError("Give the project a name.")
-    path = validate_directory(directory)
+
+    chosen = str(directory or "").strip()
+    ours = not chosen
+    if ours:
+        if root is None:
+            raise ProjectError("Give a folder for the project's data.")
+        target = default_project_dir(state, name, root)
+        # VEDA owns this path, so it makes the whole chain. A path the *user*
+        # typed gets one level only -- see `validate_directory` -- because a
+        # typo in a long path should not quietly build a tree of empty
+        # folders somewhere nobody will look.
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise ProjectError(
+                f"Could not make {target.parent}, where VEDA keeps the "
+                f"projects it creates: {exc.strerror or exc}. Set "
+                "$VEDA_DATA_DIR to a folder you can write to, or choose a "
+                "folder for this project yourself.")
+        chosen = str(target)
+
+    path = validate_directory(chosen)
     for rec in state.get("projects", []):
         if Path(rec.get("directory", "")) == path:
             raise ProjectError(
@@ -524,6 +647,22 @@ def create(state, name, directory, app_dir=None):
         "stage": {k: info[k] for k in ("done", "total", "next", "has_results")},
         "note": "",
     }
+    if ours:
+        # In a folder VEDA made, lay it out: the two directories the app
+        # itself writes into, and a note saying which project this is.
+        #
+        # ONLY in a folder VEDA made. A folder the user chose is theirs --
+        # it may be an existing analysis being adopted, or a directory with
+        # other things in it -- and adding directories to it uninvited is
+        # how the folder they pointed at stops looking like the folder they
+        # pointed at. `tests/test_api_figures.py` holds the other end of
+        # this: a refused upload must not leave a `figures/` behind.
+        for sub in (RESULTS_SUBDIR, FIGURES_SUBDIR):
+            try:
+                (path / sub).mkdir(exist_ok=True)
+            except OSError:
+                pass
+        write_stamp(path, rec)
     state.setdefault("projects", []).insert(0, rec)
     state.setdefault("counters", {})["created"] = \
         int(state["counters"].get("created", 0)) + 1
@@ -563,8 +702,8 @@ def rename(state, project_id, new_name, app_dir=None):
     return rec
 
 
-def duplicate(state, project_id, new_name, directory, copy_data=False,
-              app_dir=None):
+def duplicate(state, project_id, new_name, directory=None, copy_data=False,
+              app_dir=None, root=None):
     """Copy a project's setup, and optionally its data.
 
     Settings only by default. A finished project's directory can be tens of
@@ -581,12 +720,16 @@ def duplicate(state, project_id, new_name, directory, copy_data=False,
             f"{src_dir} is not there, so it cannot be copied. "
             "Point the project at its data first.")
 
-    rec, _ = create(state, new_name, directory, app_dir=app_dir)
+    rec, _ = create(state, new_name, directory, app_dir=app_dir, root=root)
     dest = Path(rec["directory"])
     try:
         if copy_data:
             for item in src_dir.iterdir():
-                if item.name in (LOCK_FILENAME, METADATA_LOCK_FILENAME):
+                # The stamp is skipped along with the locks, and for a
+                # sharper reason than they are: copied, it would leave the
+                # new folder holding a note naming the *old* project.
+                if item.name in (LOCK_FILENAME, METADATA_LOCK_FILENAME,
+                                 STAMP_FILENAME):
                     continue
                 target = dest / item.name
                 if item.is_dir():
@@ -631,9 +774,10 @@ EXPORT_KEEP_FILES = ("project_config.json", "metadata.json")
 EXPORT_KEEP_SUFFIXES = (".csv", ".tsv", ".xlsx", ".fasta", ".faa", ".json",
                         ".png", ".svg", ".pdf", ".html", ".md", ".txt")
 
-#: Never exported, whatever the mode: the lock is about this machine, and the
-#: caches are rebuildable and large.
-EXPORT_SKIP = {LOCK_FILENAME, METADATA_LOCK_FILENAME,
+#: Never exported, whatever the mode: the lock and the stamp are about this
+#: machine -- the stamp names an id in *this* registry -- and the caches are
+#: rebuildable and large.
+EXPORT_SKIP = {LOCK_FILENAME, METADATA_LOCK_FILENAME, STAMP_FILENAME,
                "__pycache__", ".git", ".ipynb_checkpoints"}
 
 #: Nor these, by suffix. The result viewer's SQLite index sits beside the
@@ -845,6 +989,11 @@ def looks_like_project(directory):
     directory = Path(directory)
     if not directory.is_dir():
         return False
+    # The stamp comes first because it is the only one of these that is true
+    # of a folder VEDA made and nothing has run in yet -- see
+    # STAMP_FILENAME.
+    if (directory / STAMP_FILENAME).exists():
+        return True
     if (directory / "project_config.json").exists():
         return True
     if (directory / "project_data.json").exists():

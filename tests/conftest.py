@@ -5,6 +5,12 @@ The one rule that matters here: **every test gets its own `app_dir`.**
 file, so a test that forgets would not fail -- it would quietly overwrite
 the user's actual project list. That has happened once already, in the
 Streamlit tree, which is why `create_app` takes the argument at all.
+
+`$VEDA_DATA_DIR` is the second half of the same rule, and it is autouse
+because there is no argument to forget. `POST /projects` with no directory
+makes a folder, and the default is the user's real `~/VEDA`: a suite without
+this fixture would not fail either, it would scatter folders named after
+test fixtures through somebody's own projects directory.
 """
 
 import pytest
@@ -24,6 +30,20 @@ def app_dir(tmp_path):
     d = tmp_path / ".veda_state" / "app"
     d.mkdir(parents=True)
     return d
+
+
+@pytest.fixture(autouse=True)
+def data_root(tmp_path, monkeypatch):
+    """Where this test's VEDA-made project folders go. See the module note.
+
+    Returned rather than only set, because the tests about project creation
+    assert on what lands in it. Not created: `config.data_root` promises
+    that importing config or drawing a page makes no folder, and a fixture
+    that created it would hide a `create` that failed to.
+    """
+    root = tmp_path / "veda-data"
+    monkeypatch.setenv("VEDA_DATA_DIR", str(root))
+    return root
 
 
 @pytest.fixture
