@@ -39,13 +39,11 @@ export const HELP = {
   banner: {
     crest:
       "Gujarat Biotechnology University. VEDA is developed here.",
-    // Deliberately no expansion of "CxBL": it is not written down anywhere
-    // in either tree, and a guessed expansion of a lab's name is worse
-    // than none.
     iel:
       "Immuno Engineering Lab, one of the two labs behind VEDA.",
     cxbl:
-      "CxBL, one of the two labs behind VEDA.",
+      "Computational and Experimental Biomolecular Lab (CxBL), one of the "
+      + "two labs behind VEDA.",
     wordmark:
       "VEDA — Vaccine Epitope Discovery & Analysis. A fourteen-step "
       + "pipeline from a protein set to a shortlist of epitopes, with "
@@ -55,13 +53,32 @@ export const HELP = {
   // --- the home page ------------------------------------------------------
   home: {
     newProject:
-      "Start a project: a name, and a folder for everything it produces. "
-      + "Pointing it at a folder that already has VEDA output adopts that "
-      + "output rather than overwriting it.",
+      "Start a project. Give it a name and VEDA makes the folder for "
+      + "everything it produces; you only need to choose a folder yourself "
+      + "to put it on another disk, or to adopt one that already holds "
+      + "VEDA output.",
     name:
       "Any name you will recognise later — it labels the run, it is not a "
       + "file path. Letters, digits, spaces and punctuation are all fine. "
-      + "It can be changed afterwards.",
+      + "It can be changed afterwards. The folder VEDA makes is named "
+      + "after it, in lower case with spaces turned into hyphens.",
+    autoFolder:
+      "Where VEDA will put this project: its own projects folder, in a "
+      + "sub-folder named after the project. It is made when you press "
+      + "Create, along with the results/ and figures/ folders inside it. A "
+      + "name already in use gets -2, -3 and so on rather than writing "
+      + "into somebody else's results. Set VEDA_DATA_DIR before starting "
+      + "VEDA to keep projects somewhere else — another disk, a share.",
+    createIt:
+      "Makes the folder shown above and opens the project at step 1. "
+      + "Needs a name; nothing else is required.",
+    chooseFolder:
+      "Browse for a folder instead, for when the project must live "
+      + "somewhere specific — an external drive, a lab share — or when a "
+      + "folder already holds VEDA output you want to carry on from.",
+    cancelCreate:
+      "Closes this form. Nothing has been created yet, and no folder has "
+      + "been made.",
     folder:
       "The folder every table, figure and tool output this project "
       + "produces is written into. It must exist and be writable. A "
