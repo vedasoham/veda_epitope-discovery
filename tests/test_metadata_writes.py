@@ -338,3 +338,33 @@ def test_the_lock_is_not_exported_or_copied_into_a_duplicate():
     beside it, so it has no business in an export or a copied project."""
     from veda import projects
     assert projects.METADATA_LOCK_FILENAME in projects.EXPORT_SKIP
+
+
+# --- the mode on the file ---------------------------------------------------
+
+def test_a_new_file_gets_the_mode_a_plain_open_would_have_given_it(project):
+    """Writing through a temp file is what makes the write atomic, but
+    mkstemp creates at 0600 and os.replace carries that onto the target. The
+    writer this replaced used open(), so a project_data.json was as readable
+    as the umask allowed; tightening that silently is not an improvement
+    anyone asked for."""
+    config.record_run_start(project, "algpred", {"input_file": "x.fasta"})
+
+    mode = meta_path(project).stat().st_mode & 0o777
+    umask = os.umask(0)
+    os.umask(umask)
+    assert mode == 0o666 & ~umask, oct(mode)
+
+
+def test_an_existing_file_keeps_the_mode_it_had(project):
+    """And a mode somebody set deliberately survives. On a shared drive --
+    the case the session lock exists for -- a project_data.json chmod'ed to
+    group-readable must not go back to 0600 on the next step launch."""
+    config.record_run_start(project, "algpred", {"input_file": "x.fasta"})
+    os.chmod(meta_path(project), 0o664)
+
+    config.record_run_finish(project, "algpred", outputs={"result_file": "o"})
+    config.record_run_start(project, "toxinpred", {"input_file": "x.fasta"})
+    config.update_project_metadata(project, "fragpipe", {"i": 1}, {"o": 2})
+
+    assert meta_path(project).stat().st_mode & 0o777 == 0o664

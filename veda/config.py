@@ -1171,6 +1171,23 @@ _guard_depth = 0
 #: Said once, not per write, if the project folder cannot do advisory locks.
 _guard_warned = False
 
+# tempfile.mkstemp creates at 0600, and os.replace carries the temp's mode
+# onto the target -- so writing through a temp silently tightens a
+# project_data.json that the plain open() it replaced had created at 0664.
+# On a shared drive, where a second machine opening the same project is a case
+# the session lock exists to handle, that locks the other account out of the
+# provenance of its own runs, on the next step launch, with nothing said.
+# Read the umask once here rather than per write: it is a get-and-restore
+# pair, and doing that repeatedly from a writer thread is a race for no gain.
+_umask = os.umask(0)
+os.umask(_umask)
+
+#: Mode for a project_data.json that does not exist yet -- what the plain
+#: `open(path, "w")` this replaced would have given it. An existing file keeps
+#: whatever mode it already has; see _write_metadata.
+_NEW_METADATA_MODE = 0o666 & ~_umask
+del _umask
+
 
 @contextlib.contextmanager
 def _metadata_guard(meta_file: Path):
@@ -1267,6 +1284,10 @@ def _write_metadata(meta_file: Path, data: dict):
     """
     meta_file.parent.mkdir(parents=True, exist_ok=True)
     _sweep_stale_temps(meta_file.parent)
+    try:
+        mode = meta_file.stat().st_mode & 0o777
+    except OSError:
+        mode = _NEW_METADATA_MODE
     fd, tmp = tempfile.mkstemp(dir=str(meta_file.parent),
                                prefix=".project_data_")
     try:
@@ -1274,6 +1295,7 @@ def _write_metadata(meta_file: Path, data: dict):
             json.dump(data, f, indent=4)
             f.flush()
             os.fsync(f.fileno())
+            os.fchmod(f.fileno(), mode)
         os.replace(tmp, meta_file)
     except Exception:
         try:
