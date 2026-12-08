@@ -101,8 +101,21 @@ export function StepRunner({
       ?.detail;
     if (!d) return null;
     const parts: string[] = [];
-    if (typeof d.uniprot_id === "string") parts.push(d.uniprot_id);
-    if (typeof d.speed_kbs === "number") {
+    // current_id, not uniprot_id: the server has always sent the former and
+    // this read the latter, so the accession being fetched was never on
+    // screen -- the line said "102 of 125 · 1.8 kB/s" and nothing about
+    // which protein it had stopped on.
+    if (typeof d.current_id === "string") parts.push(d.current_id);
+    // A throttled fetch waits inside one request, so the count does not
+    // move. Say why rather than leaving a frozen bar to be read as a hang.
+    if (typeof d.waiting_s === "number") {
+      const reason = typeof d.waiting_reason === "string"
+        ? d.waiting_reason : "no response";
+      const attempt = typeof d.waiting_attempt === "number"
+        ? ` (attempt ${d.waiting_attempt} of 5)` : "";
+      parts.push(`UniProt is throttling — ${reason}, `
+                 + `waiting ${d.waiting_s.toFixed(0)}s${attempt}`);
+    } else if (typeof d.speed_kbs === "number") {
       parts.push(`${d.speed_kbs.toFixed(1)} kB/s`);
     }
     return parts.length ? parts.join(" · ") : null;

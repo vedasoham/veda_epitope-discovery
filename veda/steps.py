@@ -335,7 +335,11 @@ ALL = (
                   minimum=1, maximum=10, step=1,
                   help="How many motif groups to look for."),
             Param("motif_len", "slider", "Motif length", 9,
-                  minimum=8, maximum=20, step=1),
+                  minimum=8, maximum=20, step=1,
+                  help="How wide a motif to look for, in amino acids. 9 is "
+                       "the tool's default and the length of an MHC class I "
+                       "binding core. Set it longer than your shortest "
+                       "peptide and there is nothing to align it against."),
         ),
     ),
     Step(
@@ -353,7 +357,11 @@ ALL = (
                            ("Accurate", "High-quality (slow)")),
                   help="Accurate is markedly slower and rarely changes the "
                        "localisation call."),
-            Param("plot", "bool", "Long output, with per-residue plots", False),
+            Param("plot", "bool", "Long output, with per-residue plots", False,
+                  help="Adds DeepLoc2's -p output: one plot per sequence, "
+                       "showing which residues drove the call. Useful for a "
+                       "figure about a handful of proteins, slow and large "
+                       "for a whole proteome."),
         ),
     ),
     Step(
@@ -395,9 +403,20 @@ ALL = (
             Param("organism_type", "select", "Organism type", "g+",
                   options=(("g+", "Gram-positive bacteria"),
                            ("g-", "Gram-negative bacteria"),
-                           ("virus", "Virus"))),
+                           ("virus", "Virus")),
+                  help="Which of Vaxign-ML's models scores these proteins. "
+                       "It has to match where they came from: the wrong one "
+                       "does not fail, it returns protegenicity scores for "
+                       "the wrong organism class. Virus is a separate "
+                       "entry point in the tool, not a third setting of "
+                       "the bacterial one."),
             Param("threads", "slider", "Threads", 15,
-                  minimum=1, maximum=max(15, os.cpu_count() or 15), step=1),
+                  minimum=1, maximum=max(15, os.cpu_count() or 15), step=1,
+                  help="CPU threads for the numeric libraries Vaxign-ML "
+                       "uses (OMP_NUM_THREADS and friends). More helps up "
+                       "to the number of cores this machine has; past that "
+                       "the threads contend and it gets slower. The top of "
+                       "the range is this machine's core count."),
             Param("sudo_password", "text", "Sudo password", None, secret=True,
                   help="Only of use when Docker cannot be reached as your "
                        "own user. Adding yourself to the `docker` group "
@@ -434,7 +453,12 @@ ALL = (
                   minimum=0.1, maximum=1.0, step=0.05,
                   help="Higher is more specific."),
             Param("model", "select", "Model", 2,
-                  options=((2, "Hybrid (BLAST+ARPs)"), (1, "AAC (fast)"))),
+                  options=((2, "Hybrid (BLAST+ARPs)"), (1, "AAC (fast)")),
+                  help="Hybrid is AlgPred's own default: the composition "
+                       "model plus a BLAST search and a match against "
+                       "allergen-representative peptides. AAC is the "
+                       "composition model alone -- faster, and the one to "
+                       "use when the BLAST database is not installed."),
         ),
         tally=("Prediction", "Non-Allergen",
                "{n} of {total} peptides are non-allergenic.", "safe_count"),
@@ -453,7 +477,11 @@ ALL = (
                   minimum=0.0, maximum=1.0, step=0.05,
                   help="The score is proportional to toxic potential."),
             Param("model", "select", "Model", 1,
-                  options=((1, "AAC-based random forest"), (2, "Hybrid"))),
+                  options=((1, "AAC-based random forest"), (2, "Hybrid")),
+                  help="The random forest on amino-acid composition is "
+                       "ToxinPred's default and runs on the sequence alone. "
+                       "Hybrid adds a motif and similarity search on top, "
+                       "which catches a few more toxins and takes longer."),
         ),
         tally=("Prediction", "Non-Toxin",
                "{n} of {total} peptides are non-toxic.", "safe_count"),
@@ -470,13 +498,27 @@ ALL = (
         extra_files=(("Safe proteins", "inputs/safe_proteins.fasta"),),
         params=(
             Param("threshold", "slider", "Threshold", 0.6,
-                  minimum=0.0, maximum=1.0, step=0.05),
+                  minimum=0.0, maximum=1.0, step=0.05,
+                  help="A peptide scoring at or above this is called an "
+                       "IL-2 inducer. 0.6 is IL2Pred's own default. Raising "
+                       "it returns fewer and more confident calls; lowering "
+                       "it returns more of everything. It has not been "
+                       "recalibrated for this pipeline's peptides."),
             Param("job", "select", "Job type", 1,
                   options=((1, "IL-2 vs non-IL-2"),
                            (2, "IL-2 vs other cytokine"),
-                           (3, "IL-2 vs random"))),
+                           (3, "IL-2 vs random")),
+                  help="Which question the model was trained to answer, "
+                       "which is to say what it was trained against: "
+                       "peptides known not to induce IL-2, peptides that "
+                       "induce a different cytokine, or random sequence. "
+                       "The same peptide can come back differently from "
+                       "each, because each is a different comparison."),
             Param("model", "select", "Model", 1,
-                  options=((1, "ET"), (2, "Hybrid"))),
+                  options=((1, "ET"), (2, "Hybrid")),
+                  help="ET is the extra-trees classifier on sequence "
+                       "features and is the default. Hybrid adds a motif "
+                       "search on top of it."),
         ),
         tally=("Prediction", "il2 inducing",
                "{n} of {total} peptides induce IL-2.", "inducer_count"),
@@ -497,12 +539,24 @@ ALL = (
                      "like whole proteins rather than peptides"),
         params=(
             Param("threshold", "slider", "Threshold", 0.5,
-                  minimum=0.0, maximum=1.0, step=0.05),
+                  minimum=0.0, maximum=1.0, step=0.05,
+                  help="A peptide scoring at or above this is called an "
+                       "IL-4 inducer. 0.5 is IL4Pred's own default, and has "
+                       "not been recalibrated for this pipeline."),
             Param("host", "select", "Host", 1,
-                  options=((1, "Human"), (2, "Mouse"))),
+                  options=((1, "Human"), (2, "Mouse")),
+                  help="Which host's IL-4 response the model was trained "
+                       "on. Pick the species the vaccine is for -- a mouse "
+                       "model scoring human candidates answers a different "
+                       "question from the one being asked."),
             Param("job", "select", "Model", 1,
                   options=((1, "Main"), (2, "Alternate 1"),
-                           (3, "Alternate 2"))),
+                           (3, "Alternate 2")),
+                  help="Which of IL4Pred's trained models scores the "
+                       "peptides. Main is the tool's default; the "
+                       "alternates are the same question answered by a "
+                       "differently trained model, so a borderline peptide "
+                       "can flip between them."),
         ),
         # il4pred2.py writes "IL4-inducing" / "IL4 non-inducing".
         tally=("Prediction", "IL4-inducing",
@@ -521,11 +575,25 @@ ALL = (
         length_note="they are shorter than the scan window",
         params=(
             Param("job", "select", "Job type", 1,
-                  options=((1, "1: Predict"), (3, "3: Scan"))),
+                  options=((1, "1: Predict"), (3, "3: Scan")),
+                  help="Predict scores each sequence whole, which is what "
+                       "you want for peptides. Scan slides a window along "
+                       "each sequence and scores every position, which is "
+                       "what you want for whole proteins -- and it turns "
+                       "on the window-length slider, which then also "
+                       "becomes the minimum length anything must have to "
+                       "be scored at all."),
             Param("host", "select", "Host", 1,
-                  options=((1, "Human"), (2, "Mouse"))),
+                  options=((1, "Human"), (2, "Mouse")),
+                  help="Which host's interferon-gamma response the model "
+                       "was trained on. Pick the species the vaccine is "
+                       "for."),
             Param("threshold", "slider", "Threshold", 0.5,
-                  minimum=0.0, maximum=1.0, step=0.05),
+                  minimum=0.0, maximum=1.0, step=0.05,
+                  help="An epitope scoring at or above this is called an "
+                       "IFN-gamma inducer. 0.5 is IFNEpitope's own "
+                       "default, and has not been recalibrated for this "
+                       "pipeline."),
             Param("window", "slider", "Window length (scan mode)", 8,
                   minimum=8, maximum=20, step=1, shown_when=("job", (3,)),
                   help="Scan mode slides a window of this length along each "

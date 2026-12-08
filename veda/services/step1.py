@@ -260,6 +260,10 @@ def _run_fragpipe(source_file, project_dir, keywords, log_file, stop_file,
     total = frame["UniProtID"].nunique()
     _log(log_file, f"Fetching {total} sequences from UniProt.")
 
+    # How far the fetch has got, so the throttling hook below can report
+    # from inside a request, where the loop counter is not reachable.
+    done = {"count": 0}
+
     def on_each(count, speed_kbs, uid):
         """proteins.py's callback. Returning "cancel" ends the fetch.
 
@@ -269,14 +273,32 @@ def _run_fragpipe(source_file, project_dir, keywords, log_file, stop_file,
         """
         if cancel.stopped(stop_file):
             return "cancel"
+        done["count"] = count
         if progress_callback:
             progress_callback("running", count, total, 1,
                               {"current_id": uid,
                                "speed_kbs": round(float(speed_kbs), 2)})
         return None
 
+    def on_wait(uid, status, delay, attempt):
+        """UniProt is throttling and urllib3 is about to sleep.
+
+        The count does not move here, and that is the point: without this
+        the bar freezes mid-fetch for as long as the backoff lasts, which
+        is minutes at the top of the retry chain and reads as a hang. The
+        count stays honest; the detail says why it is not moving.
+        """
+        if progress_callback:
+            progress_callback("running", done["count"], total, 1,
+                              {"current_id": uid,
+                               "waiting_s": round(float(delay), 1),
+                               "waiting_attempt": attempt,
+                               "waiting_reason": (f"HTTP {status}" if status
+                                                  else "no response")})
+
     fetched, fetch_logs, was_cancelled, failed = proteins.fetch_sequences_batch(
-        frame, log_file_path=log_file, progress_callback=on_each)
+        frame, log_file_path=log_file, progress_callback=on_each,
+        wait_callback=on_wait)
     for message in fetch_logs:
         _log(log_file, _plain(message))
 

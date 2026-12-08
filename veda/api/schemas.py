@@ -233,7 +233,9 @@ class JobProgress(BaseModel):
         description="Live-only extras that do not fit status.txt's fixed "
                     "format, so they are not on disk and are absent for a "
                     "run this server did not start. Step 1 sends "
-                    "current_id and speed_kbs here.")
+                    "current_id and speed_kbs here, and while UniProt is "
+                    "throttling, waiting_s, waiting_attempt and "
+                    "waiting_reason instead of speed_kbs.")
 
 
 class JobState(BaseModel):

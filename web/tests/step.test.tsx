@@ -395,17 +395,49 @@ describe("while a step runs", () => {
   it("shows the accession in flight, which is what a stalled bar hides", () => {
     // "431 of 1,815" during a network stall looks exactly like a bar about
     // to move. The accession and the speed are what tell them apart.
+    //
+    // The key is current_id. This test used to say uniprot_id -- the same
+    // key the component read and neither of them what the server sends --
+    // so it passed for as long as the accession never once appeared on
+    // screen. tests/test_uniprot_fetch.py now checks the two sides against
+    // each other, which is the only place that can.
     const detail = stepDetail({ key: "upload", tool: "Upload & Filter" });
     const state = jobState({
       status: "running",
       progress: {
         phase: "running", completed: 431, total: 1815, parts: 1, pct: 23.7,
-        detail: { uniprot_id: "P0DQD2", speed_kbs: 12.5 },
+        detail: { current_id: "P0DQD2", speed_kbs: 12.5 },
       } as never,
     });
     show(<StepRunner detail={detail} state={state} onChanged={() => {}} />);
     expect(screen.getByText(/P0DQD2/)).toBeTruthy();
     expect(screen.getByText(/12\.5 kB\/s/)).toBeTruthy();
+  });
+
+  it("says the bar is waiting on a throttle rather than letting it look hung", () => {
+    // The reported case: 125 accessions, a 69-second pause on one of them,
+    // and a bar that could not be told apart from a crash. UniProt's 429 is
+    // retried inside one request, so the count genuinely cannot move --
+    // what was missing was anything saying so.
+    const detail = stepDetail({ key: "upload", tool: "Upload & Filter" });
+    const state = jobState({
+      status: "running",
+      progress: {
+        phase: "running", completed: 102, total: 125, parts: 1, pct: 81.6,
+        detail: {
+          current_id: "Q9H3P7", waiting_s: 64, waiting_attempt: 3,
+          waiting_reason: "HTTP 429",
+        },
+      } as never,
+    });
+    show(<StepRunner detail={detail} state={state} onChanged={() => {}} />);
+    expect(screen.getByText(/UniProt is throttling/)).toBeTruthy();
+    expect(screen.getByText(/HTTP 429/)).toBeTruthy();
+    expect(screen.getByText(/waiting 64s/)).toBeTruthy();
+    expect(screen.getByText(/attempt 3 of 5/)).toBeTruthy();
+    expect(screen.getByText(/Q9H3P7/)).toBeTruthy();
+    // The count is still the truth: 102 have been fetched, not 103.
+    expect(screen.getByText(/102 of 125/)).toBeTruthy();
   });
 
   it("says a run whose server died was marked stopped, not that it is going", () => {

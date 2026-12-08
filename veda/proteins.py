@@ -313,10 +313,72 @@ def load_and_filter_fragpipe(file_path, selected_keywords, log_file_path=None):
     
     return df, log, {"n_peptides": n_before, "n_proteins": n_after, "found_species_tags": found_species_tags}
 
-def fetch_sequences_batch(df, log_file_path=None, progress_callback=None):
+#: Where an accession's FASTA comes from. A module constant rather than an
+#: f-string in the loop so a test can point it at a local server and
+#: exercise the throttling path for real; the comment in the loop explains
+#: why it is rest.uniprot.org and not the legacy www.uniprot.org path.
+UNIPROT_FASTA_URL = "https://rest.uniprot.org/uniprotkb/{uid}.fasta"
+
+
+class _ReportingRetry(Retry):
+    """urllib3's Retry, with a hook so that waiting is not done in silence.
+
+    A 429 is handled *inside* one `session.get()`: urllib3 sleeps for the
+    backoff and tries again without ever returning, so the fetch loop below
+    cannot reach its progress callback and the counter sits on one accession
+    for as long as the throttling lasts. A real run stalled 69 seconds on a
+    single protein and then completed all 125 -- but from the progress bar
+    those 69 seconds were indistinguishable from a hang, and got reported as
+    one.
+
+    The hook fires on each retry, before the sleep, which is the only point
+    inside that window where anything can be said.
+
+    `new()` is overridden because urllib3 rebuilds the Retry for every
+    attempt out of its own known fields; without this the hook would survive
+    exactly one retry, which is the one case where it does not matter.
+    """
+
+    def __init__(self, *args, on_wait=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.on_wait = on_wait
+
+    def new(self, **kw):
+        kw.setdefault("on_wait", self.on_wait)
+        return super().new(**kw)
+
+    def increment(self, method=None, url=None, response=None, error=None,
+                  _pool=None, _stacktrace=None):
+        nxt = super().increment(method, url, response, error,
+                                _pool, _stacktrace)
+        if self.on_wait is not None:
+            # Nothing here may break the fetch: this is commentary on a
+            # retry, and a bug in it must not cost the retry itself.
+            try:
+                delay = nxt.get_backoff_time()
+                if response is not None:
+                    after = self.get_retry_after(response)
+                    if after:
+                        delay = after
+                self.on_wait(getattr(response, "status", None), delay,
+                             getattr(error, "__class__", type(None)).__name__)
+            except Exception:
+                pass
+        return nxt
+
+
+def fetch_sequences_batch(df, log_file_path=None, progress_callback=None,
+                          wait_callback=None):
     """
     Fetches missing sequences from UniProt for the dataframe.
-    Returns the dataframe, logs, a cancellation boolean, and a list of failed IDs.    """
+    Returns the dataframe, logs, a cancellation boolean, and a list of failed IDs.
+
+    `wait_callback(uid, status, delay, attempt)` is called when UniProt
+    throttles and urllib3 is about to sleep. It exists because that sleep
+    happens inside a single request and would otherwise freeze the progress
+    counter with no explanation. Optional: callers that do not pass one get
+    the previous behaviour exactly.
+    """
     if SeqIO is None:
         return df, [f"❌ Missing Dependency: 'biopython' failed to load. Error: {_bio_error}. Please run `pip install biopython`."], False, []
 
@@ -351,18 +413,40 @@ def fetch_sequences_batch(df, log_file_path=None, progress_callback=None):
     # The URL is rest.uniprot.org directly rather than the legacy
     # www.uniprot.org/uniprot/ path, which 302s to exactly this endpoint and
     # so doubled both the latency and the request count.
-    retry = Retry(total=5, backoff_factor=1.0,
-                  status_forcelist=(429, 500, 502, 503, 504),
-                  allowed_methods=frozenset(["GET"]),
-                  respect_retry_after_header=True, raise_on_status=False)
+    # Which accession the hook below is talking about. The retry happens
+    # deep inside requests, which knows the URL but not that this loop calls
+    # it an accession, so the loop leaves the name here for it.
+    current = {"uid": None, "attempt": 0}
+
+    def on_wait(status, delay, _error):
+        current["attempt"] += 1
+        reason = (f"HTTP {status}" if status else "no response")
+        message = (f"UniProt is throttling: {reason} for {current['uid']}. "
+                   f"Waiting {delay:.0f}s, attempt {current['attempt']} of 5.")
+        _log_to_file(log_file_path, message)
+        if wait_callback:
+            wait_callback(current["uid"], status, delay, current["attempt"])
+
+    retry = _ReportingRetry(total=5, backoff_factor=1.0,
+                            status_forcelist=(429, 500, 502, 503, 504),
+                            allowed_methods=frozenset(["GET"]),
+                            respect_retry_after_header=True,
+                            raise_on_status=False, on_wait=on_wait)
     with requests.Session() as s:
-        s.mount("https://", HTTPAdapter(max_retries=retry))
+        # Both schemes. The retry policy is about how UniProt behaves under
+        # load, not about TLS, and mounting it on https alone meant that
+        # pointing UNIPROT_FASTA_URL at anything else -- a mirror, a test
+        # server -- silently dropped the retries along with the scheme.
+        adapter = HTTPAdapter(max_retries=retry)
+        s.mount("https://", adapter)
+        s.mount("http://", adapter)
         for i, uid in enumerate(ids_to_fetch):
             fetched_count = i + 1
+            current["uid"], current["attempt"] = uid, 0
             _log_to_file(log_file_path, f"Fetching {uid}...")
             start_time = time.time()
             try:
-                r = s.get(f"https://rest.uniprot.org/uniprotkb/{uid}.fasta", timeout=30)
+                r = s.get(UNIPROT_FASTA_URL.format(uid=uid), timeout=30)
                 
                 # Measure time and size for speed calculation
                 end_time = time.time()
