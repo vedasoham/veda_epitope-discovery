@@ -165,10 +165,15 @@ export function ResourceMonitor({ path }: { path?: string }) {
     display: celsius(sample.cpu_temp_c),
   });
   if (sample.disk) {
+    // "293.8 GB / free of 983.1 GB" read as though 293.8 GB were the used
+    // figure, because the headline of every other tile is the quantity
+    // being consumed and the bar beside it fills with usage. Say which
+    // number is which instead of leaving the label to the reader.
     add({
       key: "disk", label: "Disk", value: sample.disk.percent,
-      display: bytes(sample.disk.free_bytes),
-      caption: `free of ${bytes(sample.disk.total_bytes)}`,
+      display: percent(sample.disk.percent),
+      caption: `${bytes(sample.disk.used_bytes)} used · `
+               + `${bytes(sample.disk.free_bytes)} free`,
     });
   }
   add({

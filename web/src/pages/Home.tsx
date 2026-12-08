@@ -105,10 +105,7 @@ export function Home({ onOpen }: { onOpen?: (project: ProjectSummary) => void })
       padding: `1rem var(--veda-gutter)`, display: "grid", gap: "1rem",
       maxWidth: "none", width: "100%",
     }}>
-      <Banner
-        title="VEDA"
-        subtitle="Vaccine Epitope Discovery &amp; Analysis"
-      />
+      <Banner />
 
       {error && (
         <div role="alert" style={{

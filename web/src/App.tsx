@@ -5,6 +5,7 @@ import { Home } from "./pages/Home";
 import { Step } from "./pages/Step";
 import { Icons } from "./components/Icon";
 import { ResourceMonitor } from "./components/ResourceMonitor";
+import { Banner } from "./components/Banner";
 import { Sidebar } from "./components/Sidebar";
 
 /**
@@ -144,6 +145,11 @@ function Workspace({
         flex: 1, minWidth: 0, padding: "1rem var(--veda-gutter)",
         display: "grid", gap: "1rem", alignContent: "start",
       }}>
+        {/* Here rather than inside pages/Step.tsx, because "on every page"
+            is a property of the shell. While each page rendered its own,
+            the project pages simply did not, and nothing could notice. */}
+        <Banner />
+
         <header style={{ display: "grid", gap: 2 }}>
           <h1 className="veda-page-title" style={{ margin: 0 }}>{project.name}</h1>
           <code className="veda-mono" style={{

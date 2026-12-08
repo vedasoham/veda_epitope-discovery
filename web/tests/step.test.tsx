@@ -32,6 +32,19 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+/**
+ * Pick the input file, as a user now has to.
+ *
+ * Nothing is selected when a step panel opens -- see the note on `input` in
+ * StepRunner. So every test that reaches the Run button has to choose first,
+ * exactly like the person does, which is also what makes these tests fail if
+ * the auto-selection ever comes back.
+ */
+async function chooseInput(name: string) {
+  await userEvent.selectOptions(
+    screen.getByLabelText("Select input peptides"), name);
+}
+
 // --- the gate ---------------------------------------------------------------
 
 describe("the gate", () => {
@@ -52,9 +65,11 @@ describe("the gate", () => {
     expect((button as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it("enables Run once the reason is gone", () => {
+  it("enables Run once the reason is gone and an input is chosen",
+     async () => {
     const detail = stepDetail();
     show(<StepRunner detail={detail} state={detail.state} onChanged={() => {}} />);
+    await chooseInput("peptide.fasta");
     const button = screen.getByRole("button", { name: /Run NetMHCpan/ });
     expect((button as HTMLButtonElement).disabled).toBe(false);
   });
@@ -69,6 +84,7 @@ describe("the gate", () => {
     });
     const detail = stepDetail();
     show(<StepRunner detail={detail} state={detail.state} onChanged={() => {}} />);
+    await chooseInput("peptide.fasta");
     await userEvent.click(screen.getByRole("button", { name: /Run NetMHCpan/ }));
     await waitFor(() => {
       expect(screen.getByText(
@@ -87,9 +103,68 @@ describe("the input", () => {
     });
     show(<StepRunner detail={detail} state={detail.state} onChanged={() => {}} />);
     const select = screen.getByLabelText("Select input peptides") as HTMLSelectElement;
+    // The empty first option is the placeholder, not a file.
     expect([...select.options].map((o) => o.value)).toEqual([
-      "inputs/SB_peptides.fasta", "peptide.fasta"]);
-    expect(select.value).toBe("inputs/SB_peptides.fasta");
+      "", "inputs/SB_peptides.fasta", "peptide.fasta"]);
+  });
+
+  it("chooses nothing, even when the server names a preference", () => {
+    // Several of these steps accept four different peptide sets, and running
+    // the wrong one does not look like an error: it is a table of plausible
+    // numbers about the wrong peptides. So the panel opens with no file
+    // selected and the server's preference is not applied behind the user.
+    const detail = stepDetail({
+      inputs: ["inputs/SB_peptides.fasta", "peptide.fasta"],
+      chosen_input: "inputs/SB_peptides.fasta",
+    });
+    show(<StepRunner detail={detail} state={detail.state} onChanged={() => {}} />);
+    const select = screen.getByLabelText("Select input peptides") as HTMLSelectElement;
+    expect(select.value).toBe("");
+  });
+
+  it("will not run until a file has been chosen", async () => {
+    const detail = stepDetail({
+      inputs: ["inputs/SB_peptides.fasta", "peptide.fasta"],
+      chosen_input: "inputs/SB_peptides.fasta",
+    });
+    show(<StepRunner detail={detail} state={detail.state} onChanged={() => {}} />);
+    const button = screen.getByRole("button", { name: /Run NetMHCpan/ });
+    expect((button as HTMLButtonElement).disabled).toBe(true);
+    expect(button.getAttribute("title")).toBe("Choose an input file first.");
+
+    await chooseInput("peptide.fasta");
+    expect((button as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("sends the file that was chosen, not the one the server preferred",
+     async () => {
+    const { calls } = routes({
+      "POST /api/projects/p1/steps/netmhcpan/run": () => jobState(),
+    });
+    const detail = stepDetail({
+      inputs: ["inputs/SB_peptides.fasta", "peptide.fasta"],
+      chosen_input: "inputs/SB_peptides.fasta",
+    });
+    show(<StepRunner detail={detail} state={detail.state} onChanged={() => {}} />);
+    await chooseInput("peptide.fasta");
+    await userEvent.click(screen.getByRole("button", { name: /Run NetMHCpan/ }));
+    await waitFor(() => expect(calls.length).toBe(1));
+    expect(calls[0].body.input).toBe("peptide.fasta");
+  });
+
+  it("still runs a step that has no input to choose", async () => {
+    // Step 1 is handed an upload; gating it on a selection it cannot make
+    // would be a button that never enables.
+    const { calls } = routes({
+      "POST /api/projects/p1/steps/netmhcpan/run": () => jobState(),
+    });
+    const detail = stepDetail({ inputs: [], chosen_input: "" });
+    show(<StepRunner detail={detail} state={detail.state} onChanged={() => {}} />);
+    const button = screen.getByRole("button", { name: /Run NetMHCpan/ });
+    expect((button as HTMLButtonElement).disabled).toBe(false);
+    await userEvent.click(button);
+    await waitFor(() => expect(calls.length).toBe(1));
+    expect(calls[0].body.input).toBeNull();
   });
 
   it("sends back a name from that list, never a path it built", async () => {
@@ -98,6 +173,7 @@ describe("the input", () => {
     });
     const detail = stepDetail({ inputs: ["peptide.fasta"] });
     show(<StepRunner detail={detail} state={detail.state} onChanged={() => {}} />);
+    await chooseInput("peptide.fasta");
     await userEvent.click(screen.getByRole("button", { name: /Run NetMHCpan/ }));
     await waitFor(() => expect(calls.length).toBe(1));
     expect(calls[0].body.input).toBe("peptide.fasta");
@@ -151,6 +227,11 @@ describe("the input", () => {
       })],
     });
     show(<StepRunner detail={detail} state={detail.state} onChanged={() => {}} />);
+    // The badge follows the chosen input, so there has to be one. Nothing is
+    // selected until the user selects it.
+    await userEvent.selectOptions(
+      screen.getByLabelText("Select input peptides"),
+      "inputs/safe_peptides.fasta");
     expect(await screen.findByText("20")).toBeTruthy();
 
     fireEvent.change(screen.getByRole("slider"), { target: { value: "15" } });
@@ -221,6 +302,7 @@ describe("the parameters", () => {
     // the value on the DOM node and ignores a change it did not see set.
     fireEvent.change(screen.getByLabelText("Number of clusters"),
                      { target: { value: "3" } });
+    await chooseInput("peptide.fasta");
     await userEvent.click(screen.getByRole("button", { name: /Run GibbsCluster/ }));
     await waitFor(() => expect(calls.length).toBe(1));
     expect(calls[0].body.params.clusters).toBe(3);
@@ -252,6 +334,7 @@ describe("the parameters", () => {
       "IL-2 vs non-IL-2", "IL-2 vs other cytokine", "IL-2 vs random"]);
 
     fireEvent.change(select, { target: { value: "3" } });
+    await chooseInput("peptide.fasta");
     await userEvent.click(screen.getByRole("button", { name: /Run IL2Pred/ }));
     await waitFor(() => expect(calls.length).toBe(1));
     expect(calls[0].body.params.job).toBe(3);
@@ -288,6 +371,7 @@ describe("the parameters", () => {
     const slider = screen.getByLabelText("Window length (scan mode)");
     fireEvent.change(slider, { target: { value: "15" } });
 
+    await chooseInput("peptide.fasta");
     await userEvent.click(screen.getByRole("button", { name: /Run IFNEpitope/ }));
     await waitFor(() => expect(calls.length).toBe(1));
     expect(calls[0].body.params).toEqual({ job: 3, window: 15 });

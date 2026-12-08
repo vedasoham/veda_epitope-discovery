@@ -13,14 +13,44 @@
  * Streamlit version let them fill, which cropped the wordmarks.
  */
 
+/**
+ * The product's own marks, and the reason they are defaults rather than
+ * required props: the first version took them as props, both call sites
+ * omitted them, and the banner shipped with no institute crest and no lab
+ * badges at all. Forgetting is the likely case, so forgetting is what the
+ * defaults have to cover. Pass the props to override -- a screenshot of
+ * another deployment, say -- not to get the ordinary thing.
+ *
+ * Served from web/public, downscaled to 256px on the long edge: the banner
+ * draws them at 108px at the very most, and web/dist is tracked, so the
+ * crest at its original 920x984 would land in the repository twice at
+ * nearly a megabyte each time.
+ */
+const INSTITUTE_LOGO = "/logo.png";
+const LAB_LOGOS = [
+  { src: "/iel.png", alt: "Immuno Engineering Lab" },
+  { src: "/cxbl.png", alt: "CxBL" },
+];
+
+/** One wordmark, so the home page and the step pages cannot drift apart. */
+const TITLE = "VEDA";
+const SUBTITLE = "Vaccine Epitope Discovery & Analysis";
+
 interface Props {
-  title: string;
+  title?: string;
   subtitle?: string;
   instituteLogo?: string;
+  instituteAlt?: string;
   labLogos?: { src: string; alt: string }[];
 }
 
-export function Banner({ title, subtitle, instituteLogo, labLogos = [] }: Props) {
+export function Banner({
+  title = TITLE,
+  subtitle = SUBTITLE,
+  instituteLogo = INSTITUTE_LOGO,
+  instituteAlt = "Gujarat Biotechnology University",
+  labLogos = LAB_LOGOS,
+}: Props = {}) {
   return (
     <header
       style={{
@@ -39,7 +69,7 @@ export function Banner({ title, subtitle, instituteLogo, labLogos = [] }: Props)
       {instituteLogo && (
         <img
           src={instituteLogo}
-          alt=""
+          alt={instituteAlt}
           style={{
             width: "var(--veda-logo-institute)",
             height: "var(--veda-logo-institute)",

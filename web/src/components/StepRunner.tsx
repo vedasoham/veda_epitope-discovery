@@ -61,12 +61,23 @@ export function StepRunner({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Derived, not stored: before any step has produced an input there is
-  // nothing to pick, and the server's preferred input appears only once an
-  // earlier step has run. Deriving means the select shows it the moment it
-  // exists, without an effect that could also overwrite a real choice.
-  const input = chosen || detail.chosen_input || detail.inputs[0] || "";
+  // Nothing is chosen until somebody chooses it. This used to fall back to
+  // `detail.chosen_input` and then to the first file in the list, so a step
+  // opened with a file already selected and Run ready -- and which file that
+  // was depended on what earlier steps happened to have written. Several of
+  // these steps accept four different peptide sets, and running the wrong
+  // one is not visible in the output: it is a table of plausible numbers
+  // about the wrong peptides.
+  //
+  // The server still has its own fallback, because the API has callers that
+  // are not this panel. The panel just never relies on it: see the gate on
+  // the Run button below, which is what makes the choice deliberate.
+  const input = chosen;
   const setInput = setChosen;
+
+  // A step that takes no input file at all -- step 1 uploads one -- has
+  // nothing to choose, so it must not be gated on choosing.
+  const needsInput = detail.inputs.length > 0 && !input;
 
   const status = state?.status ?? detail.state.status;
   const running = RUNNING.has(status);
@@ -76,6 +87,13 @@ export function StepRunner({
   // after a parameter change it is stale until the next poll -- which is
   // why the server refuses as well, rather than trusting this.
   const gate = state?.gate_reason ?? detail.state.gate_reason;
+
+  // The server's reason, or ours. Ours is the unchosen input: the panel
+  // refuses to run rather than quietly letting the server's fallback decide
+  // which peptide set this was. One string, so the button has one disabled
+  // state and one tooltip explaining it.
+  const blocked = gate
+    ?? (needsInput ? "Choose an input file first." : null);
 
   const pct = state?.progress.pct ?? null;
   const detailBits = useMemo(() => {
@@ -166,6 +184,7 @@ export function StepRunner({
               borderRadius: "var(--veda-radius-row)",
             }}
           >
+            <option value="">Select a file…</option>
             {detail.inputs.map((name) => (
               <option key={name} value={name}>{name}</option>
             ))}
@@ -281,18 +300,18 @@ export function StepRunner({
             type="button"
             className="veda-focus"
             onClick={() => void run()}
-            disabled={busy || Boolean(gate)}
-            title={gate ?? undefined}
+            disabled={busy || Boolean(blocked)}
+            title={blocked ?? undefined}
             style={{
               font: "inherit", fontSize: "0.82rem",
-              cursor: gate ? "not-allowed" : "pointer",
+              cursor: blocked ? "not-allowed" : "pointer",
               padding: "0.4rem 0.9rem", display: "inline-flex",
               alignItems: "center", gap: 6, color: "var(--veda-ink)",
-              background: gate ? "var(--veda-idle-bg)" : "var(--veda-grad-primary)",
-              border: gate ? "1px solid var(--veda-idle-line)" : "none",
-              boxShadow: gate ? "none" : "var(--veda-shadow-primary)",
+              background: blocked ? "var(--veda-idle-bg)" : "var(--veda-grad-primary)",
+              border: blocked ? "1px solid var(--veda-idle-line)" : "none",
+              boxShadow: blocked ? "none" : "var(--veda-shadow-primary)",
               borderRadius: "var(--veda-radius-button)",
-              opacity: gate ? 0.6 : 1,
+              opacity: blocked ? 0.6 : 1,
             }}
           >
             <Icons.run size={14} /> Run {detail.tool}

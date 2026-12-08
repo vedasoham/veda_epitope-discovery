@@ -100,3 +100,30 @@ describe("the resource monitor", () => {
     expect(screen.getByText("CPU")).toBeTruthy();
   });
 });
+
+// --- the disk tile ----------------------------------------------------------
+
+describe("the disk tile", () => {
+  it("says which number is used and which is free", async () => {
+    // It read "293.8 GB / free of 983.1 GB", where the headline is the free
+    // figure but every other tile's headline is the quantity consumed, and
+    // the bar beside it fills with usage. Both numbers are now labelled.
+    await show("/data");
+    await deliver(sample({
+      disk: {
+        path: "/data",
+        total_bytes: 983_100_000_000,
+        used_bytes: 689_300_000_000,
+        free_bytes: 293_800_000_000,
+        percent: 70.1,
+      },
+    }));
+
+    expect(screen.getByText("Disk")).toBeTruthy();
+    const caption = screen.getByText(/used/);
+    expect(caption.textContent).toContain("used");
+    expect(caption.textContent).toContain("free");
+    // And never the old phrasing, which named only one of the two.
+    expect(screen.queryByText(/^free of /)).toBeNull();
+  });
+});
