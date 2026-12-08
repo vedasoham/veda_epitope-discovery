@@ -37,6 +37,7 @@ import type { CollectResult, ResultsSummary, ToolResultRow }
 import { Icons } from "./Icon";
 import { Tooltip } from "./Tooltip";
 
+import { HELP } from "../lib/help";
 const WHY = "Each step writes its output under its own conventions and no "
   + "two agree: DeepLoc writes results.csv, DeepTMHMM result.json, "
   + "Vaxign-ML <input>.result.tsv, the Raghava tools nest one directory "
@@ -78,7 +79,12 @@ const cell: React.CSSProperties = {
 
 function Row({ row, base }: { row: ToolResultRow; base: string }) {
   return (
-    <tr style={{ opacity: row.found ? 1 : 0.55 }}>
+    <Tooltip content={row.found
+      ? `${row.tool} — its result is on disk. ${HELP.collect.row}`
+      : `${row.tool} has produced nothing yet. ${HELP.collect.row}`}>
+    <tr tabIndex={0} style={{
+      opacity: row.found ? 1 : 0.55, cursor: "help",
+    }}>
       <td style={{ ...cell, width: "2.2rem" }} className="veda-nums">
         {row.step}
       </td>
@@ -130,6 +136,7 @@ function Row({ row, base }: { row: ToolResultRow; base: string }) {
         )}
       </td>
     </tr>
+    </Tooltip>
   );
 }
 
@@ -241,6 +248,7 @@ export function ResultsPanel({ projectId }: { projectId: string }) {
 
           <div style={{ display: "flex", gap: 10, alignItems: "center",
                         flexWrap: "wrap" }}>
+            <Tooltip content={HELP.collect.collect}>
             <button
               type="button" className="veda-focus"
               onClick={() => void collect()}
@@ -257,6 +265,7 @@ export function ResultsPanel({ projectId }: { projectId: string }) {
               <Icons.save size={14} />
               {busy ? "Collecting…" : "Collect results"}
             </button>
+            </Tooltip>
 
             <Tooltip content={WHY} side="right">
               <span
@@ -271,20 +280,24 @@ export function ResultsPanel({ projectId }: { projectId: string }) {
             </Tooltip>
 
             {disk?.workbook && (
-              <DownloadLink
-                href={fileUrl(`${base}/files/${disk.workbook}`)}
-                name={disk.workbook}
-              >
-                Workbook — one sheet per tool
-              </DownloadLink>
+              <Tooltip content={`${disk.workbook} — ${HELP.collect.workbook}`}>
+                <DownloadLink
+                  href={fileUrl(`${base}/files/${disk.workbook}`)}
+                  name={disk.workbook}
+                >
+                  Workbook — one sheet per tool
+                </DownloadLink>
+              </Tooltip>
             )}
             {disk?.archive && (
-              <DownloadLink
-                href={fileUrl(`${base}/files/${disk.archive}`)}
-                name={disk.archive}
-              >
-                Zip of CSVs
-              </DownloadLink>
+              <Tooltip content={`${disk.archive} — ${HELP.collect.archive}`}>
+                <DownloadLink
+                  href={fileUrl(`${base}/files/${disk.archive}`)}
+                  name={disk.archive}
+                >
+                  Zip of CSVs
+                </DownloadLink>
+              </Tooltip>
             )}
           </div>
 

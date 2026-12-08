@@ -7,6 +7,7 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HELP } from "../src/lib/help";
 import { HelpDot, Tooltip, TooltipProvider } from "../src/components/Tooltip";
+import { ParamField } from "../src/components/ParamField";
 import { ResourceMonitor } from "../src/components/ResourceMonitor";
 import { THRESHOLDS } from "../src/lib/thresholds";
 import { FakeSocket } from "./setup";
@@ -109,6 +110,114 @@ describe("hover help", () => {
     expect(screen.getAllByText(
       `Amber from ${THRESHOLDS.disk.warn}%, red from ${THRESHOLDS.disk.hot}%.`,
     )).not.toHaveLength(0);
+  });
+
+  it("uses a real tooltip rather than a native title", () => {
+    // A title attribute waits for a browser-decided delay, cannot be
+    // reached from the keyboard at all, and holds one line. Everything
+    // here is a rule somebody needs while filling a form in, so none of it
+    // may live in a title.
+    //
+    // Two exceptions, both the same: a disabled button receives no pointer
+    // events in some browsers, so its tooltip may never open -- and on a
+    // disabled button the title IS the refusal, which is the single most
+    // important thing on the panel. They keep both.
+    const allowed = new Set(["StepRunner.tsx", "SafetyCard.tsx"]);
+    const offenders: string[] = [];
+    const walk = (dir: string) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) { walk(full); continue; }
+        if (!entry.name.endsWith(".tsx")) continue;
+        if (allowed.has(entry.name)) continue;
+        const text = fs.readFileSync(full, "utf8");
+        for (const hit of text.matchAll(/\btitle=/g)) {
+          // Which element does this belong to? Walk back to the nearest
+          // opening tag. A capitalised one is a component of ours taking a
+          // `title` prop -- Card, Group and Notice all draw it as a visible
+          // heading, which is a title in the ordinary sense. A lowercase
+          // one is an HTML element, and there `title` is the browser
+          // tooltip this whole file exists to replace.
+          const before = text.slice(0, hit.index);
+          const tag = /<([A-Za-z][\w.]*)[^<]*$/.exec(before)?.[1];
+          if (tag && /^[a-z]/.test(tag)) {
+            const line = text.slice(0, hit.index).split("\n").length;
+            offenders.push(`${entry.name}:${line} <${tag} title=`);
+          }
+        }
+      }
+    };
+    walk(SRC);
+    expect(offenders).toEqual([]);
+  });
+
+  it("keeps the help out of every control's accessible name", async () => {
+    // The dot carries its sentence as an aria-label, so a dot inside a
+    // <label> makes the control's name be the label plus the paragraph.
+    // That happened, and seven tests looking fields up by their label
+    // stopped finding them -- which is exactly what a screen reader would
+    // have stopped finding.
+    render(
+      <TooltipProvider>
+        <ParamField
+          spec={{
+            name: "threshold", kind: "slider", label: "Threshold",
+            default: 0.5, minimum: 0, maximum: 1, step: 0.05, options: [],
+            help: "Higher is more specific.", secret: false,
+            shown_when: null,
+          }}
+          value={0.5}
+          onChange={() => {}}
+        />
+      </TooltipProvider>,
+    );
+    expect(screen.getByLabelText("Threshold")).toBeTruthy();
+  });
+
+  it("says what a parameter accepts, from the server's own numbers", () => {
+    // Not a sentence typed beside the control: the range is already data,
+    // and Param.coerce is what enforces it.
+    render(
+      <TooltipProvider>
+        <ParamField
+          spec={{
+            name: "threshold", kind: "slider", label: "Threshold",
+            default: 0.5, minimum: 0, maximum: 1, step: 0.05, options: [],
+            help: "Higher is more specific.", secret: false,
+            shown_when: null,
+          }}
+          value={0.5}
+          onChange={() => {}}
+        />
+      </TooltipProvider>,
+    );
+    const dot = screen.getByRole("button");
+    expect(dot.getAttribute("aria-label")).toContain("Higher is more specific.");
+    expect(dot.getAttribute("aria-label")).toContain("Accepts 0 to 1");
+    expect(dot.getAttribute("aria-label")).toContain("in steps of 0.05");
+    // Clamped, not refused -- the two halves of coerce behave differently
+    // and the difference is the useful part.
+    expect(dot.getAttribute("aria-label")).toContain("nearest end");
+  });
+
+  it("says a select refuses anything off its list", () => {
+    render(
+      <TooltipProvider>
+        <ParamField
+          spec={{
+            name: "host", kind: "select", label: "Host", default: 1,
+            minimum: null, maximum: null, step: null,
+            options: [{ value: 1, label: "Human" }, { value: 2, label: "Mouse" }],
+            help: "", secret: false, shown_when: null,
+          }}
+          value={1}
+          onChange={() => {}}
+        />
+      </TooltipProvider>,
+    );
+    const dot = screen.getByRole("button");
+    expect(dot.getAttribute("aria-label"))
+      .toContain("One of: Human, Mouse. Anything else is refused");
   });
 
   it("has no entry that nothing uses", () => {

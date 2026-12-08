@@ -45,15 +45,21 @@ import { FigureCustomizer } from "./FigureCustomizer";
 import { FigurePlot } from "./FigurePlot";
 import { Icons } from "./Icon";
 
+import { HELP } from "../lib/help";
+import { Tooltip } from "./Tooltip";
 const FORMATS: FigureFormat[] = ["png", "svg", "html"];
 
-function ToolbarButton({ active, onClick, title, children }: {
-  active?: boolean; onClick: () => void; title?: string;
+function ToolbarButton({ active, onClick, help, children }: {
+  active?: boolean; onClick: () => void; help?: string;
   children: React.ReactNode;
 }) {
   return (
+    // The tooltip replaces what was a native title on every one of these.
+    // A title waits for a browser-decided delay, cannot be reached from the
+    // keyboard, and holds one line -- and these buttons overwrite files.
+    <Tooltip content={help}>
     <button
-      type="button" className="veda-focus" onClick={onClick} title={title}
+      type="button" className="veda-focus" onClick={onClick}
       aria-pressed={active}
       style={{
         font: "inherit", fontSize: "0.76rem", cursor: "pointer",
@@ -68,6 +74,7 @@ function ToolbarButton({ active, onClick, title, children }: {
     >
       {children}
     </button>
+    </Tooltip>
   );
 }
 
@@ -104,11 +111,13 @@ function Tile({
           overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
         }}>{options.title}</h3>
         {!panel.has_data && (
-          <span className="veda-pill" style={{
-            fontSize: "0.68rem", background: "var(--veda-idle-bg)",
-            color: "var(--veda-idle-fg)",
-            border: "1px solid var(--veda-idle-line)",
-          }}>not run</span>
+          <Tooltip content={HELP.figures.notRun}>
+            <span className="veda-pill" tabIndex={0} style={{
+              fontSize: "0.68rem", background: "var(--veda-idle-bg)",
+              color: "var(--veda-idle-fg)", cursor: "help",
+              border: "1px solid var(--veda-idle-line)",
+            }}>not run</span>
+          </Tooltip>
         )}
       </header>
 
@@ -129,7 +138,7 @@ function Tile({
         display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap",
       }}>
         <ToolbarButton onClick={onCustomize}
-                       title="Title, colours, size, labels">
+                       help={HELP.figures.customize}>
           <Icons.palette size={13} /> Customize
         </ToolbarButton>
         {panel.has_data && FORMATS.map((format) => {
@@ -140,19 +149,25 @@ function Tile({
               <ToolbarButton
                 onClick={() => onSave(format)}
                 active={on_disk}
-                title={on_disk ? `${name} is in the project's figures/ folder`
-                               : `Write ${name} into figures/`}
+                help={on_disk
+                  ? `${name} — ${HELP.figures.saved}`
+                  : `Write ${name}. ${HELP.figures.save}`}
               >
                 {busy ? "…" : format.toUpperCase()}
                 {on_disk && <Icons.check size={12} />}
               </ToolbarButton>
               {on_disk && (
+                <Tooltip content={`${name} — ${HELP.figures.download}`}>
                 <a
                   className="veda-focus"
                   href={fileUrl(
                     `/projects/${projectId}/figures/files/${name}`)}
                   download={name}
-                  title={`Download ${name}`}
+                  // An icon-only link needs a name of its own. This was a
+                  // native title, which is not one: a title is a tooltip,
+                  // and a link whose only content is an svg has no
+                  // accessible name without this.
+                  aria-label={`Download ${name}`}
                   style={{
                     display: "inline-flex", alignItems: "center",
                     padding: "0 0.25rem", color: "var(--veda-teal)",
@@ -160,6 +175,7 @@ function Tile({
                 >
                   <Icons.download size={13} />
                 </a>
+                </Tooltip>
               )}
             </span>
           );
@@ -309,16 +325,16 @@ export function FiguresPanel({ projectId }: { projectId: string }) {
         display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap",
       }}>
         <ToolbarButton active={columns === 2} onClick={() => setColumns(2)}
-                       title="Two figures side by side">
+                       help={`Two figures side by side. ${HELP.figures.layout}`}>
           <Icons.columns size={13} /> 2-Col
         </ToolbarButton>
         <ToolbarButton active={columns === 1} onClick={() => setColumns(1)}
-                       title="One figure at full width">
+                       help={`One figure at full width. ${HELP.figures.layout}`}>
           <Icons.single size={13} /> 1-Col
         </ToolbarButton>
         <ToolbarButton active={hideUnrun}
                        onClick={() => setHideUnrun((v) => !v)}
-                       title="Hide the figures whose tool has not run">
+                       help={HELP.figures.hideUnrun}>
           Hide unrun
         </ToolbarButton>
 
@@ -327,23 +343,25 @@ export function FiguresPanel({ projectId }: { projectId: string }) {
 
         {FORMATS.map((format) => (
           <ToolbarButton key={format} onClick={() => void saveAll(format)}
-                         title={`Write all ${withData} drawn figures into `
-                                + "the project's figures/ folder"}>
+                         help={`Write all ${withData} drawn figures. `
+                                + HELP.figures.saveAll}>
             <Icons.save size={13} /> Save all {format.toUpperCase()}
           </ToolbarButton>
         ))}
 
         <ToolbarButton onClick={() => { void load(true); void loadSaved(); }}
-                       title="Re-read the pipeline's results from disk">
+                       help={HELP.figures.refresh}>
           Refresh
         </ToolbarButton>
 
-        <span style={{
+        <Tooltip content={HELP.figures.coverage}>
+        <span tabIndex={0} style={{
           marginLeft: "auto", fontSize: "0.74rem",
-          color: "var(--veda-muted)",
+          color: "var(--veda-muted)", cursor: "help",
         }}>
           {withData} of {bundle.figures.length} have data
         </span>
+        </Tooltip>
       </div>
 
       {progress && (

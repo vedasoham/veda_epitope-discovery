@@ -195,6 +195,110 @@ export const HELP = {
       + "not an order — skipping tools is normal.",
   },
 
+  // --- the collected results page -----------------------------------------
+  collect: {
+    row:
+      "One tool, and whether its main result file is in the project "
+      + "folder. A greyed row means that tool has not produced output — "
+      + "it is not an error, and skipping tools is normal.",
+    collect:
+      "Copies each tool's main result into one folder under one naming "
+      + "scheme, and writes a workbook with a sheet per tool and a zip of "
+      + "the CSVs. It reads what is already on disk and runs no tool.",
+    workbook:
+      "One spreadsheet, one sheet per tool, as collected. Downloaded "
+      + "from the project folder, so collect first if a tool has run "
+      + "since.",
+    archive:
+      "Every collected CSV in one zip, for sending on or archiving.",
+  },
+
+  // --- the figure customizer ----------------------------------------------
+  customize: {
+    labels:
+      "The words on the figure. Left empty, each falls back to what the "
+      + "pipeline named it.",
+    title: "The heading drawn above the figure.",
+    xTitle: "The label under the horizontal axis.",
+    yTitle: "The label beside the vertical axis.",
+    labelPosition:
+      "Where the value for each bar is written, or whether it is written "
+      + "at all.",
+    colour:
+      "The palette, and any colour set by hand. A hand-set colour "
+      + "overrides the palette for that category only.",
+    palette:
+      "Changing the palette clears every colour set by hand — otherwise "
+      + "the figure would not change and this control would look broken.",
+    swatch:
+      "Sets this category's colour, overriding the palette for it alone.",
+    resetColours:
+      "Drops the hand-set colours and goes back to the palette.",
+    type:
+      "Text size and how wide the bars are drawn.",
+    fontSize: "Point size of every label on the figure. Accepts 8 to 28.",
+    barWidth:
+      "How much of each slot a bar fills. Accepts 0.1 to 1 — at 1 the "
+      + "bars touch.",
+    maxBars:
+      "Draws only the first so many bars, largest first. Shown only when "
+      + "there are more than twelve to draw.",
+    axes:
+      "Grid lines and the legend. The broken axis is the one with a "
+      + "condition attached.",
+    brokenY:
+      "Splits the vertical axis where one bar dwarfs the rest, so the "
+      + "small ones stay readable. Ignored unless the spread is over 500 "
+      + "— below that the split would mislead rather than help.",
+    size:
+      "The figure's drawn size. Exports are this size scaled to the "
+      + "project's DPI, which is why the pixel figure below is larger.",
+    width: "Drawn width. Accepts 400 to 1600, in steps of 20.",
+    height: "Drawn height. Accepts 300 to 1200, in steps of 20.",
+    reset:
+      "Puts this figure back to how the pipeline drew it. Only this "
+      + "figure — the others keep their settings.",
+    close: "Closes the panel. Changes are already applied.",
+  },
+
+  // --- the figures page ----------------------------------------------------
+  figures: {
+    customize:
+      "Title, axis labels, colours, chart type and size for this figure. "
+      + "Changes are kept with the project, so a figure redrawn after "
+      + "another run comes back the way you left it.",
+    save:
+      "Writes this figure into the project's figures/ folder at the size "
+      + "set in Customize. PNG for a document, SVG to edit in "
+      + "Illustrator or Inkscape, HTML to keep it interactive.",
+    saved:
+      "Already written into figures/. Pressing it again overwrites that "
+      + "file with the figure as it is drawn now.",
+    download:
+      "Downloads the file that is in figures/, not the figure on screen. "
+      + "Save first if it has been changed since.",
+    notRun:
+      "The step this figure draws from has produced nothing in the "
+      + "project folder, so there is no data to plot. Nothing is wrong "
+      + "with the figure — run that step.",
+    layout:
+      "How many figures to a row. One column is the size most of these "
+      + "are meant to be read at.",
+    hideUnrun:
+      "Hides the figures whose step has not run. Nothing is deleted and "
+      + "they come back when it has.",
+    saveAll:
+      "Writes every figure that has data into figures/ in one go, each "
+      + "at its own size.",
+    refresh:
+      "Re-reads the pipeline's output from disk. Use it after a step has "
+      + "finished in another tab — the figures are drawn from files, and "
+      + "this page does not watch them.",
+    coverage:
+      "How many of the figures have data behind them. The rest are "
+      + "waiting on a step that has not run.",
+  },
+
   // --- the binding-prediction table ---------------------------------------
   table: {
     level:
@@ -308,6 +412,9 @@ export const HELP = {
       "The least number of alleles a peptide must bind. Accepts 1 to 12. "
       + "With a preview counted, the figures beside it are what each "
       + "level would keep at this setting.",
+    ladder:
+      "What each setting of the slider would keep, so the cost of being "
+      + "stricter is visible before choosing. Counted by Preview.",
     preview:
       "Counts what the current rules would keep and writes nothing. It is "
       + "the first button because the answer to \u201chow many peptides is "

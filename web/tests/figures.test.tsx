@@ -245,8 +245,10 @@ describe("saving a figure", () => {
     });
     render(<FiguresPanel projectId="p1" />);
 
-    const link = await screen.findByTitle(
-      /Download fig1_peptide_statistics_600dpi\.png/);
+    // By its accessible name, not its title. The title was a tooltip and
+    // nothing else, so an icon-only link had no name at all.
+    const link = await screen.findByRole("link", {
+      name: /Download fig1_peptide_statistics_600dpi\.png/ });
     // An anchor, not a fetch: the browser streams a FileResponse to disk
     // rather than buffering a 600-DPI PNG in the tab.
     expect(link.getAttribute("href")).toBe(

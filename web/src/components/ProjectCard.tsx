@@ -88,9 +88,11 @@ export function ProjectCard({ project, onOpen, onLocate }: Props) {
           </span>
         </Tooltip>
         <div style={{ flex: 1, minWidth: 0 }}>
+          <Tooltip content={project.name}>
           <h3
-            title={project.name}
+            tabIndex={0}
             style={{
+              cursor: "help",
               margin: 0, fontSize: "0.98rem", fontWeight: 700,
               color: "var(--veda-ink)", overflow: "hidden",
               textOverflow: "ellipsis", whiteSpace: "nowrap",
@@ -98,6 +100,7 @@ export function ProjectCard({ project, onOpen, onLocate }: Props) {
           >
             {project.name}
           </h3>
+          </Tooltip>
           <Tooltip content={project.directory}>
             <code
               className="veda-mono"

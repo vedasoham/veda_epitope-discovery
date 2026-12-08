@@ -26,12 +26,16 @@
  * either away would make the other useless.
  */
 
+import { useId } from "react";
+
 import * as Dialog from "@radix-ui/react-dialog";
 
 import { colorsFor, exportPixels, rowsFor } from "../lib/plotspec";
 import type { FigureExport, FigureOptions, FigurePanel } from "../lib/types";
 import { Icons } from "./Icon";
 
+import { HELP } from "../lib/help";
+import { HelpDot, Tooltip } from "./Tooltip";
 const LABEL_POSITIONS: FigureOptions["label_position"][] =
   ["inside", "outside", "none"];
 
@@ -54,63 +58,89 @@ const input: React.CSSProperties = {
   borderRadius: "var(--veda-radius-row)", width: "100%",
 };
 
-function Text({ label, value, onChange }: {
-  label: string; value: string; onChange: (v: string) => void;
+/**
+ * A labelled field.
+ *
+ * The help dot sits beside a <label htmlFor>, never inside one: it carries
+ * its sentence as an aria-label, and anything inside a <label> joins the
+ * control's accessible name. Wrapping would make this field's name be
+ * "Title" followed by the whole explanation.
+ */
+function Text({ label, help, value, onChange }: {
+  label: string; help?: string; value: string;
+  onChange: (v: string) => void;
 }) {
+  const id = useId();
   return (
-    <label style={row}>
-      <span>{label}</span>
-      <input style={input} value={value}
+    <div style={row}>
+      <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+        <label htmlFor={id}>{label}</label>
+        {help && <HelpDot content={help} />}
+      </span>
+      <input id={id} style={input} value={value}
              onChange={(e) => onChange(e.target.value)} />
-    </label>
+    </div>
   );
 }
 
-function Num({ label, value, min, max, step = 1, onChange }: {
-  label: string; value: number; min: number; max: number; step?: number;
-  onChange: (v: number) => void;
+function Num({ label, help, value, min, max, step = 1, onChange }: {
+  label: string; help?: string; value: number; min: number; max: number;
+  step?: number; onChange: (v: number) => void;
 }) {
+  const id = useId();
   return (
-    <label style={row}>
-      <span>
-        {label}{" "}
+    <div style={row}>
+      <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+        <label htmlFor={id}>{label}</label>
         <span className="veda-nums" style={{ color: "var(--veda-text)" }}>
           {value}
         </span>
+        {help && <HelpDot content={help} />}
       </span>
       <input
+        id={id}
         type="range" min={min} max={max} step={step} value={value}
         onChange={(e) => onChange(Number(e.target.value))}
         style={{ width: "100%" }}
+        aria-label={label}
       />
-    </label>
+    </div>
   );
 }
 
-function Check({ label, value, onChange }: {
-  label: string; value: boolean; onChange: (v: boolean) => void;
+function Check({ label, help, value, onChange }: {
+  label: string; help?: string; value: boolean;
+  onChange: (v: boolean) => void;
 }) {
   return (
-    <label style={{
-      display: "flex", alignItems: "center", gap: 6,
-      fontSize: "0.78rem", color: "var(--veda-text)",
-    }}>
-      <input type="checkbox" checked={value}
-             onChange={(e) => onChange(e.target.checked)} />
-      {label}
-    </label>
+    <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+      <label style={{
+        display: "flex", alignItems: "center", gap: 6,
+        fontSize: "0.78rem", color: "var(--veda-text)",
+      }}>
+        <input type="checkbox" checked={value}
+               onChange={(e) => onChange(e.target.checked)} />
+        {label}
+      </label>
+      {help && <HelpDot content={help} />}
+    </span>
   );
 }
 
-function Group({ title, children }: {
-  title: string; children: React.ReactNode;
+function Group({ title, help, children }: {
+  title: string; help?: string; children: React.ReactNode;
 }) {
   return (
     <fieldset style={{
       border: "none", borderTop: "1px solid var(--veda-line)",
       margin: 0, padding: "0.7rem 0 0", display: "grid", gap: "0.55rem",
     }}>
-      <legend className="veda-eyebrow" style={{ padding: 0 }}>{title}</legend>
+      <legend className="veda-eyebrow" style={{
+        padding: 0, display: "inline-flex", alignItems: "center", gap: 5,
+      }}>
+        {title}
+        {help && <HelpDot content={help} />}
+      </legend>
       {children}
     </fieldset>
   );
@@ -131,6 +161,8 @@ export function FigureCustomizer({
     onChange({ ...options, [key]: value });
 
   const rows = rowsFor(panel, options);
+  const labelPosId = useId();
+  const paletteId = useId();
   const categories = rows.map((r) => String(r[panel.category_field] ?? ""));
   // The colours as drawn, whether they came from the palette or an
   // override: a picker has to open on the colour the bar actually is.
@@ -175,6 +207,7 @@ export function FigureCustomizer({
                 {options.title || panel.name}
               </Dialog.Title>
             </div>
+            <Tooltip content={HELP.customize.close}>
             <Dialog.Close asChild>
               <button type="button" className="veda-focus" aria-label="Close"
                       style={{
@@ -187,18 +220,28 @@ export function FigureCustomizer({
                 <Icons.close size={14} />
               </button>
             </Dialog.Close>
+            </Tooltip>
           </div>
 
-          <Group title="Labels">
-            <Text label="Title" value={options.title}
+          <Group title="Labels" help={HELP.customize.labels}>
+            <Text label="Title" help={HELP.customize.title}
+                  value={options.title}
                   onChange={(v) => set("title", v)} />
-            <Text label="X axis" value={options.x_title}
+            <Text label="X axis" help={HELP.customize.xTitle}
+                  value={options.x_title}
                   onChange={(v) => set("x_title", v)} />
-            <Text label="Y axis" value={options.y_title}
+            <Text label="Y axis" help={HELP.customize.yTitle}
+                  value={options.y_title}
                   onChange={(v) => set("y_title", v)} />
-            <label style={row}>
-              <span>Value labels</span>
+            <div style={row}>
+              <span style={{
+                display: "inline-flex", alignItems: "center", gap: 5,
+              }}>
+                <label htmlFor={labelPosId}>Value labels</label>
+                <HelpDot content={HELP.customize.labelPosition} />
+              </span>
               <select
+                id={labelPosId}
                 style={input} value={options.label_position}
                 onChange={(e) => set("label_position",
                   e.target.value as FigureOptions["label_position"])}
@@ -207,13 +250,19 @@ export function FigureCustomizer({
                   <option key={p} value={p}>{p}</option>
                 ))}
               </select>
-            </label>
+            </div>
           </Group>
 
-          <Group title="Colour">
-            <label style={row}>
-              <span>Palette</span>
+          <Group title="Colour" help={HELP.customize.colour}>
+            <div style={row}>
+              <span style={{
+                display: "inline-flex", alignItems: "center", gap: 5,
+              }}>
+                <label htmlFor={paletteId}>Palette</label>
+                <HelpDot content={HELP.customize.palette} />
+              </span>
               <select
+                id={paletteId}
                 style={input} value={options.palette}
                 onChange={(e) => {
                   // Switching palette clears the overrides, or the figure
@@ -228,7 +277,7 @@ export function FigureCustomizer({
                   </option>
                 ))}
               </select>
-            </label>
+            </div>
 
             <div style={{ display: "grid", gap: 4 }}>
               {categories.map((category, i) => (
@@ -236,6 +285,7 @@ export function FigureCustomizer({
                   display: "flex", alignItems: "center", gap: 8,
                   fontSize: "0.74rem", color: "var(--veda-text)",
                 }}>
+                  <Tooltip content={`${category} — ${HELP.customize.swatch}`}>
                   <input
                     type="color"
                     aria-label={`Colour for ${category}`}
@@ -246,6 +296,7 @@ export function FigureCustomizer({
                       background: "none", cursor: "pointer",
                     }}
                   />
+                  </Tooltip>
                   <span style={{
                     overflow: "hidden", textOverflow: "ellipsis",
                     whiteSpace: "nowrap",
@@ -253,6 +304,7 @@ export function FigureCustomizer({
                 </label>
               ))}
               {options.colors.length > 0 && (
+                <Tooltip content={HELP.customize.resetColours}>
                 <button
                   type="button" className="veda-focus"
                   onClick={() => set("colors", [])}
@@ -266,18 +318,21 @@ export function FigureCustomizer({
                 >
                   Back to the palette
                 </button>
+                </Tooltip>
               )}
             </div>
           </Group>
 
-          <Group title="Type and bars">
-            <Num label="Font size" value={options.font_size}
+          <Group title="Type and bars" help={HELP.customize.type}>
+            <Num label="Font size" help={HELP.customize.fontSize}
+                 value={options.font_size}
                  min={8} max={28} onChange={(v) => set("font_size", v)} />
-            <Num label="Bar width" value={options.bar_width}
+            <Num label="Bar width" help={HELP.customize.barWidth}
+                 value={options.bar_width}
                  min={0.1} max={1} step={0.05}
                  onChange={(v) => set("bar_width", v)} />
             {panel.records.length > 12 && (
-              <Num label="Bars shown"
+              <Num label="Bars shown" help={HELP.customize.maxBars}
                    value={options.max_bars ?? panel.records.length}
                    min={5} max={panel.records.length}
                    onChange={(v) => set("max_bars",
@@ -285,7 +340,7 @@ export function FigureCustomizer({
             )}
           </Group>
 
-          <Group title="Axes">
+          <Group title="Axes" help={HELP.customize.axes}>
             <Check label="Vertical grid" value={options.x_grid}
                    onChange={(v) => set("x_grid", v)} />
             <Check label="Horizontal grid" value={options.y_grid}
@@ -294,7 +349,8 @@ export function FigureCustomizer({
                    onChange={(v) => set("legend", v)} />
             {panel.orientation === "v" && (
               <>
-                <Check label="Broken Y axis" value={options.broken_y}
+                <Check label="Broken Y axis" help={HELP.customize.brokenY}
+                       value={options.broken_y}
                        onChange={(v) => set("broken_y", v)} />
                 <p style={{
                   margin: 0, fontSize: "0.72rem",
@@ -307,10 +363,12 @@ export function FigureCustomizer({
             )}
           </Group>
 
-          <Group title="Size">
-            <Num label="Width" value={options.width} min={400} max={1600}
+          <Group title="Size" help={HELP.customize.size}>
+            <Num label="Width" help={HELP.customize.width}
+                 value={options.width} min={400} max={1600}
                  step={20} onChange={(v) => set("width", v)} />
-            <Num label="Height" value={options.height} min={300} max={1200}
+            <Num label="Height" help={HELP.customize.height}
+                 value={options.height} min={300} max={1200}
                  step={20} onChange={(v) => set("height", v)} />
             <p style={{ margin: 0, fontSize: "0.72rem",
                         color: "var(--veda-muted)" }}>
@@ -320,6 +378,7 @@ export function FigureCustomizer({
             </p>
           </Group>
 
+          <Tooltip content={HELP.customize.reset}>
           <button
             type="button" className="veda-focus"
             onClick={() => onChange({ ...panel.defaults })}
@@ -333,6 +392,7 @@ export function FigureCustomizer({
           >
             Reset this figure
           </button>
+          </Tooltip>
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

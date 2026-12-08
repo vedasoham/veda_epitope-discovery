@@ -315,16 +315,24 @@ export function FilterBuilder({ projectId }: { projectId: string }) {
                   const top = preview.ladder[0].peptides.SB || 1;
                   const n = rung.peptides.SB ?? 0;
                   return (
-                    <div
+                    <Tooltip
                       key={rung.threshold}
-                      title={`${rung.threshold} alleles: ${n} peptides`}
+                      content={`At least ${rung.threshold} allele`
+                               + `${rung.threshold === 1 ? "" : "s"}: `
+                               + `${n} strong binders. `
+                               + HELP.filter.ladder}
+                    >
+                    <div
+                      tabIndex={0}
                       style={{
+                        cursor: "help",
                         width: 16, height: `${Math.max(2, (n / top) * 34)}px`,
                         background: rung.threshold === threshold
                           ? "var(--veda-grad-fill)" : "var(--veda-bar-track)",
                         borderRadius: 2,
                       }}
                     />
+                    </Tooltip>
                   );
                 })}
               </div>
