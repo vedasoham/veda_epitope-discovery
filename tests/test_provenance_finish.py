@@ -11,6 +11,7 @@ These pin the behaviour down at the one place that knows a run is over.
 """
 
 import json
+import threading
 import time
 from pathlib import Path
 
@@ -28,6 +29,24 @@ def wait_until(predicate, timeout=5.0, poll=0.02):
             return True
         time.sleep(poll)
     return False
+
+
+def job_finished(handle, timeout=5.0):
+    """Wait for the worker thread itself, not just for `handle.status`.
+
+    The handle flips in the middle of `_run`'s `finally` block, on purpose:
+    the status file is settled first so no client can read a finished job
+    that still claims to be running. Everything else the block does -- the
+    end log line, the provenance record, the cache invalidation -- happens
+    after that flip. A test that waits on the handle and then asserts on one
+    of those is racing a few lines of I/O, and will pass or fail with the
+    machine's mood. The thread dying is the only point after which nothing
+    more will be written.
+    """
+    return wait_until(
+        lambda: not any(t.name.endswith(handle.job_id)
+                        for t in threading.enumerate()),
+        timeout=timeout)
 
 
 @pytest.fixture
@@ -61,7 +80,8 @@ def run_to_completion(mgr, project, paths, outcome=None, result=True,
     handle = mgr.start("p1", step, work, project_dir=project,
                        record_as=step, record_inputs={"input_file": "in.fasta"},
                        record_outcome=outcome, **paths)
-    assert wait_until(lambda: handle.status in ("completed", "failed"))
+    assert job_finished(handle)
+    assert handle.status in ("completed", "failed")
     return handle
 
 
@@ -134,7 +154,8 @@ def test_nothing_is_recorded_when_the_caller_asks_for_nothing(project, paths):
 
     handle = mgr.start("p1", "algpred", work, project_dir=project,
                        record_as=None, **paths)
-    assert wait_until(lambda: handle.status == "completed")
+    assert job_finished(handle)
+    assert handle.status == "completed"
     assert record(project) == {}
 
 

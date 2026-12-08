@@ -941,6 +941,46 @@ path shows a finished run as unfinished.</li>
 merely visiting a page rewrites the record of when the work was done.</li>
 </ul>
 
+<h4>Dead code removed, 2026-12-08 &mdash; and the race it was hiding</h4>
+
+<p>§03 of part&nbsp;1 named <code>pipeline.run_gibbscluster</code>, <code>gibbs_worker</code>,
+<code>tmhmm_runner.py</code> and <code>tmhmm_local_worker.py</code> as dead in the Streamlit tree and
+recorded that they were <em>deliberately</em> left un-patched during the cancellation work rather
+than given the appearance of support. They were ported anyway, because a port that also edits
+cannot be verified as a port. They are now gone from the rebuild: five functions in
+<code>veda/pipeline.py</code>, the whole <code>Experiment</code> class in <code>veda/proteins.py</code>,
+and the two files that only those reached. Each was checked for a caller first &mdash; including
+string-keyed and <code>getattr</code> dispatch, of which there was none &mdash; and the step registry
+already called the superseding worker directly.</p>
+
+<p>Three of the five were stubs that returned success for work they never did
+(<code>process_fragpipe_and_fetch_fasta</code>, <code>generate_report</code>, and the earlier
+<code>run_cytokine_tool</code>), which is worse than an absent function: a caller cannot tell. The
+<code>Experiment</code> class had never run at all &mdash; it referenced a config constant that
+<code>veda_git</code> never defined, so its first DeepTMHMM call raised <code>AttributeError</code>
+on the line building its command.</p>
+
+<p><strong>What the removal exposed matters more than the removal.</strong> Deleting the code changed
+nothing a user can see, but it removed seven per-file parametrised tests, and the timing shift made
+three latent flakes fire. Two were test defects: a test waited on <code>handle.status</code> and then
+asserted on the provenance record and the end log line, both of which <code>_run</code>'s
+<code>finally</code> writes <em>after</em> that flip &mdash; the status file is settled first on
+purpose. Those now wait for the worker thread to die, which is the only point after which nothing
+more is written.</p>
+
+<p>The third was a real defect, and a new one: <code>project_data.json</code> was read, changed and
+written back with no mutual exclusion, through an <code>open(path, "w")</code> that truncates before
+it writes. That was safe while <code>record_run_start</code> was the only writer, on the request
+thread. Giving <code>record_run_finish</code> its call site put a second writer on each job's own
+thread, and two steps of one project can finish together &mdash; so two read-modify-writes could
+interleave and drop an entry, and a reader landing inside the truncate window got an empty file that
+<code>_read_metadata</code> charitably treats as corrupt, returning <code>{}</code> and taking the
+whole history with it on the next write. The torn read is the worse half: it does not raise, it
+quietly erases. All three writers (<code>record_run_start</code>, <code>record_run_finish</code>,
+<code>update_project_metadata</code>) now share one lock and write through a temp file renamed into
+place &mdash; the same idiom, for the same reason, as the registry write in <code>projects.py</code>.
+Five tests cover it; all five fail without the fix.</p>
+
 <div class="break"></div>
 <h2>27 · Packaging, repo &amp; publishing hygiene</h2>
 

@@ -1,6 +1,8 @@
 import sys
 import os
 import json
+import tempfile
+import threading
 from pathlib import Path
 from datetime import datetime
 
@@ -1140,6 +1142,15 @@ def check_paths():
         print(f"⚠️ WARNING: blastp not found at {BLASTP_BIN}")
         print("   -> AlgPred2/ToxinPred2/IFNEpitope2 hybrid modes need it")
 
+#: Guards the read-modify-write in every function below that touches
+#: project_data.json. They no longer run one at a time: a launch is recorded
+#: on the request thread while a previous step's completion is recorded on
+#: its job thread, and two steps of one project can finish together. Without
+#: this, two read-modify-writes interleave and the later write drops the
+#: earlier one's entry -- a step's provenance silently disappearing.
+_METADATA_LOCK = threading.RLock()
+
+
 def _read_metadata(meta_file: Path) -> dict:
     if meta_file.exists():
         try:
@@ -1151,9 +1162,30 @@ def _read_metadata(meta_file: Path) -> dict:
 
 
 def _write_metadata(meta_file: Path, data: dict):
+    """Written to a temp file and renamed into place.
+
+    `open(path, "w")` truncates before it writes, so a reader arriving in
+    that window sees an empty file -- and _read_metadata treats empty as
+    corrupt and starts fresh, which turns a torn read into every step's
+    record vanishing. os.replace is atomic, so a reader sees either the
+    whole old file or the whole new one. Same idiom, for the same reason,
+    as the registry write in projects.py.
+    """
     meta_file.parent.mkdir(parents=True, exist_ok=True)
-    with open(meta_file, 'w') as f:
-        json.dump(data, f, indent=4)
+    fd, tmp = tempfile.mkstemp(dir=str(meta_file.parent),
+                               prefix=".project_data_")
+    try:
+        with os.fdopen(fd, "w") as f:
+            json.dump(data, f, indent=4)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, meta_file)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def _jsonable(value):
@@ -1189,17 +1221,18 @@ def record_run_start(project_dir: Path, step_name: str, inputs: dict,
     another run.
     """
     meta_file = project_dir / PROJECT_METADATA_FILENAME
-    data = _read_metadata(meta_file)
-    now = datetime.now().isoformat()
-    data[step_name] = {
-        "timestamp": now,
-        "started": now,
-        "state": "running",
-        "inputs": _jsonable(inputs or {}),
-        "outputs": {},
-        "parameters": _jsonable(parameters or {}),
-    }
-    _write_metadata(meta_file, data)
+    with _METADATA_LOCK:
+        data = _read_metadata(meta_file)
+        now = datetime.now().isoformat()
+        data[step_name] = {
+            "timestamp": now,
+            "started": now,
+            "state": "running",
+            "inputs": _jsonable(inputs or {}),
+            "outputs": {},
+            "parameters": _jsonable(parameters or {}),
+        }
+        _write_metadata(meta_file, data)
 
 
 def record_run_finish(project_dir: Path, step_name: str, outputs: dict,
@@ -1215,28 +1248,29 @@ def record_run_finish(project_dir: Path, step_name: str, outputs: dict,
     time, how many rows came back) -- not for widget state.
     """
     meta_file = project_dir / PROJECT_METADATA_FILENAME
-    data = _read_metadata(meta_file)
-    entry = data.get(step_name)
+    with _METADATA_LOCK:
+        data = _read_metadata(meta_file)
+        entry = data.get(step_name)
 
-    if entry is not None and entry.get("state") == "completed":
-        return  # Already recorded; a redraw must not move the record.
+        if entry is not None and entry.get("state") == "completed":
+            return  # Already recorded; a redraw must not move the record.
 
-    now = datetime.now().isoformat()
-    if entry is None:
-        # No launch record: a run from before this was tracked, or one
-        # started by another process. Keep what can be known truthfully and
-        # say nothing about inputs rather than inventing them.
-        entry = {"timestamp": now, "started": None,
-                 "inputs": {}, "parameters": {}}
-    entry["state"] = "completed"
-    entry["finished"] = now
-    entry["timestamp"] = now
-    entry["outputs"] = _jsonable(outputs or {})
-    if parameters:
-        entry.setdefault("parameters", {})
-        entry["parameters"].update(_jsonable(parameters))
-    data[step_name] = entry
-    _write_metadata(meta_file, data)
+        now = datetime.now().isoformat()
+        if entry is None:
+            # No launch record: a run from before this was tracked, or one
+            # started by another process. Keep what can be known truthfully
+            # and say nothing about inputs rather than inventing them.
+            entry = {"timestamp": now, "started": None,
+                     "inputs": {}, "parameters": {}}
+        entry["state"] = "completed"
+        entry["finished"] = now
+        entry["timestamp"] = now
+        entry["outputs"] = _jsonable(outputs or {})
+        if parameters:
+            entry.setdefault("parameters", {})
+            entry["parameters"].update(_jsonable(parameters))
+        data[step_name] = entry
+        _write_metadata(meta_file, data)
 
 
 def update_project_metadata(project_dir: Path, step_name: str, inputs: dict, outputs: dict, parameters: dict = None):
@@ -1244,24 +1278,15 @@ def update_project_metadata(project_dir: Path, step_name: str, inputs: dict, out
     Updates the project JSON file with step execution details (time, inputs, outputs, parameters).
     """
     meta_file = project_dir / PROJECT_METADATA_FILENAME
-    
-    data = {}
-    if meta_file.exists():
-        try:
-            with open(meta_file, 'r') as f:
-                data = json.load(f)
-        except Exception:
-            pass  # Start fresh if file is corrupt or empty
-
-    data[step_name] = {
-        "timestamp": datetime.now().isoformat(),
-        "inputs": inputs,
-        "outputs": outputs,
-        "parameters": parameters or {}
-    }
-    
-    with open(meta_file, 'w') as f:
-        json.dump(data, f, indent=4)
+    with _METADATA_LOCK:
+        data = _read_metadata(meta_file)
+        data[step_name] = {
+            "timestamp": datetime.now().isoformat(),
+            "inputs": inputs,
+            "outputs": outputs,
+            "parameters": parameters or {}
+        }
+        _write_metadata(meta_file, data)
 
 if __name__ == "__main__":
     check_paths()

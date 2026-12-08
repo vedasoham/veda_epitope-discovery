@@ -44,6 +44,24 @@ def wait_until(predicate, timeout=5.0, poll=0.02):
     return False
 
 
+def job_finished(handle, timeout=5.0):
+    """Wait for the worker thread itself, not just for `handle.status`.
+
+    The handle flips in the middle of `_run`'s `finally` block, on purpose:
+    the status file is settled first so no client can read a finished job
+    that still claims to be running. Everything else the block does -- the
+    end log line, the provenance record, the cache invalidation -- happens
+    after that flip. A test that waits on the handle and then asserts on one
+    of those is racing a few lines of I/O, and will pass or fail with the
+    machine's mood. The thread dying is the only point after which nothing
+    more will be written.
+    """
+    return wait_until(
+        lambda: not any(t.name.endswith(handle.job_id)
+                        for t in threading.enumerate()),
+        timeout=timeout)
+
+
 # --- the status protocol ----------------------------------------------------
 
 def test_a_running_line_carries_the_pid():
@@ -224,8 +242,15 @@ def test_the_status_file_is_settled_before_anything_is_logged(paths,
     real = jobs_module.veda_log.step_end
 
     def spy(*args, **kwargs):
-        # What the file says at the moment the first log line is emitted.
-        seen.append(runstatus.read(paths["status_path"])["phase"])
+        # What the file says at the moment the first log line is emitted,
+        # tagged with the job that emitted it. The tag is not decoration:
+        # `veda_log.step_end` is module state shared with every job thread
+        # in the process, and several earlier tests deliberately start work
+        # they never wait for (the conflict and concurrency ones), so a
+        # thread outliving its own test can call this spy. Keying by job is
+        # what keeps this assertion about this job.
+        seen.append((kwargs.get("job_id"),
+                     runstatus.read(paths["status_path"])["phase"]))
         return real(*args, **kwargs)
 
     monkeypatch.setattr(jobs_module.veda_log, "step_end", spy)
@@ -235,8 +260,8 @@ def test_the_status_file_is_settled_before_anything_is_logged(paths,
         return False
 
     handle = mgr.start("p1", "step", work, **paths)
-    assert wait_until(lambda: handle.status == "failed")
-    assert seen == ["failed"]
+    assert job_finished(handle)
+    assert [phase for job, phase in seen if job == handle.job_id] == ["failed"]
 
 
 @pytest.mark.filterwarnings(
