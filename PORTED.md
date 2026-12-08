@@ -29,18 +29,36 @@ Source commit: `6f13b78` (Phase 0 complete).
 |---|---|---|
 | `veda/parsers.py` | `src/backend/parsers.py` | **nothing — byte-identical** |
 | `veda/pipeline.py` | `src/backend/pipeline.py` | `import config` → `from . import config` |
-| `veda/proteins.py` | `src/backend/proteins.py` | the `try: import config` fallback became a plain import |
+| `veda/proteins.py` | `src/backend/proteins.py` | the `try: import config` fallback became a plain import — *dropped entirely 2026-12-08 with the `Experiment` class, its only user* |
 | `veda/seq2logo_runner.py` | `src/backend/seq2logo_runner.py` | dropped a `sys.path` hack for the old layout; **one more change, see below** |
-| `veda/tmhmm_runner.py` | `src/backend/tmhmm_runner.py` | **nothing** |
+| `veda/tmhmm_runner.py` | `src/backend/tmhmm_runner.py` | **nothing** — *deleted 2026-12-08, see below* |
 | `veda/services/uploads.py` | same path under `src/backend/` | **nothing** |
 | `veda/services/fasta.py` | same | **nothing** |
 | `veda/services/filtering.py` | same | one sort, see below |
 | `veda/services/tabular.py` | same | **nothing** |
 | `veda/services/mhc_runner.py` | same | **nothing** |
 | `veda/services/figures.py` | same | `import config` repointed (Phase 4) |
-| `veda/workers/` (12 files) | `src/backend/workers/` | `import config` and `from backend.…` repointed; `tmhmm_worker.py` and `tmhmm_local_worker.py` **byte-identical** |
+| `veda/workers/` (12 files) | `src/backend/workers/` | `import config` and `from backend.…` repointed; `tmhmm_worker.py` and `tmhmm_local_worker.py` **byte-identical**. *`gibbs_worker.py` deleted 2026-12-08, leaving 11* |
 
 Source commit: `6f13b78`.
+
+### Deleted since the port, 2026-12-08
+
+The table above records the *port*, which is why nothing in it was rewritten on the way
+across. Some of it has since been deleted outright, after checking for a caller:
+
+| Gone | Why it was safe |
+|---|---|
+| `pipeline.clean_fasta_by_length` | superseded by `services.fasta.filter_by_length` |
+| `pipeline.process_fragpipe_and_fetch_fasta` | stub; `services/step1.py` does both halves |
+| `pipeline.generate_report` | stub; returned `True` without writing a report |
+| `pipeline.run_gibbscluster` + `veda/workers/gibbs_worker.py` | the step registry calls `gibbscluster_worker.run`, which this pair lacked cancellation and Seq2Logo support for |
+| `pipeline.run_vaxign_ml` | the step registry calls `vaxign_worker.run` directly |
+| `proteins.Experiment` (incl. `run_deeptmhmm`, `run_vaxign`) + `veda/tmhmm_runner.py` + `config.TMHMM_STANDALONE_SCRIPT` | the class had never run — the constant it named was undefined in `veda_git`, so its DeepTMHMM call raised `AttributeError` building its command |
+
+`tmhmm_local_worker.py` and `config.TMHMM_LOCAL_WORKER_SCRIPT` are **kept** on purpose: the
+file is the written record of why the hand-rolled Docker path was abandoned, and the constant
+exists so that note is findable. See §26 of part 2 for what the removal exposed.
 
 **The copy itself was verifiably imports-only.** Eight of the twenty-three
 files are byte-identical to the old tree; in the rest, every changed line

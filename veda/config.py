@@ -163,11 +163,14 @@ TMHMM_LOCAL_WORKER_SCRIPT = WORKERS_DIR / "tmhmm_local_worker.py"
 # Nothing depends on it being right -- a miss just means the hint is not shown.
 TMHMM_LOCAL_IMAGE_PREFIX = "biolib.com/app-8eca694a-fe5f-429d-836e-cde55d3341de"
 
-# backend/proteins.py calls this the "sidecar" script. It was referenced as
-# config.TMHMM_STANDALONE_SCRIPT but never defined, so proteins.run_deeptmhmm
-# raised AttributeError on the line that builds its command. Nothing in the
-# interface reaches that method, which is why it went unnoticed.
-TMHMM_STANDALONE_SCRIPT = BACKEND_DIR / "tmhmm_runner.py"
+# TMHMM_STANDALONE_SCRIPT stood here, naming a "sidecar" script
+# (veda/tmhmm_runner.py) for proteins.Experiment.run_deeptmhmm. In veda_git the
+# constant was referenced but never defined, so that method raised
+# AttributeError on the line building its command -- it had never run. Nothing
+# in the interface reached it, which is why that went unnoticed. The method,
+# the class around it and the sidecar script are all deleted; DeepTMHMM runs
+# through TMHMM_WORKER_SCRIPT above, which also fixed the result-download 404s
+# the sidecar's --outdir call hit.
 
 # [Shared Tool Environment] AlgPred2 and ToxinPred2, on scikit-learn 1.2.x.
 # Also owns blastp: the workers look for BLAST at Path(TOOL_PYTHON).parent,
@@ -349,8 +352,9 @@ TOOLS_ROOT = _resolve_tools_root()
 
 # [Vaxign-ML]
 # The Docker image, as recorded by the installer (it pulls this same tag).
-# NOTE: backend/workers/vaxign_worker.py and backend/proteins.py each still
-# hardcode an image name of their own -- see the install notes.
+# NOTE: veda/workers/vaxign_worker.py still hardcodes an image name of its own
+# -- see the install notes. proteins.py used to hardcode a second, different
+# one ("teambbb/vaxign-ml"), inside the dead Experiment class now deleted.
 VAXIGN_IMAGE = (VEDA_PATHS.get("docker") or {}).get("vaxign_image") or "e4ong1031/vaxign-ml:latest"
 DOCKER_AVAILABLE = bool((VEDA_PATHS.get("docker") or {}).get("available", False))
 # Local installation paths

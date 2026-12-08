@@ -13,9 +13,6 @@ except Exception as e:
     _bio_error = str(e)
 
 from pathlib import Path
-import subprocess
-
-from . import config
 
 def _log_to_file(log_file_path, message):
     """Appends a timestamped message to the specified log file."""
@@ -486,121 +483,6 @@ def generate_peptide_fasta(file_path, output_path, selected_keywords=None):
 
     except Exception as e:
         return False, f"❌ Error generating FASTA: {e}"
-
-
-class Experiment:
-    def __init__(self, df, log_file_path=None):
-        self.df = df
-        self.log_file_path = log_file_path
-
-    def log_msg(self, message):
-        _log_to_file(self.log_file_path, message)
-
-    # -------------------------------------------------------------------------
-    # 3. RUN DEEPTMHMM (Cloud Mode - No Docker Login Required)
-    # -------------------------------------------------------------------------
-    def run_deeptmhmm(self):
-        """
-        Run DeepTMHMM using the Python 3.10 Sidecar Environment.
-        """
-        if self.df.empty: return False, "No data."
-
-        # Prepare IO
-        fasta_path = config.INTERMEDIATE_DIR / "phase1_tmhmm.fasta"
-        output_dir = config.RESULTS_DIR / "deeptmhmm"
-        output_dir.mkdir(exist_ok=True, parents=True)
-        
-        # Write FASTA
-        with open(fasta_path, "w") as f:
-            for _, row in self.df.iterrows():
-                f.write(f">{row['UniProtID']}\n{row['Sequence']}\n")
-        
-        self.log_msg("Launching DeepTMHMM Sidecar Process...")
-
-        # --- NEW SUBPROCESS LOGIC ---
-        import subprocess
-        
-        cmd = [
-            str(config.TMHMM_PYTHON),            # Use the Python 3.10 env
-            str(config.TMHMM_STANDALONE_SCRIPT), # Run the standalone script
-            "--fasta", str(fasta_path),
-            "--outdir", str(output_dir)
-        ]
-        
-        try:
-            # Run the sidecar script. config.tool_env drops PYTHONPATH, which
-            # would otherwise let this interpreter's site-packages shadow
-            # veda-tmhmm's own biolib.
-            result = subprocess.run(cmd, capture_output=True, text=True,
-                                    env=config.tool_env(config.TMHMM_PYTHON))
-            
-            if result.returncode != 0:
-                self.log_msg(f"Sidecar Error Output: {result.stderr}")
-                return False, f"DeepTMHMM Failed: {result.stdout} \n {result.stderr}"
-
-            # --- PARSING RESULTS (Standard Logic) ---
-            valid_ids = set()
-            gff_files = list(output_dir.glob("*.gff3"))
-            
-            if not gff_files:
-                return False, "DeepTMHMM finished but generated no GFF3 file."
-                
-            for gff in gff_files:
-                with open(gff, 'r') as f:
-                    for line in f:
-                        if line.startswith("#"): continue
-                        parts = line.split('\t')
-                        if len(parts) < 3: continue
-                        if "Signal" in parts[2] or "extracellular" in parts[2].lower():
-                            valid_ids.add(parts[0])
-            
-            # Apply Filter
-            before_count = len(self.df)
-            self.df = self.df[self.df['UniProtID'].isin(valid_ids)]
-            self.df['localization'] = "Surface/Secreted"
-            
-            return True, f"DeepTMHMM: Kept {len(self.df)} of {before_count} proteins."
-
-        except Exception as e:
-            return False, f"DeepTMHMM Error: {e}"
-
-    # -------------------------------------------------------------------------
-    # 4. RUN VAXIGN-ML (Local Docker - Fast & Private)
-    # -------------------------------------------------------------------------
-    def run_vaxign(self, organism="bacteria"):
-        if self.df.empty: return False, "No data."
-
-        fasta_path = config.INTERMEDIATE_DIR / "phase1_vaxign.fasta"
-        output_dir = config.RESULTS_DIR / "vaxign"
-        output_dir.mkdir(exist_ok=True, parents=True)
-        
-        with open(fasta_path, "w") as f:
-            for _, row in self.df.iterrows():
-                f.write(f">{row['UniProtID']}\n{row['Sequence']}\n")
-
-        self.log_msg(f"Running Vaxign-ML locally (Docker Image: teambbb/vaxign-ml)...")
-        
-        try:
-            # Docker needs absolute paths
-            abs_input = fasta_path.resolve()
-            abs_output = output_dir.resolve()
-            
-            # Direct Docker Command
-            cmd = [
-                "docker", "run", "--rm",
-                "-v", f"{abs_input.parent}:/data",
-                "-v", f"{abs_output}:/out",
-                "teambbb/vaxign-ml",
-                "--input", f"/data/{abs_input.name}",
-                "--output", "/out",
-                "--species", organism
-            ]
-            
-            subprocess.run(cmd, check=True)
-            return True, "Vaxign-ML completed."
-
-        except Exception as e:
-            return False, f"Vaxign Failed: {e}"
 
 
 # Headers in peptide.fasta are written by generate_peptide_fasta below as

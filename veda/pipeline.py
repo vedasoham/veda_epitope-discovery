@@ -1,22 +1,18 @@
 from pathlib import Path
-from typing import List, Optional
+from typing import List
 import subprocess
 import shutil
 import os
 import time
 import json
 from Bio import SeqIO
-import shlex
 import datetime
 from . import config
 from . import veda_log
 
-from .workers import netmhc_worker, gibbs_worker, vaxign_worker, algpred_worker, toxinpred_worker, il2pred_worker, il4pred_worker, ifnepitope_worker
+from .workers import netmhc_worker, algpred_worker, toxinpred_worker, il2pred_worker, il4pred_worker, ifnepitope_worker
 from .services import cancel
 from . import parsers
-
-# NOTE: These are placeholder functions. You will replace the logic inside them
-# with your actual tool execution code (e.g., using subprocess.run).
 
 def _log(file_path: Path, message: str):
     """Writes a timestamped message to a log file."""
@@ -26,37 +22,6 @@ def _log(file_path: Path, message: str):
     if file_path:
         with open(file_path, "a") as f:
             f.write(log_entry)
-
-def clean_fasta_by_length(input_path: Path, output_path: Path, min_length: int = 8) -> int:
-    """
-    Filters sequences in a FASTA file by length.
-    Returns the number of sequences kept.
-    """
-    kept_count = 0
-    try:
-        with open(input_path, 'r') as f_in, open(output_path, 'w') as f_out:
-            header = None
-            seq = []
-            
-            def process_entry(h, s):
-                nonlocal kept_count
-                s_str = "".join(s).strip()
-                if len(s_str) >= min_length:
-                    f_out.write(f">{h}\n{s_str}\n")
-                    kept_count += 1
-            for line in f_in:
-                line = line.strip()
-                if not line: continue
-                if line.startswith(">"):
-                    if header: process_entry(header, seq)
-                    header = line[1:]
-                    seq = []
-                else: seq.append(line)
-            if header: process_entry(header, seq)
-        return kept_count
-    except Exception as e:
-        print(f"Error cleaning FASTA: {e}")
-        return 0
 
 def prepare_mhc_pep_file(input_path: Path, output_path: Path, max_length: int, min_length: int = 7) -> int:
     """
@@ -99,13 +64,6 @@ def prepare_mhc_pep_file(input_path: Path, output_path: Path, max_length: int, m
     except Exception as e:
         print(f"Error preparing peptide file: {e}")
         return 0
-
-def process_fragpipe_and_fetch_fasta(
-    uploaded_file: Path, species_keyword: str
-) -> bool:
-    print(f"BACKEND: Processing {uploaded_file.name} for species '{species_keyword}'")
-    # TODO: Implement FragPipe filtering and UniProt FASTA fetching logic
-    return True
 
 # Wall-clock ceilings per mode. Cloud is bounded by BioLib's queue plus a
 # GPU-backed prediction; local is CPU-only and about 150x slower on compute,
@@ -393,50 +351,6 @@ def process_netmhc_results(output_dir: Path, txt_file: Path = None) -> bool:
         return True
     return False
 
-def run_gibbscluster(peptide_file: Path, output_dir: Path, clusters: int = 5, motif_len: int = 9) -> bool:
-    print(f"BACKEND: Running GibbsCluster on {peptide_file.name}")
-    output_dir.mkdir(parents=True, exist_ok=True)
-    log_file = output_dir / "gibbscluster.log"
-    _log(log_file, f"Starting GibbsCluster: clusters={clusters}, motif_len={motif_len}")
-    
-    success = gibbs_worker.run(
-        peptide_file=peptide_file,
-        output_dir=output_dir,
-        clusters=clusters,
-        motif_len=motif_len,
-        jobs=4, # Default to 4 threads
-        log_file=log_file
-    )
-    _log(log_file, f"GibbsCluster finished. Success: {success}")
-    return success
-
-def run_vaxign_ml(fasta_file: Path, organism: str, sudo_password: str = None, progress_file: Path = None) -> bool:
-    print(f"BACKEND: Running Vaxign-ML for {organism} on {fasta_file.name}")
-    
-    output_dir = fasta_file.parent / "vaxign"
-    output_dir.mkdir(parents=True, exist_ok=True)
-    log_file = output_dir / "vaxign.log"
-    _log(log_file, f"Starting Vaxign-ML: organism={organism}")
-    
-    def update_progress(pct, msg):
-        if progress_file:
-            try:
-                with open(progress_file, 'w') as f:
-                    json.dump({"progress": pct, "message": msg}, f)
-            except:
-                pass
-
-    success = vaxign_worker.run(
-        fasta_path=fasta_file,
-        output_dir=output_dir,
-        organism_type=organism,
-        sudo_password=sudo_password,
-        progress_callback=update_progress,
-        log_file=log_file
-    )
-    _log(log_file, f"Vaxign-ML finished. Success: {success}")
-    return success
-
 def run_algpred(fasta_file: Path, threshold: float = 0.3, model: int = 2,
                 stop_file: Path = None) -> bool:
     print(f"BACKEND: Running AlgPred 2.0 on {fasta_file.name}")
@@ -544,12 +458,30 @@ def run_ifnepitope(fasta_file: Path, threshold: float = 0.49, host: int = 1, job
     _log(log_file, f"IFNEpitope finished. Success: {success}")
     return success
 
-# run_cytokine_tool() stood here. Its TODO was "implement IL4Pred2/IFNEpitope
-# execution logic"; both now exist as run_il4pred() and run_ifnepitope(), so
-# the stub is gone rather than left to report success for work it never did.
-# It had no callers.
-
-def generate_report(csv_files: List[Path]) -> bool:
-    print(f"BACKEND: Generating report from {len(csv_files)} CSVs.")
-    # TODO: Implement HTML report generation logic
-    return True
+# Six functions stood below this line and are gone, because nothing called
+# them and each had been overtaken by something that is called:
+#
+#   run_cytokine_tool()               TODO was "implement IL4Pred2/IFNEpitope
+#                                     execution logic"; both now exist, just
+#                                     above, as run_il4pred/run_ifnepitope.
+#   process_fragpipe_and_fetch_fasta()  TODO was FragPipe filtering and UniProt
+#                                     fetching; services/step1.py does both,
+#                                     via proteins.load_and_filter_fragpipe
+#                                     and proteins.fetch_sequences_batch.
+#   generate_report()                 TODO was HTML report generation. It
+#                                     returned True without writing anything.
+#   clean_fasta_by_length()           superseded by services.fasta
+#                                     .filter_by_length, which the interface
+#                                     actually reaches.
+#   run_gibbscluster()                real code, but the step registry calls
+#   run_vaxign_ml()                   gibbscluster_worker.run and
+#                                     vaxign_worker.run directly. The
+#                                     gibbs_worker.py that run_gibbscluster
+#                                     drove is deleted with it: it could
+#                                     neither be cancelled nor draw a logo,
+#                                     so a second entry point into
+#                                     GibbsCluster silently lacked both.
+#
+# The first three were stubs that reported success for work they never did,
+# which is worse than absent -- a caller could not tell. Deleted rather than
+# left as a map of what to build, because steps.py is that map now.

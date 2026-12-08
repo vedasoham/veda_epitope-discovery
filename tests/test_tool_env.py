@@ -86,8 +86,8 @@ def test_without_an_interpreter_the_path_is_untouched(monkeypatch):
 
 def test_extras_are_applied_last(monkeypatch):
     """A caller has to be able to put something back: netmhc_worker forces
-    TMPDIR, gibbs_worker sets GIBBS, and a future caller may need to keep a
-    variable this function removes."""
+    TMPDIR, gibbscluster_worker sets GIBBS, and a future caller may need to
+    keep a variable this function removes."""
     monkeypatch.setenv("PERL5LIB", "/anaconda3/lib/perl5")
     env = config.tool_env(GIBBS="/tools/gibbscluster-2.0",
                           PERL5LIB="/tools/gibbscluster-2.0/lib")
@@ -106,7 +106,6 @@ SPAWNING = [
     "workers/ifnepitope_worker.py",
     "workers/deeploc_worker.py",
     "workers/netmhc_worker.py",
-    "workers/gibbs_worker.py",
     "workers/gibbscluster_worker.py",
     "pipeline.py",
     "seq2logo_runner.py",
