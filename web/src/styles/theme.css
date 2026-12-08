@@ -110,7 +110,12 @@
    * it is the largest mark on it -- the Streamlit banner drew it at
    * 7vw and this is a shade over. */
   --veda-logo-institute: clamp(72px, 7.4vw, 144px);
-  --veda-logo-lab: clamp(40px, 4.2vw, 96px);
+  /* The lab badges match the crest rather than sitting a size under it.
+   * All three source images are square to within a few pixels, and they
+   * are drawn object-fit: contain, so one box size really is one mark
+   * size here -- the three read as peers on the masthead. Written as
+   * the crest's own value so they cannot drift apart. */
+  --veda-logo-lab: var(--veda-logo-institute);
   --veda-card-min-h: clamp(148px, 20vh, 290px);
   --veda-measure: 27rem;
   --veda-sidebar-w: 268px;
