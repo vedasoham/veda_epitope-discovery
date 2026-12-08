@@ -50,6 +50,13 @@ STATE_FILENAME = ".veda_projects.json"
 #: writes into the same results.
 LOCK_FILENAME = ".veda_lock.json"
 
+#: The advisory lock that serialises provenance writes, which is a different
+#: lock for a different purpose -- see config._metadata_guard. The name is
+#: repeated rather than imported because this module imports no config (it is
+#: what config-free project handling looks like); test_metadata_writes.py
+#: asserts the two spellings stay in step.
+METADATA_LOCK_FILENAME = ".project_data.lock"
+
 #: A lock whose heartbeat is older than this is treated as abandoned -- the
 #: browser tab was closed, or the server was killed, neither of which gets a
 #: chance to clean up.
@@ -579,7 +586,7 @@ def duplicate(state, project_id, new_name, directory, copy_data=False,
     try:
         if copy_data:
             for item in src_dir.iterdir():
-                if item.name in (LOCK_FILENAME,):
+                if item.name in (LOCK_FILENAME, METADATA_LOCK_FILENAME):
                     continue
                 target = dest / item.name
                 if item.is_dir():
@@ -626,7 +633,8 @@ EXPORT_KEEP_SUFFIXES = (".csv", ".tsv", ".xlsx", ".fasta", ".faa", ".json",
 
 #: Never exported, whatever the mode: the lock is about this machine, and the
 #: caches are rebuildable and large.
-EXPORT_SKIP = {LOCK_FILENAME, "__pycache__", ".git", ".ipynb_checkpoints"}
+EXPORT_SKIP = {LOCK_FILENAME, METADATA_LOCK_FILENAME,
+               "__pycache__", ".git", ".ipynb_checkpoints"}
 
 #: Nor these, by suffix. The result viewer's SQLite index sits beside the
 #: JSON it was built from -- `netmhcpan/netmhc_results.sqlite` -- and it is

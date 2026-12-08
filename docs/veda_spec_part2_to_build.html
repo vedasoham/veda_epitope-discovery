@@ -981,6 +981,57 @@ quietly erases. All three writers (<code>record_run_start</code>, <code>record_r
 place &mdash; the same idiom, for the same reason, as the registry write in <code>projects.py</code>.
 Five tests cover it; all five fail without the fix.</p>
 
+<h4>Measured, 2026-12-08 &mdash; what the writer survives, and what it costs</h4>
+
+<p>The fix above was argued from first principles, which is not the same as knowing it works. Both
+halves were then measured against the implementation it replaced &mdash; extracted from commit
+<code>eeba963</code> by <code>git show</code> rather than re-typed, so the baseline cannot drift from
+what was actually there. Each scenario is run against both, because a pass proves nothing unless the
+baseline fails it.</p>
+
+<table>
+<tr><th style="width:40%">Scenario</th><th style="width:30%">At <code>eeba963</code></th>
+<th style="width:30%">Now</th></tr>
+<tr><td>16 threads, 40 distinct steps each, one project</td>
+<td><strong>637 of 640 entries lost</strong></td><td>0 of 640</td></tr>
+<tr><td>3 readers against 3 writers, 4 s</td>
+<td><strong>57% of reads torn</strong> (37,048 of 64,741)</td><td>0 of 132,780</td></tr>
+<tr><td><code>SIGKILL</code> mid-write, 25 rounds</td>
+<td><strong>20 of 25 rounds lost committed history</strong></td><td>0 of 25</td></tr>
+<tr><td>4 separate processes, one file</td>
+<td><strong>232 of 240 entries lost</strong></td><td>0 of 240</td></tr>
+</table>
+
+<p><strong>Two things the first round of testing found that the reasoning had missed.</strong> The
+cross-process case was the important one: a lock held in one interpreter says nothing about another,
+and the plan for cutover (§19) is to run the Streamlit app and the new server against the same
+projects. So the in-process lock was the wrong size of answer &mdash; 176 of 240 entries were still
+being lost across four writers. The read-modify-write now also takes an advisory <code>flock</code>
+on <code>.project_data.lock</code>, deliberately <em>not</em> the user-facing session lock beside it,
+which means something else entirely. A project folder can be a bind mount or a FUSE mount and
+advisory locks are guaranteed on neither, so a failure to lock degrades to the thread lock and says
+so once &mdash; no worse than before, and the atomic rename still rules out a torn read.</p>
+
+<p>The second was a leak of the fix's own making: a process killed between <code>mkstemp</code> and
+<code>os.replace</code> leaves its temp file behind, and 25 kills left 23 of them. Writes now sweep
+temps older than a minute. The age limit is not laziness &mdash; on a filesystem where the lock had
+to be given up, another process really could be mid-write, and an unconditional sweep would delete a
+live temp. Both behaviours are tested, including the one that must <em>not</em> happen.</p>
+
+<p>Cost, on ext4, at the file size a 14-step project reaches (about 10&nbsp;KiB):
+<strong>0.25&nbsp;ms &rarr; 1.36&nbsp;ms</strong> per write. Nearly all of that is
+<code>fsync</code>; the lock and the rename together cost about 0.05&nbsp;ms, and on tmpfs the whole
+difference disappears. A full 14-step run performs roughly thirty of these writes &mdash; one at each
+launch, one at each completion, a few from the services &mdash; so the added cost over a pipeline
+that takes minutes to hours is about <strong>35&nbsp;ms</strong>. Priced and accepted.</p>
+
+<p><code>tools/bench_provenance.py</code> reproduces the latency table against any commit. The
+robustness scenarios are not a script: they are in
+<code>tests/test_metadata_writes.py</code>, where a regression fails the build. Each of those tests
+was checked by breaking the one thing it guards and confirming it caught it &mdash; including the
+reentrancy counter, whose absence is a deadlock rather than a wrong answer, and which therefore had
+to be caught by a timeout rather than an assertion.</p>
+
 <div class="break"></div>
 <h2>27 · Packaging, repo &amp; publishing hygiene</h2>
 

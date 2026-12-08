@@ -177,3 +177,40 @@ def test_a_redraw_cannot_move_a_finished_record(project, paths):
     entry = record(project)["algpred"]
     assert entry["finished"] == first
     assert entry["outputs"] == {"result_file": "first.csv"}
+
+
+def test_every_concurrent_step_records_its_own_finish(project, tmp_path):
+    """The real trigger, end to end, through JobManager rather than through
+    config directly.
+
+    One project, twelve steps started together and finishing together, each
+    writing the same project_data.json from its own thread. This is the shape
+    that found the lost update: before the writers were serialised, entries
+    here went missing in roughly a third of runs.
+    """
+    mgr = JobManager()
+    steps = [f"step{i:02d}" for i in range(12)]
+    handles = []
+    for s in steps:
+        d = tmp_path / s
+        d.mkdir()
+        handles.append(mgr.start(
+            "p1", s, lambda progress_callback, stop_file: True,
+            project_dir=project, record_as=s,
+            record_inputs={"input_file": f"{s}.fasta"},
+            record_outcome=lambda s=s: ({"result_file": f"{s}.csv"},
+                                        {"hits": 3}),
+            log_path=d / "step.log", status_path=d / "status.txt",
+            stop_file=d / "STOP"))
+
+    for h in handles:
+        assert job_finished(h, timeout=30), f"{h.step_key} never finished"
+
+    data = record(project)
+    assert sorted(data) == sorted(steps), (
+        f"missing: {sorted(set(steps) - set(data))}")
+    for s in steps:
+        assert data[s]["state"] == "completed"
+        assert data[s]["outputs"] == {"result_file": f"{s}.csv"}
+        assert data[s]["inputs"] == {"input_file": f"{s}.fasta"}
+        assert data[s]["parameters"]["hits"] == 3
