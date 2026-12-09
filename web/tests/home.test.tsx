@@ -43,8 +43,8 @@ const suggestStub = {
     const name = url.searchParams.get("name") ?? "";
     const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-")
       .replace(/^-|-$/g, "") || "project";
-    return { directory: `/home/u/VEDA/projects/${slug}`,
-             root: "/home/u/VEDA/projects", name: slug, exists: false };
+    return { directory: `/opt/veda/data/projects/${slug}`,
+             root: "/opt/veda/data/projects", name: slug, exists: false };
   },
 };
 
@@ -278,7 +278,7 @@ describe("creating a project", () => {
     });
     await open();
     expect(await screen.findByText(
-      "/home/u/VEDA/projects/listeria-surface-proteins")).toBeTruthy();
+      "/opt/veda/data/projects/listeria-surface-proteins")).toBeTruthy();
   });
 
   it("asks the server for the path rather than working it out", async () => {
@@ -349,7 +349,7 @@ describe("creating a project", () => {
     show(<Home />);
     await userEvent.click(await screen.findByRole("button", { name: /New project/ }));
 
-    expect(await screen.findByText("/home/u/VEDA/projects")).toBeTruthy();
-    expect(screen.queryByText("/home/u/VEDA/projects/project")).toBeNull();
+    expect(await screen.findByText("/opt/veda/data/projects")).toBeTruthy();
+    expect(screen.queryByText("/opt/veda/data/projects/project")).toBeNull();
   });
 });

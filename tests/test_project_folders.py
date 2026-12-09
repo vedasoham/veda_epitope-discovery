@@ -12,16 +12,21 @@ Choosing a folder is still there and still matters. It is how an analysis run
 before this version gets adopted, and how a project is put on a second disk
 or a lab share. What changed is which one is the default.
 
-THE DATA ROOT IS NOT IN THE SOURCE TREE, and that argument has been made in
-this codebase once before -- see `test_registry_location.py` for the
-registry. This repository's .gitignore states it as a structural rule rather
-than a gitignore rule: run outputs live outside this directory. An installed
-copy of the package sits in site-packages, where there is nowhere to put
-them at all. `$VEDA_DATA_DIR` moves the root; the default is `~/VEDA`, which
-the folder browser has always offered as a shortcut.
+THE DATA ROOT IS `data/` IN THIS CHECKOUT, the same place the Streamlit tree
+keeps runs. That is the owner's decision and these tests pin it, including
+the thing it depends on: `data/` is gitignored, and that line is the only
+thing keeping gigabytes of run output out of the repository. The two are one
+decision and a test that checked only the path would let the other half go.
+
+`$VEDA_DATA_DIR` moves the root, which is the answer for an installed copy
+in site-packages and for a machine that keeps research data on another disk.
+There is no silent fallback when the tree cannot be written to: `create`
+refuses, naming the folder and the variable, because data landing somewhere
+other than where the page said it would is worse than a refusal.
 """
 
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -44,19 +49,44 @@ def test_the_data_root_follows_the_environment(tmp_path, monkeypatch):
     assert config.projects_root() == tmp_path / "elsewhere" / "projects"
 
 
-def test_the_data_root_is_not_in_the_source_tree(monkeypatch):
-    """The regression this file shares with test_registry_location.py.
+def test_the_data_root_is_data_in_this_checkout(monkeypatch):
+    """Where runs go by default, and it is in the tree on purpose."""
+    monkeypatch.delenv("VEDA_DATA_DIR", raising=False)
+    assert config.data_root() == config.PROJECT_ROOT / "data"
+    assert config.projects_root() == config.PROJECT_ROOT / "data" / "projects"
 
-    These three paths were PROJECT_ROOT/"data" and its children, carried
-    over from the Streamlit tree where `data/` really is where runs live.
-    Here a project folder under PROJECT_ROOT is deleted by `git clean -xdf`,
-    is not shared between two checkouts on one machine, and does not exist
-    at all in an installed copy.
+
+def test_the_data_directory_is_kept_out_of_the_repository(monkeypatch):
+    """The other half of that decision, and the half that is easy to lose.
+
+    Run output lives inside the checkout now, so the gitignore line is what
+    stands between this repository and somebody committing a project folder
+    -- 17.6 MB of SQLite index, four hundred thousand NetMHC batch files,
+    and in a real run, unpublished research data.
+
+    Asked of git rather than of the file's text, so a line that is present
+    but overridden further down still fails.
     """
     monkeypatch.delenv("VEDA_DATA_DIR", raising=False)
     root = config.data_root()
-    assert config.PROJECT_ROOT not in root.parents
-    assert root != config.PROJECT_ROOT
+
+    def ignored(path):
+        done = subprocess.run(["git", "check-ignore", "-q", str(path)],
+                              cwd=config.PROJECT_ROOT, capture_output=True)
+        if done.returncode > 1:
+            pytest.skip(f"git cannot answer here: "
+                        f"{done.stderr.decode().strip()}")
+        return done.returncode == 0
+
+    # The directory itself, with the trailing slash, because that is the one
+    # form only the `data/` rule answers. Without it this passes on the
+    # unrelated `projects/` line further down and would not notice `data/`
+    # being removed -- which is exactly the mistake this test is here to
+    # catch, and which it made on the first attempt.
+    assert ignored(f"{root}/"), (
+        f"{root}/ is not ignored by git. It is where VEDA makes project "
+        "folders; a run left in there must never be committable.")
+    assert ignored(root / "projects" / "listeria" / "results" / "02.csv")
 
 
 def test_nothing_is_created_just_by_asking_where_it_would_go(data_root):

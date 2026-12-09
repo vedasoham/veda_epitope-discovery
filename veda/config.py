@@ -58,40 +58,44 @@ WEB_DIST = Path(os.environ.get("VEDA_WEB_DIST")
 
 # --- Data Storage ---
 #
-# MOVED OUT OF THE SOURCE TREE, and this is the second time that argument has
-# been made in this codebase -- see `projects.state_path` for the first.
+# IN THE TREE, at PROJECT_ROOT/"data", which is where the Streamlit tree
+# keeps runs and is where this one keeps them too. Projects VEDA makes for
+# itself go in `data/projects/<slug>/`.
 #
-# These three names used to be PROJECT_ROOT/"data", PROJECT_ROOT/"data/projects"
-# and PROJECT_ROOT/"data/results", carried over from the Streamlit tree where
-# `data/` really is where runs live. Here that is wrong twice over. This
-# repository's .gitignore states the rule as a structural one rather than a
-# gitignore one: run outputs live OUTSIDE this directory, the API is handed a
-# path to them and does not host them. And an installed copy of this package
-# sits in site-packages, where PROJECT_ROOT is not somewhere a user's results
-# can go at all.
+# This was briefly moved to ~/VEDA and moved back on the owner's decision, so
+# the argument against is written down rather than rediscovered:
 #
-# So VEDA's own project folders go in a visible directory of the user's,
-# default ~/VEDA -- which `projects.quick_locations` has always offered as a
-# shortcut in the folder browser, so the two now name the same place.
-# $VEDA_DATA_DIR moves it: a lab machine that keeps research data on a second
-# disk or a mounted share sets that once and every project VEDA makes lands
-# there.
+#   * `git clean -xdf` deletes it. It is gitignored, which is what keeps
+#     research data out of the repository, and `clean -x` removes ignored
+#     files. Everything in there is somebody's run output.
+#   * Two checkouts on one machine are two data directories, while the
+#     project registry in $VEDA_HOME is shared -- so the second checkout
+#     lists projects whose folders are in the first.
+#   * An installed copy of this package sits in site-packages, where
+#     PROJECT_ROOT is not somewhere a user's results can go at all. There is
+#     no silent fallback for that: `projects.create` fails with a message
+#     naming the folder and $VEDA_DATA_DIR, because data landing somewhere
+#     other than where the page said it would is worse than a refusal.
+#
+# $VEDA_DATA_DIR moves it, and is the answer to all three: a lab machine that
+# keeps research data on a second disk or a share sets it once, and every
+# project VEDA makes lands there.
 #
 # Functions rather than the module constants they replace, so the
 # environment is read at call time: a test, and a user, can change
 # $VEDA_DATA_DIR without re-importing this module. The constants they
 # replace -- DATA_DIR, PROJECTS_DIR, RESULTS_DIR -- had no reader anywhere in
-# this tree, which is how they came to point at the source directory without
-# anybody noticing.
+# this tree, which is how `RESULTS_DIR` came to promise a top-level
+# `data/results/` that nothing has ever written to.
 
 def data_root():
     """Where VEDA puts data it creates on the user's behalf.
 
-    `$VEDA_DATA_DIR`, or `~/VEDA`. Not created here: whoever is about to
-    write into it creates it, so merely importing config or drawing a page
-    never makes a folder.
+    `$VEDA_DATA_DIR`, or `data/` in this checkout. Not created here:
+    whoever is about to write into it creates it, so merely importing
+    config or drawing a page never makes a folder.
     """
-    return Path(os.environ.get("VEDA_DATA_DIR") or (Path.home() / "VEDA"))
+    return Path(os.environ.get("VEDA_DATA_DIR") or (PROJECT_ROOT / "data"))
 
 
 def projects_root():

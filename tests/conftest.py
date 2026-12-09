@@ -8,9 +8,9 @@ Streamlit tree, which is why `create_app` takes the argument at all.
 
 `$VEDA_DATA_DIR` is the second half of the same rule, and it is autouse
 because there is no argument to forget. `POST /projects` with no directory
-makes a folder, and the default is the user's real `~/VEDA`: a suite without
-this fixture would not fail either, it would scatter folders named after
-test fixtures through somebody's own projects directory.
+makes a folder, and the default is `data/` in this checkout: a suite without
+this fixture would not fail either, it would leave folders named after test
+fixtures sitting in the source tree, mixed in with real run output.
 """
 
 import pytest

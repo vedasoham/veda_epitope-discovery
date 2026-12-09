@@ -8,18 +8,24 @@
 # proteomics workbooks and 1.7 GB of licensed third-party tools all sit beside
 # the source, and a denylist there missed whole directories nobody thought of.
 #
-# This tree is different BY CONSTRUCTION: it is a clean source tree and
-# research data never enters it. That is a structural rule, not a gitignore
-# rule, and it is the thing to protect:
+# This tree is a denylist because the data in it is in one known place:
 #
-#   * Run outputs, datasets and result workbooks live OUTSIDE this directory.
-#     The API is handed a path to them; it does not host them.
+#   * `data/` is where VEDA puts the project folders it makes -- see
+#     `config.data_root`. Runs land in `data/projects/<slug>/`. It is
+#     ignored below, and that line is what keeps research data out of the
+#     repository, so it is not a line to remove. $VEDA_DATA_DIR moves the
+#     whole directory elsewhere for a machine that keeps data on another
+#     disk.
+#   * A project can also be pointed at any folder on the machine -- an
+#     external drive, a lab share -- and most real runs are. The API is
+#     handed a path and writes there; those never come near this tree.
 #   * Third-party tools (NetMHCpan, NetMHCIIpan, Vaxign-ML, DeepTMHMM, ...)
 #     are fetched by the installer. Several are licensed to an individual and
 #     are not redistributable. They are never committed, here or anywhere.
 #
-# If this tree ever starts accumulating data, the right fix is to move the
-# data out, not to add a line below.
+# Note what `data/` being ignored costs: `git clean -xdf` removes ignored
+# files, so it deletes every project in there. That is the known trade of
+# keeping run output inside the checkout.
 
 # --- Python / FastAPI ------------------------------------------------------
 __pycache__/
@@ -107,8 +113,10 @@ logs/
 jobs/
 .veda/
 
-# --- Research data: must not be here in the first place --------------------
-# These lines are a backstop, not permission. See the note at the top.
+# --- Research data ---------------------------------------------------------
+# `data/` is deliberate: it is where VEDA makes project folders, and this
+# line is the only thing keeping gigabytes of run output out of the
+# repository. See the note at the top. The rest are a backstop.
 data/
 runs_done/
 projects/
