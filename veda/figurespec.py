@@ -221,8 +221,13 @@ ALL = (
     ),
     FigureSpec(
         slug="fig6", number=6, name="fig6_antigenic_score",
-        title="Antigenic Score by Peptide",
-        x_title="Antigenic Score", y_title="Peptide Sequence",
+        # Proteins, and a score. Vaxign-ML is handed
+        # `inputs/SB_proteins.fasta`, so every label on this figure that
+        # said "Peptide" named the wrong molecule; and the bars are the
+        # `protegenicity` column, not the 0/1 `prediction` the figure used
+        # to draw under the heading "Antigenic Score".
+        title="Protegenicity Score by Protein",
+        x_title="Protegenicity (0\u2013100)", y_title="Protein",
         category_field="Peptide", value_field="Antigenic_Score",
         orientation="h", palette="pastel1+set3+set2",
         font_size=12, bar_width=0.4, label_position="outside",

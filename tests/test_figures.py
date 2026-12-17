@@ -237,6 +237,44 @@ def test_figure_one_counts_the_filtered_fasta(project):
     assert bundle["fig1"]["has_data"] is True
 
 
+def test_figure_one_counts_a_fasta_upload_too(project):
+    """A FASTA project has no workbook to count, and used to report 0.
+
+    `total_uploaded` came only from a FragPipe `.xlsx`, so every project
+    started from a protein FASTA drew "Total Uploaded Peptides: 0" beside
+    a non-zero "Validated & Filtered" bar -- in a figure that goes into a
+    paper, saying the 25 sequences downstream came from nothing. In FASTA
+    mode `peptide.fasta` is a byte copy of the upload, so the honest answer
+    is the two bars being equal: nothing was dropped.
+    """
+    (project / "peptide.fasta").write_text(
+        ">SYNTH1\nMKTAYIAKQR\n>SYNTH2\nQLVEAGGGLV\n")
+    (project / "project_data.json").write_text(json.dumps({
+        "upload_and_filter": {"inputs": {"filename": "proteome.fasta"},
+                              "outputs": {"n_sequences": 2},
+                              "parameters": {"type": "fasta"}}}))
+    bundle = figures.load(project, no_counts())
+    counts = {r["Category"]: r["Count"] for r in bundle["fig1"]["records"]}
+    assert counts["Total Uploaded Peptides"] == 2
+
+
+def test_figure_one_still_prefers_the_workbook_it_can_see(project):
+    """A FragPipe project counts rows in the workbook, as it always did.
+
+    The recorded `n_sequences` is a FASTA-mode number; a FragPipe run
+    records `n_peptides` after filtering, which is the *other* bar.
+    """
+    (project / "peptide.fasta").write_text(">A\nMKTAYIAKQR\n")
+    (project / "project_data.json").write_text(json.dumps({
+        "upload_and_filter": {"outputs": {"n_peptides": 1},
+                              "parameters": {"type": "fragpipe"}}}))
+    bundle = figures.load(project, no_counts())
+    counts = {r["Category"]: r["Count"] for r in bundle["fig1"]["records"]}
+    assert counts["Total Uploaded Peptides"] == 0, (
+        "no workbook on disk, and a FragPipe run must not borrow the "
+        "FASTA-mode count")
+
+
 def test_figure_two_is_a_length_histogram(project):
     (project / "peptide.fasta").write_text(
         ">A\nMKTAYIAKQR\n>B\nQLVEAGGGLV\n>C\nMKTAY\n")
@@ -270,14 +308,31 @@ def test_figure_five_is_sorted_by_count(project):
 
 def test_the_fragpipe_workbook_is_found_whatever_it_is_called(project):
     (project / "anything_at_all.xlsx").write_bytes(b"not really a workbook")
-    assert figures.find_fragpipe_xlsx(project).name == "anything_at_all.xlsx"
+    assert figures.find_fragpipe_export(project).name == "anything_at_all.xlsx"
 
 
 def test_excel_lock_files_are_ignored(project):
     """Excel leaves ~$name.xlsx beside an open workbook; it is not the data."""
     (project / "~$real.xlsx").write_bytes(b"lock")
     (project / "real.xlsx").write_bytes(b"data")
-    assert figures.find_fragpipe_xlsx(project).name == "real.xlsx"
+    assert figures.find_fragpipe_export(project).name == "real.xlsx"
+
+
+def test_a_workbook_is_preferred_over_a_text_export(project):
+    """Both can be present -- step 1 copies the upload in beside the rest.
+    The workbook is the richer file and the order in EXPORT_SUFFIXES says
+    so, so the choice is not left to whichever name sorts first."""
+    (project / "a_export.tsv").write_text("Peptide Sequence\nAAAA\n")
+    (project / "z_export.xlsx").write_bytes(b"data")
+    assert figures.find_fragpipe_export(project).name == "z_export.xlsx"
+
+
+def test_an_unreadable_export_is_no_count_rather_than_a_wrong_one(project):
+    """`write_bytes(b"not really a workbook")` is what the test above
+    leaves on disk, and pandas cannot open it. Figure 1 must not then
+    publish a confident 0 -- it falls back to what the run recorded."""
+    (project / "broken.xlsx").write_bytes(b"not really a workbook")
+    assert figures.count_export_rows(project / "broken.xlsx") is None
 
 
 def test_vaxign_output_is_found_under_its_input_name(project):
@@ -403,3 +458,353 @@ def test_master_table_sorts_safe_peptides_first(project):
     df = figures.StateManager(project).get_real_master_df()
     assert list(df["Peptide"]) == ["SAFEPEP", "TOXICPEP"], \
         "a toxic peptide outranked a safe one on binding alone"
+
+
+# --- figure 6: the score, not the class call ---------------------------------
+
+def vaxign(project, rows):
+    """Vaxign-ML's result TSV, named after its input as the tool names it."""
+    (project / "vaxign" / "SB_proteins.result.tsv").write_text(
+        "sample\tprediction\tprotegenicity\n"
+        + "".join(f"{s}\t{p:f}\t{g:f}\n" for s, p, g in rows))
+
+
+def test_figure_six_plots_the_score_rather_than_the_class_call(project):
+    """`prediction` is 0 or 1. `protegenicity` is what ranked the proteins.
+
+    The figure was built from `prediction` under the title "Antigenic
+    Score", so a chart that claimed to rank candidates was twenty-five
+    bars of zero with two of one -- while the real score sat in the next
+    column of the same file.
+    """
+    vaxign(project, [("sp|SYN0001|OMPA_SYNTH", 0.0, 90.909091),
+                     ("sp|SYN0016|RPOB_SYNTH", 1.0, 97.5)])
+    bundle = figures.load(project, no_counts())
+    scores = {r["Peptide"]: r["Antigenic_Score"]
+              for r in bundle["fig6"]["records"]}
+    assert round(scores["sp|SYN0001|OMPA_SYNTH"], 3) == 90.909
+    assert round(scores["sp|SYN0016|RPOB_SYNTH"], 3) == 97.5
+
+
+def test_figure_six_keeps_the_class_call_beside_the_score(project):
+    """The Protective antigens panel counts `prediction`, and the two
+    numbers have to agree about the same protein."""
+    vaxign(project, [("sp|SYN0001|OMPA_SYNTH", 0.0, 90.909091),
+                     ("sp|SYN0016|RPOB_SYNTH", 1.0, 97.5)])
+    bundle = figures.load(project, no_counts())
+    calls = {r["Peptide"]: r["prediction"]
+             for r in bundle["fig6"]["records"]}
+    assert calls == {"sp|SYN0001|OMPA_SYNTH": 0.0,
+                     "sp|SYN0016|RPOB_SYNTH": 1.0}
+
+
+def test_figure_six_falls_back_to_the_call_for_a_result_without_the_score(
+        project):
+    """An older Vaxign-ML wrote no `protegenicity` column. Drawing nothing
+    is worse than drawing what is there."""
+    (project / "vaxign" / "SB_proteins.result.tsv").write_text(
+        "sample\tprediction\nsp|SYN0016|RPOB_SYNTH\t1.000000\n")
+    bundle = figures.load(project, no_counts())
+    record = bundle["fig6"]["records"][0]
+    assert record["Antigenic_Score"] == 1.0
+    assert bundle["fig6"]["has_data"] is True
+
+
+def test_figure_six_is_labelled_for_proteins_and_for_the_score():
+    """Vaxign-ML is handed `inputs/SB_proteins.fasta`. Every label on this
+    figure said "Peptide"."""
+    from veda import figurespec
+    spec = next(s for s in figurespec.ALL if s.slug == "fig6")
+    assert spec.title == "Protegenicity Score by Protein"
+    assert spec.y_title == "Protein"
+    assert "Protegenicity" in spec.x_title
+
+
+# --- the identifier column each tool actually writes --------------------------
+# Every reader here guessed the id column from the pair ("ID", "Subject").
+# The five tools write five different headers, and two of them are in
+# neither name:
+#
+#     AlgPred      Subject
+#     ToxinPred    ID
+#     IL2Pred      Subject
+#     IL4Pred      Sequence_ID   -- and the value keeps the FASTA ">"
+#     IFNEpitope   Seq_ID
+#
+# `row.get("ID", row.get("Subject", ""))` therefore returns "" for every
+# IFNEpitope and IL4Pred row. It does not raise, it does not log: the
+# identifier is empty, the join misses, and the figure is drawn from the
+# rows that happened to match. That is why these are asserted on the
+# numbers a figure reports, not on the helper.
+
+def cytokine_project(root, **files):
+    for sub in ("il4pred/il4pred",):
+        (root / sub).mkdir(parents=True, exist_ok=True)
+    for rel, text in files.items():
+        (root / rel).write_text(text)
+
+
+IFN_CSV = (
+    "Seq_ID,Sequence,ML_Score,BLAST_Score,Total_Score,Prediction\n"
+    "pep1,ACDEFGHIK,0.9,0,0.9,IFN-γ inducer\n"
+    "pep2,KLMNPQRST,0.8,0,0.8,IFN-γ inducer\n"
+    "pep3,WYACDEFGH,0.1,0,0.1,Non-inducer\n"
+)
+IL4_CSV = (
+    "Sequence_ID,Sequence,Score,Prediction\n"
+    ">pep1,ACDEFGHIK,0.9,IL4-inducing\n"
+    ">pep4,MNPQRSTVW,0.7,IL4-inducing\n"
+    ">pep3,WYACDEFGH,0.1,IL4 non-inducing\n"
+)
+IL2_CSV = (
+    "Subject,Sequence,ML Score,Prediction,PPV\n"
+    "pep1,ACDEFGHIK,0.9,il2 inducing,0.9\n"
+    "pep5,STVWYACDE,0.8,il2 inducing,0.8\n"
+)
+
+
+def test_every_ifn_inducer_is_counted_not_collapsed_into_one(project):
+    """Two inducers, two identifiers -- not one empty string twice.
+
+    `Seq_ID` is in neither name the reader looked for, so every row of
+    this file returned the same "" and the set of inducing peptides had
+    exactly one member however many there were.
+    """
+    cytokine_project(project,
+                     **{"ifnepitope/ifnepitope/ifnepitope_results.csv": IFN_CSV})
+    counts = figures.StateManager(project).get_pipeline_counts()
+    assert counts["Cytokine"] == 2
+
+
+def test_il4pred_reaches_the_cytokine_count_at_all(project):
+    """Step 11 runs, writes its file, and was read by nothing.
+
+    Its result was listed among the files that expire the figure cache --
+    so a change to it redrew figures that had never read it.
+    """
+    cytokine_project(project,
+                     **{"il4pred/il4pred/il4pred_results.csv": IL4_CSV})
+    counts = figures.StateManager(project).get_pipeline_counts()
+    assert counts["Cytokine"] == 2
+
+
+def test_a_peptide_induced_by_two_cytokines_is_still_one_peptide(project):
+    """pep1 is called an inducer by all three; pep3 by none."""
+    cytokine_project(project, **{
+        "ifnepitope/ifnepitope/ifnepitope_results.csv": IFN_CSV,
+        "il4pred/il4pred/il4pred_results.csv": IL4_CSV,
+        "il2pred/il2pred/il2pred_results.csv": IL2_CSV,
+    })
+    counts = figures.StateManager(project).get_pipeline_counts()
+    # pep1, pep2 (IFN), pep4 (IL-4), pep5 (IL-2). pep3 induces nothing.
+    assert counts["Cytokine"] == 4
+
+
+def test_the_il4_leading_angle_bracket_is_not_part_of_the_identifier(project):
+    """IL4Pred echoes the FASTA header verbatim, ">" and all.
+
+    Left on, ">pep1" and "pep1" are two different peptides and the same
+    peptide is counted twice the moment a second tool names it.
+    """
+    cytokine_project(project, **{
+        "il4pred/il4pred/il4pred_results.csv": IL4_CSV,
+        "ifnepitope/ifnepitope/ifnepitope_results.csv": IFN_CSV,
+    })
+    counts = figures.StateManager(project).get_pipeline_counts()
+    # pep1 is in both files. Four distinct peptides induce something.
+    assert counts["Cytokine"] == 3
+
+
+def test_figure_nine_has_a_bar_for_il4(project):
+    """Three cytokine steps run, three bars. IL-4 had none."""
+    cytokine_project(project, **{
+        "il4pred/il4pred/il4pred_results.csv": IL4_CSV,
+    })
+    (project / "inputs" / "safe_peptides.fasta").write_text(
+        ">pep1\nACDEFGHIK\n>pep3\nWYACDEFGH\n>pep4\nMNPQRSTVW\n")
+    rows = figures.load(project, no_counts())["fig9"]["records"]
+    bars = {r["Category"]: r["Count"] for r in rows}
+    assert bars["IL-4 Inducers"] == 2
+
+
+def test_figure_ten_counts_il4_in_the_attrition(project):
+    cytokine_project(project, **{
+        "il4pred/il4pred/il4pred_results.csv": IL4_CSV,
+    })
+    rows = figures.load(project, no_counts())["fig10"]["records"]
+    bars = {r["Category"]: r["Count"] for r in rows}
+    assert bars["IL-4 Inducers"] == 2
+
+
+# --- the file the Vaxign stage actually writes --------------------------------
+
+def test_the_vaxign_stage_counts_the_file_something_writes(project):
+    """`inputs/vaxign_peptides.fasta` is written by nothing in either tree.
+
+    `services/vaxign.py` writes `inputs/vaxign_sb_peptides.fasta`. Reading
+    the other name means the Vaxign stage reports "N/A" on every project
+    that has in fact run it, and `Protegenicity` in the master table is
+    0.0 for every peptide ever scored.
+    """
+    (project / "inputs" / "vaxign_sb_peptides.fasta").write_text(
+        ">p1\nACDEFGHIK\n>p2\nKLMNPQRST\n")
+    counts = figures.StateManager(project).get_pipeline_counts()
+    assert counts["Vaxign"] == 2
+
+
+# --- IFNEpitope's two output shapes -------------------------------------------
+# Predict mode writes one row per sequence. Scan mode slides a window and
+# writes one row per WINDOW, with an extra Pattern_ID column and Seq_ID
+# repeating down the file:
+#
+#     Seq_ID,Pattern_ID,Sequence,ML_Score,BLAST_Score,Total_Score,Prediction
+#     pep1,Pattern_1,ACDEFGHIK,0.54,0,0.54,IFN-γ inducer
+#     pep1,Pattern_2,CDEFGHIKL,0.63,0,0.63,IFN-γ inducer
+#
+# Counting rows then counts windows. Six peptides scanned at width 9 give
+# 23 rows, so Figure 9 drew an "IFN-γ Inducers" bar of 23 beside an
+# "Input (Non-Toxic Peptides)" bar of 6 -- a subset four times the size of
+# the set it came from. Counting distinct identifiers is the same number
+# in predict mode and the right one in scan mode.
+
+IFN_SCAN_CSV = (
+    "Seq_ID,Pattern_ID,Sequence,ML_Score,BLAST_Score,Total_Score,Prediction\n"
+    "pep1,Pattern_1,ACDEFGHIK,0.54,0,0.54,IFN-γ inducer\n"
+    "pep1,Pattern_2,CDEFGHIKL,0.63,0,0.63,IFN-γ inducer\n"
+    "pep1,Pattern_3,DEFGHIKLM,0.61,0,0.61,IFN-γ inducer\n"
+    "pep2,Pattern_1,KKLVFFAED,0.60,0,0.60,IFN-γ inducer\n"
+    "pep2,Pattern_2,KLVFFAEDV,0.20,0,0.20,Non-inducer\n"
+    "pep3,Pattern_1,WYACDEFGH,0.10,0,0.10,Non-inducer\n"
+)
+
+
+def test_a_scanned_protein_is_one_inducer_not_one_per_window(project):
+    """Two of the three sequences have an inducing window. Not four."""
+    cytokine_project(project, **{
+        "ifnepitope/ifnepitope/ifnepitope_results.csv": IFN_SCAN_CSV})
+    rows = figures.load(project, no_counts())["fig9"]["records"]
+    bars = {r["Category"]: r["Count"] for r in rows}
+    assert bars["IFN-γ Inducers"] == 2
+
+
+def test_the_scan_bar_cannot_exceed_the_set_it_came_from(project):
+    """The property that made the old number obviously wrong on sight."""
+    cytokine_project(project, **{
+        "ifnepitope/ifnepitope/ifnepitope_results.csv": IFN_SCAN_CSV})
+    (project / "inputs" / "safe_peptides.fasta").write_text(
+        ">pep1\nACDEFGHIKLM\n>pep2\nKKLVFFAEDVG\n>pep3\nWYACDEFGH\n")
+    bars = {r["Category"]: r["Count"]
+            for r in figures.load(project, no_counts())["fig9"]["records"]}
+    assert bars["IFN-γ Inducers"] <= bars["Input (Non-Toxic Peptides)"]
+
+
+def test_predict_mode_counts_are_unchanged_by_the_deduplication(project):
+    """One row per sequence already, so distinct ids and rows agree."""
+    cytokine_project(project, **{
+        "ifnepitope/ifnepitope/ifnepitope_results.csv": IFN_CSV})
+    bars = {r["Category"]: r["Count"]
+            for r in figures.load(project, no_counts())["fig9"]["records"]}
+    assert bars["IFN-γ Inducers"] == 2
+
+
+# --- what step 1 was actually handed ------------------------------------------
+# Figure 1 is "uploaded vs validated". The uploaded half was read only from
+# `*.xlsx`, but step 1 accepts a FragPipe export as .tsv, .xlsx OR .csv
+# (UPLOAD_SUFFIXES in services/step1.py). A project started from a .tsv --
+# which is what FragPipe writes by default -- therefore published a figure
+# reading "Total Uploaded Peptides: 0" beside a non-zero validated bar: the
+# peptides downstream came from nowhere.
+
+FRAGPIPE_TSV = (
+    "Peptide Sequence\tProtein ID\tProtein Description\n"
+    "AAAAAEQQQFYL\tF1MPE5\tImportin 5\n"
+    "ACDEFGHIKLMN\tP12345\tSomething else\n"
+    "KKLVFFAEDVGS\tQ67890\tA third one\n"
+)
+
+
+def test_a_fragpipe_tsv_export_is_counted_like_a_workbook(project):
+    (project / "peptides.tsv").write_text(FRAGPIPE_TSV)
+    (project / "peptide.fasta").write_text(">p1\nAAAAAEQQQFYL\n>p2\nACDEFGHIKLMN\n")
+    bars = {r["Category"]: r["Count"]
+            for r in figures.load(project, no_counts())["fig1"]["records"]}
+    assert bars["Total Uploaded Peptides"] == 3
+    assert bars["Validated & Filtered Peptides"] == 2
+
+
+def test_a_csv_export_is_counted_too(project):
+    (project / "peptides.csv").write_text(
+        FRAGPIPE_TSV.replace("\t", ","))
+    (project / "peptide.fasta").write_text(">p1\nAAAAAEQQQFYL\n")
+    bars = {r["Category"]: r["Count"]
+            for r in figures.load(project, no_counts())["fig1"]["records"]}
+    assert bars["Total Uploaded Peptides"] == 3
+
+
+def test_validated_never_exceeds_uploaded_when_the_export_is_there(project):
+    """The property that made the published figure obviously wrong."""
+    (project / "peptides.tsv").write_text(FRAGPIPE_TSV)
+    (project / "peptide.fasta").write_text(
+        ">p1\nAAAAAEQQQFYL\n>p2\nACDEFGHIKLMN\n>p3\nKKLVFFAEDVGS\n")
+    bars = {r["Category"]: r["Count"]
+            for r in figures.load(project, no_counts())["fig1"]["records"]}
+    assert bars["Total Uploaded Peptides"] >= bars["Validated & Filtered Peptides"]
+
+
+# --- a denominator the numerators came from -----------------------------------
+# Figure 9's input bar was the safe-peptide set, falling back to ToxinPred's
+# non-toxic count when that set had never been built. But the cytokine tools
+# are run on whatever the user chose, which need not be either: on a real
+# project the bar read 5 beside IL-2 Inducers 26 and IFN-γ Inducers 10 --
+# three subsets of a set of five, two of them larger than it.
+
+def test_the_cytokine_input_bar_is_what_the_tools_actually_scored(project):
+    """No safe-peptide set: the denominator is the file's own row count."""
+    cytokine_project(project, **{
+        "il2pred/il2pred/il2pred_results.csv": IL2_CSV,
+        "ifnepitope/ifnepitope/ifnepitope_results.csv": IFN_CSV,
+    })
+    (project / "toxinpred/toxinpred").mkdir(parents=True, exist_ok=True)
+    (project / "toxinpred/toxinpred/toxinpred_results.csv").write_text(
+        "ID,Prediction\npep1,Non-Toxin\npep2,Toxin\n")
+    bars = {r["Category"]: r["Count"]
+            for r in figures.load(project, no_counts())["fig9"]["records"]}
+    for name in ("IL-2 Inducers", "IL-4 Inducers", "IFN-γ Inducers"):
+        assert bars[name] <= bars["Input (Non-Toxic Peptides)"], name
+
+
+def test_the_safe_set_is_still_preferred_when_it_exists(project):
+    """Built properly, the set is the honest denominator and stays."""
+    cytokine_project(project, **{
+        "ifnepitope/ifnepitope/ifnepitope_results.csv": IFN_CSV})
+    (project / "inputs" / "safe_peptides.fasta").write_text(
+        ">pep1\nACDEFGHIK\n>pep2\nKLMNPQRST\n>pep3\nWYACDEFGH\n>pep9\nAAAAAAAAA\n")
+    bars = {r["Category"]: r["Count"]
+            for r in figures.load(project, no_counts())["fig9"]["records"]}
+    assert bars["Input (Non-Toxic Peptides)"] == 4
+
+
+# --- a stage with no number is not a stage that produced nothing --------------
+# Figure 10 is the attrition through the pipeline, so every bar is read as a
+# subset of the one above it. "Antigenic Peptides" came from the Vaxign
+# peptide set, and when that set has not been built the count fell to 0 --
+# giving a funnel that went 27 strong binders, 0 antigenic, 9 non-allergenic.
+# Nothing can be drawn from zero. The module keeps "N/A" and 0 apart
+# everywhere else; this is the one place it stopped.
+
+def test_a_stage_with_no_number_is_left_out_rather_than_drawn_as_zero(project):
+    (project / "algpred/algpred/algpred_results.csv").write_text(
+        "Subject,Prediction\np1,Non-Allergen\np2,Allergen\n")
+    rows = figures.load(project, no_counts())["fig10"]["records"]
+    names = [r["Category"] for r in rows]
+    assert "Antigenic Peptides" not in names
+    assert "Non-Allergenic Peptides" in names
+
+
+def test_a_stage_that_really_produced_nothing_still_shows_its_zero(project):
+    """An empty set is a result. Only an absent one is left out."""
+    (project / "inputs" / "vaxign_sb_peptides.fasta").write_text("")
+    counts = figures.StateManager(project).get_pipeline_counts()
+    rows = figures.load(project, counts)["fig10"]["records"]
+    bars = {r["Category"]: r["Count"] for r in rows}
+    assert bars["Antigenic Peptides"] == 0

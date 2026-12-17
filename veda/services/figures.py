@@ -46,7 +46,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from .. import config
+from .. import config, projects
 from . import fsinfo
 
 #: (strong, weak) %rank cutoffs, per tool. See the module docstring.
@@ -119,18 +119,45 @@ def signature(project_dir):
     return tuple(parts)
 
 
-def find_fragpipe_xlsx(project_dir):
-    """The uploaded FragPipe workbook, whatever it is called.
+#: What step 1 accepts as a FragPipe export, in the order preferred here.
+#: It has to agree with services/step1.py UPLOAD_SUFFIXES["fragpipe"]: the
+#: figure read only `*.xlsx` while step 1 took .tsv and .csv as well, and
+#: FragPipe writes .tsv by default -- so the common case published a
+#: figure whose "Total Uploaded Peptides" bar was 0.
+EXPORT_SUFFIXES = (".xlsx", ".tsv", ".csv")
+
+
+def find_fragpipe_export(project_dir):
+    """The uploaded FragPipe export, whatever it is called or formatted as.
 
     The path here was once hardcoded to a single lab's filename, so Figure 1's
     "Total Peptides Uploaded" bar read 0 for every project whose upload
     happened to be called anything else.
     """
     project_dir = Path(project_dir)
-    candidates = sorted(project_dir.glob("*.xlsx")) + \
-        sorted(project_dir.glob("uploads/*.xlsx"))
-    candidates = [c for c in candidates if not c.name.startswith("~$")]
-    return candidates[0] if candidates else None
+    for suffix in EXPORT_SUFFIXES:
+        candidates = sorted(project_dir.glob(f"*{suffix}")) + \
+            sorted(project_dir.glob(f"uploads/*{suffix}"))
+        # "~$name.xlsx" is Excel's lock file for an open workbook, not an
+        # export. It parses as nothing and is never what was uploaded.
+        candidates = [c for c in candidates if not c.name.startswith("~$")]
+        if candidates:
+            return candidates[0]
+    return None
+
+
+def count_export_rows(path):
+    """How many peptide rows an export holds, or None if it cannot be read."""
+    path = Path(path)
+    try:
+        if path.suffix == ".xlsx":
+            return len(pd.read_excel(path))
+        # The two text formats differ only in their separator, and
+        # sep=None with the python engine sniffs it -- which also covers a
+        # .csv that is really tab-separated, as exports often are.
+        return len(pd.read_csv(path, sep=None, engine="python"))
+    except Exception:
+        return None
 
 
 def find_vaxign_result(project_dir):
@@ -145,6 +172,39 @@ def find_vaxign_result(project_dir):
         return f
     generic = vax_dir / "result.tsv"
     return generic if generic.exists() else None
+
+
+#: The identifier column each tool writes, and they are all different.
+#: AlgPred and IL2Pred say "Subject", ToxinPred says "ID", IFNEpitope says
+#: "Seq_ID", IL4Pred says "Sequence_ID". Every reader below used to guess
+#: from the pair ("ID", "Subject"), which covers three of the five -- so
+#: IFNEpitope and IL4Pred rows came back with an empty identifier, joined
+#: against nothing, and dropped out of the figure in silence.
+ID_COLUMNS = ("Subject", "ID", "Seq_ID", "Sequence_ID", "Peptide_ID")
+
+
+def row_id(row):
+    """The peptide identifier in a Raghava result row, whatever it is called.
+
+    The leading ">" goes with it: IL4Pred echoes the FASTA header verbatim,
+    so its ids arrive as ">pep1" while every other tool writes "pep1". Left
+    on, the same peptide is two peptides as soon as two tools name it, and
+    a union across tools over-counts.
+    """
+    for column in ID_COLUMNS:
+        value = row.get(column)
+        if value:
+            return value.strip().lstrip(">").strip()
+    return ""
+
+
+#: The three cytokine steps, and the exact string each writes when it
+#: calls a peptide an inducer. Read in step order: IL-2, IL-4, IFN-gamma.
+CYTOKINE_RESULTS = (
+    ("il2pred/il2pred/il2pred_results.csv", "il2 inducing"),
+    ("il4pred/il4pred/il4pred_results.csv", "IL4-inducing"),
+    ("ifnepitope/ifnepitope/ifnepitope_results.csv", "IFN-γ inducer"),
+)
 
 
 def _count_fasta(path):
@@ -223,23 +283,35 @@ class StateManager:
                 count_fasta("inputs/peptide.fasta")
 
         counts["MHC"] = count_fasta("inputs/SB_peptides.fasta")
-        counts["Vaxign"] = count_fasta("inputs/vaxign_peptides.fasta")
+        # The name the Vaxign step actually writes. `vaxign_peptides.fasta`
+        # was read here and in two more places below, and is produced by
+        # nothing in either tree -- so this stage read "N/A" on every
+        # project that had run it. services/vaxign.py OUT_FASTA is the
+        # file; the older name is kept as a fallback for a project
+        # carried over from a tree that did write it.
+        counts["Vaxign"] = (count_fasta("inputs/vaxign_sb_peptides.fasta")
+                            if (self.project_dir
+                                / "inputs/vaxign_sb_peptides.fasta").exists()
+                            else count_fasta("inputs/vaxign_peptides.fasta"))
         counts["Safety"] = count_fasta("inputs/safe_peptides.fasta")
 
-        # A peptide counts once even if both tools call it an inducer.
-        il2_res = self.project_dir / "il2pred" / "il2pred" / "il2pred_results.csv"
-        ifn_res = self.project_dir / "ifnepitope" / "ifnepitope" / "ifnepitope_results.csv"
+        # A peptide counts once however many of the three call it an
+        # inducer. IL4Pred was missing from this union entirely: step 11
+        # ran, wrote its file, had that file listed among the ones that
+        # expire the figure cache, and was then read by nothing at all.
         cytokine = set()
-        for res_file, wanted in ((il2_res, "il2 inducing"),
-                                 (ifn_res, "IFN-γ inducer")):
+        for rel, wanted in CYTOKINE_RESULTS:
+            res_file = self.project_dir / rel
             if not res_file.exists():
                 continue
             try:
                 with open(res_file, "r") as handle:
                     for row in csv.DictReader(handle):
                         pred = row.get("Prediction", "").strip()
-                        if pred.lower() == wanted.lower() or pred == wanted:
-                            cytokine.add(row.get("ID", row.get("Subject", "")))
+                        if pred.lower() == wanted.lower():
+                            identifier = row_id(row)
+                            if identifier:
+                                cytokine.add(identifier)
             except Exception:
                 pass
         if cytokine:
@@ -256,6 +328,7 @@ class StateManager:
         """
         mapping = {}
         for name in ("inputs/SB_peptides.fasta", "inputs/WB_peptides.fasta",
+                     "inputs/vaxign_sb_peptides.fasta",
                      "inputs/vaxign_peptides.fasta",
                      "inputs/safe_peptides.fasta"):
             path = self.project_dir / name
@@ -326,7 +399,7 @@ class StateManager:
             try:
                 with open(path, "r") as handle:
                     for row in csv.DictReader(handle):
-                        pid = row.get(id_keys[0], row.get(id_keys[1], "")).strip()
+                        pid = row_id(row)
                         if row.get("Prediction") != safe_value:
                             sink.add(header_to_seq.get(pid, pid))
             except Exception:
@@ -343,7 +416,7 @@ class StateManager:
             try:
                 with open(ifn_file, "r") as handle:
                     for row in csv.DictReader(handle):
-                        pid = row.get("ID", row.get("Subject", "")).strip()
+                        pid = row_id(row)
                         pep = header_to_seq.get(pid, pid)
                         if pep in data:
                             data[pep]["IFN_gamma_Score"] = \
@@ -351,7 +424,12 @@ class StateManager:
             except Exception:
                 pass
 
-        vax_peps = self.project_dir / "inputs/vaxign_peptides.fasta"
+        # Same name correction as get_pipeline_counts: reading the file
+        # nothing writes left Protegenicity at 0.0 for every peptide in
+        # the master table, on every project.
+        vax_peps = self.project_dir / "inputs/vaxign_sb_peptides.fasta"
+        if not vax_peps.exists():
+            vax_peps = self.project_dir / "inputs/vaxign_peptides.fasta"
         if vax_peps.exists():
             try:
                 with open(vax_peps, "r") as handle:
@@ -376,6 +454,25 @@ class StateManager:
 
 # --- the ten figures --------------------------------------------------------
 
+def _uploaded_sequences(project_dir):
+    """How many sequences step 1 was handed, when it was handed a FASTA.
+
+    Read from the run's own record rather than counted off disk: the
+    uploaded file can be deleted from the project folder afterwards, and
+    the figure still has to say what the run saw. `n_sequences` is written
+    only by FASTA mode -- FragPipe mode records `n_peptides`, which is a
+    count *after* filtering and so the other bar of this figure.
+    """
+    entry = projects.read_metadata(project_dir).get("upload_and_filter")
+    if not isinstance(entry, dict):
+        return 0
+    value = (entry.get("outputs") or {}).get("n_sequences")
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0
+
+
 def _panel(records, has_data):
     return {"records": records, "has_data": bool(has_data)}
 
@@ -398,13 +495,20 @@ def load(project_dir, counts):
     fragpipe_count = input_count if isinstance(input_count, int) else 0
 
     # --- Figure 1: how much came in, how much survived filtering
+    #
+    # A FASTA project has no workbook to count. This used to be the whole
+    # of the bar, so every project started from a protein FASTA published a
+    # figure reading "Total Uploaded Peptides: 0" beside a non-zero
+    # "Validated & Filtered" bar -- which says the peptides downstream came
+    # from nowhere. In FASTA mode `peptide.fasta` is a byte copy of the
+    # upload, so the two bars being equal is not a fudge: it is the true
+    # statement that step 1 dropped nothing.
     total_uploaded = 0
-    fragpipe_file = find_fragpipe_xlsx(project_dir)
+    fragpipe_file = find_fragpipe_export(project_dir)
     if fragpipe_file is not None:
-        try:
-            total_uploaded = len(pd.read_excel(fragpipe_file))
-        except Exception:
-            total_uploaded = 0
+        total_uploaded = count_export_rows(fragpipe_file) or 0
+    else:
+        total_uploaded = _uploaded_sequences(project_dir)
 
     pep_file = project_dir / "peptide.fasta"
     validated = _count_fasta(pep_file) or 0
@@ -542,17 +646,39 @@ def load(project_dir, counts):
     else:
         out["fig5"] = _panel([{"Category": "No data", "Count": 0}], False)
 
-    # --- Figure 6: antigenic score
+    # --- Figure 6: protegenicity
+    #
+    # THE SCORE, NOT THE CLASS CALL. Vaxign-ML's result has both: a
+    # `prediction` column, which is 0 or 1, and a `protegenicity` column,
+    # which is the 0-100 score it ranked the proteins by. This figure was
+    # built from `prediction` and titled "Antigenic Score", so a bar chart
+    # that claimed to be a score was in fact 25 bars of 0 with two of 1 --
+    # nothing to compare, nothing to rank, and no sign that the real score
+    # was in the same file. `prediction` survives in each record, because
+    # it is still what the Protective antigens panel counts.
+    #
+    # It is also proteins, not peptides: Vaxign-ML is given
+    # `inputs/SB_proteins.fasta`. The axis titles in figurespec.py say so
+    # now.
     fig6_records = None
     vax_file = find_vaxign_result(project_dir)
     if vax_file is not None:
         try:
             vax_df = pd.read_csv(vax_file, sep="\t")
             if "sample" in vax_df.columns and "prediction" in vax_df.columns:
-                head = vax_df[["sample", "prediction"]].head(20)
+                scored = ("protegenicity" if "protegenicity" in vax_df.columns
+                          else "prediction")
+                # Named once. Asking pandas for the same column twice --
+                # which is what an older result with no `protegenicity`
+                # does -- hands back a DataFrame with two columns of that
+                # name, and every lookup on a row then returns a Series.
+                wanted = ["sample", "prediction"]
+                if scored not in wanted:
+                    wanted.append(scored)
+                head = vax_df[wanted].head(20)
                 fig6_records = [
                     {"Peptide": r["sample"], "prediction": r["prediction"],
-                     "Antigenic_Score": r["prediction"]}
+                     "Antigenic_Score": r[scored]}
                     for _, r in head.iterrows()] or None
         except Exception:
             fig6_records = None
@@ -564,7 +690,13 @@ def load(project_dir, counts):
             False)
 
     vax_count = counts.get("Vaxign", "N/A")
-    antigenic_count = vax_count if isinstance(vax_count, int) else 0
+    # None, not 0. Figure 10 reads every bar as a subset of the one above
+    # it, so a stage with no number at all must not be drawn as a stage
+    # that produced nothing: the funnel went 27 strong binders, 0
+    # antigenic, 9 non-allergenic, and nothing comes out of zero. The
+    # rest of this module keeps "N/A" and 0 apart; this is where it
+    # stopped doing so.
+    antigenic_count = vax_count if isinstance(vax_count, int) else None
 
     # --- Figures 7 and 8: allergenicity, then toxicity
     def _verdicts(path, safe_label):
@@ -586,7 +718,7 @@ def load(project_dir, counts):
     total_alg, non_alg, allergenic = _verdicts(alg_file, "Non-Allergen")
     out["fig7"] = _panel([
         {"Category": "Input (Antigenic Peptides)",
-         "Count": total_alg if alg_file.exists() else antigenic_count},
+         "Count": total_alg if alg_file.exists() else (antigenic_count or 0)},
         {"Category": "Non-Allergen", "Count": non_alg},
         {"Category": "Allergen", "Count": allergenic},
     ], alg_file.exists())
@@ -604,35 +736,65 @@ def load(project_dir, counts):
     safe_file = project_dir / "inputs" / "safe_peptides.fasta"
     total_safe = _count_fasta(safe_file) or 0
 
-    il2_count = 0
-    il2_file = project_dir / "il2pred" / "il2pred" / "il2pred_results.csv"
-    if il2_file.exists():
+    # One pass over the three, in step order. IL-4 had no bar at all: the
+    # step ran, the file was written, and Figure 9 reported on the two
+    # cytokines either side of it as though the third had not been asked.
+    # Distinct identifiers, not rows. IFNEpitope in Scan mode writes one
+    # row per sliding WINDOW, with Seq_ID repeating down the file, so
+    # counting rows counted windows: six peptides scanned at width 9 gave
+    # 23 "inducers" against an input bar of 6. In Predict mode -- and for
+    # IL2Pred and IL4Pred, which have no scan mode -- each identifier
+    # appears once and this is the same number it always was.
+    #
+    # The step page's own tally still counts rows, and that is right
+    # there: it is describing its own file, which really does have 23.
+    counted, totals, ran = {}, {}, {}
+    for rel, wanted in CYTOKINE_RESULTS:
+        res_file = project_dir / rel
+        ran[rel] = res_file.exists()
+        inducers, scored = set(), set()
         try:
-            with open(il2_file, "r") as handle:
-                il2_count = sum(
-                    1 for row in csv.DictReader(handle)
-                    if row.get("Prediction", "").strip().lower() == "il2 inducing")
-        except Exception:
-            pass
-
-    ifn_count = 0
-    ifn_file = project_dir / "ifnepitope" / "ifnepitope" / "ifnepitope_results.csv"
-    if ifn_file.exists():
-        try:
-            with open(ifn_file, "r") as handle:
-                for row in csv.DictReader(handle):
+            with open(res_file, "r") as handle:
+                for n, row in enumerate(csv.DictReader(handle)):
                     pred = row.get("Prediction", "").strip().lower()
-                    if pred in ("ifn-γ inducer", "inducer"):
-                        ifn_count += 1
+                    # A row with no identifier at all still counts as one;
+                    # falling back to the row number keeps it distinct
+                    # rather than merging every such row.
+                    identifier = row_id(row) or f"__row{n}"
+                    scored.add(identifier)
+                    # "inducer" bare: an older IFNEpitope build wrote it,
+                    # and projects from it are still opened.
+                    if pred == wanted.lower() or (
+                            "ifnepitope" in rel and pred == "inducer"):
+                        inducers.add(identifier)
         except Exception:
             pass
+        counted[rel] = len(inducers)
+        totals[rel] = len(scored)
+
+    il2_rel, il4_rel, ifn_rel = (rel for rel, _ in CYTOKINE_RESULTS)
+    il2_count = counted[il2_rel]
+    il4_count = counted[il4_rel]
+    ifn_count = counted[ifn_rel]
+    il2_file = project_dir / il2_rel
+    ifn_file = project_dir / ifn_rel
+
+    # The denominator has to be a set the three numerators came out of.
+    # It was the safe-peptide set, falling back to ToxinPred's non-toxic
+    # count -- but the cytokine tools are run on whatever input the user
+    # chose, which need not be either. On a real project that gave an
+    # input bar of 5 beside IL-2 Inducers 26 and IFN-γ Inducers 10. Where
+    # the set was never built, the honest denominator is how many
+    # peptides these tools actually scored.
+    cytokine_input = (total_safe if safe_file.exists()
+                      else (max(totals.values(), default=0) or non_tox))
 
     out["fig9"] = _panel([
-        {"Category": "Input (Non-Toxic Peptides)",
-         "Count": total_safe if safe_file.exists() else non_tox},
+        {"Category": "Input (Non-Toxic Peptides)", "Count": cytokine_input},
         {"Category": "IL-2 Inducers", "Count": il2_count},
+        {"Category": "IL-4 Inducers", "Count": il4_count},
         {"Category": "IFN-γ Inducers", "Count": ifn_count},
-    ], il2_file.exists() or ifn_file.exists())
+    ], any(ran.values()))
 
     # --- Figure 10: the attrition through the whole pipeline
     attrition = [
@@ -641,12 +803,16 @@ def load(project_dir, counts):
         ("Antigenic Peptides", antigenic_count),
         ("Non-Allergenic Peptides", non_alg),
         ("Non-Toxic Peptides", non_tox),
+        # The last three are branches off the same non-toxic set rather
+        # than a chain: a peptide can induce all three or none, so these
+        # do not have to descend. The first five do.
         ("IL-2 Inducers", il2_count),
+        ("IL-4 Inducers", il4_count),
         ("IFN-γ Inducers", ifn_count),
     ]
     out["fig10"] = _panel(
-        [{"Category": k, "Count": v} for k, v in attrition],
-        any(v > 0 for _, v in attrition))
+        [{"Category": k, "Count": v} for k, v in attrition if v is not None],
+        any(v for _, v in attrition if v is not None))
 
     return out
 
