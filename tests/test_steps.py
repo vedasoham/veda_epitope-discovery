@@ -245,9 +245,12 @@ def test_the_two_tools_that_cannot_take_one_sequence_say_so(tmp_path):
     A guard over all five would refuse two runs that work, which is a worse
     bug than the one it prevents.
     """
-    write_fasta(tmp_path / "inputs/safe_peptides.fasta",
+    write_fasta(tmp_path / "inputs/vaxign_sb_peptides.fasta",
                 [("p1", "ACDEFGHIKL")])
 
+    # Not `inputs/safe_peptides.fasta`: that is the file these two produce
+    # between them, and they no longer take it back as input. Any peptide
+    # file they do accept exercises the guard the same way.
     for key in ("algpred", "toxinpred"):
         step = steps.by_key(key)
         reason = steps.gate_reason(step, tmp_path, steps.defaults(step))
@@ -262,7 +265,7 @@ def test_the_two_tools_that_cannot_take_one_sequence_say_so(tmp_path):
 
 
 def test_a_second_sequence_is_enough_for_the_guard(tmp_path):
-    write_fasta(tmp_path / "inputs/safe_peptides.fasta",
+    write_fasta(tmp_path / "inputs/vaxign_sb_peptides.fasta",
                 [("p1", "ACDEFGHIKL"), ("p2", "MNPQRSTVWY")])
     for key in ("algpred", "toxinpred"):
         step = steps.by_key(key)
@@ -277,11 +280,161 @@ def test_the_guard_counts_what_survives_the_length_filter(tmp_path):
     would let exactly the failing case through: a 3-mer next to a real
     peptide passes a count of two and reaches AlgPred as a single row.
     """
-    write_fasta(tmp_path / "inputs/safe_peptides.fasta",
+    write_fasta(tmp_path / "inputs/vaxign_sb_peptides.fasta",
                 [("p1", "ACDEFGHIKL"), ("short", "AC")])
     step = steps.by_key("algpred")
     reason = steps.gate_reason(step, tmp_path, steps.defaults(step))
     assert reason is not None and "1 sequence" in reason, reason
+
+
+def test_the_safety_pair_do_not_eat_their_own_output(tmp_path):
+    """AlgPred and ToxinPred must not default to the file they produce.
+
+    `inputs/safe_peptides.fasta` is AlgPred's verdict intersected with
+    ToxinPred's. The choices are ordered best-first and it used to sit at
+    the front of everybody's list, so the moment the intersection existed
+    both steps silently switched to it: a re-run then scored the peptides
+    they had already cleared, reported them all clean, and the rebuilt
+    intersection shrank again. Nothing on the page said the input had
+    changed.
+
+    The trap needs two runs to spring, which is why it survived -- the
+    first run of each step is correct.
+    """
+    write_fasta(tmp_path / "inputs/vaxign_sb_peptides.fasta",
+                [("p1", "ACDEFGHIKL"), ("p2", "MNPQRSTVWY")])
+    write_fasta(tmp_path / "inputs/safe_peptides.fasta",
+                [("p1", "ACDEFGHIKL")])
+
+    for key in ("algpred", "toxinpred"):
+        step = steps.by_key(key)
+        assert "inputs/safe_peptides.fasta" not in step.choices, key
+        chosen = steps.resolve_input(step, tmp_path)
+        assert chosen.name == "vaxign_sb_peptides.fasta", (key, chosen)
+
+    # Steps 10, 11 and 12 are the opposite case and must keep it first:
+    # consuming the safe set is the whole point of where they sit.
+    for key in ("il2pred", "il4pred", "ifnepitope"):
+        step = steps.by_key(key)
+        chosen = steps.resolve_input(step, tmp_path)
+        assert chosen.name == "safe_peptides.fasta", (key, chosen)
+
+
+def test_every_fallback_names_a_file_something_can_produce(tmp_path):
+    """A gate that names an unmakeable file sends somebody looking for it.
+
+    ToxinPred's fallback was `inputs/vaxign_peptides.fasta`, which nothing
+    in this tree writes -- nor in the Streamlit app it was ported from.
+    On an empty project its gate asked for a file that cannot be made.
+    """
+    produced = {
+        # services/vaxign.py OUT_FASTA, via "Extract SB peptides".
+        "inputs/vaxign_sb_peptides.fasta",
+        # services/safety.py SAFE_PEPTIDES / SAFE_PROTEINS.
+        "inputs/safe_peptides.fasta", "inputs/safe_proteins.fasta",
+        # services/step1.py and the MHC filter builder.
+        "peptide.fasta", "master_proteins.fasta",
+        "inputs/SB_peptides.fasta", "inputs/WB_peptides.fasta",
+        "inputs/NB_peptides.fasta", "inputs/SB_proteins.fasta",
+        "inputs/deeploc_filtered_proteins.fasta",
+    }
+    for step in steps.ALL:
+        # Step 1 has no fallback at all: nothing exists to name until
+        # something has been uploaded. It stores that as "", not None.
+        if not step.fallback:
+            continue
+        assert step.fallback in produced, (step.key, step.fallback)
+
+
+#: What each Raghava tool does when the flag is left off, read out of the
+#: installed script -- argparse `default=`, or the `if args.x == None`
+#: branch where the tool fills it in by hand. Checked against the sources
+#: on 2026-12-17; see the test below for why these are written down.
+TOOL_DEFAULTS = {
+    ("algpred", "threshold"): 0.3,
+    ("toxinpred", "threshold"): 0.6,
+    ("toxinpred", "model"): 1,
+    ("il2pred", "threshold"): 0.38,
+    ("il2pred", "job"): 1,
+    ("il2pred", "model"): 1,
+    ("il4pred", "threshold"): 0.5,
+    ("il4pred", "host"): 1,
+    ("il4pred", "job"): 1,
+    ("ifnepitope", "threshold"): 0.49,
+    ("ifnepitope", "host"): 1,
+    ("ifnepitope", "job"): 1,
+}
+
+#: Where this pipeline deliberately differs, and why. Anything not in here
+#: has to match the tool.
+DELIBERATE = {
+    # AlgPred's own default is AAC alone. Hybrid is better and the BLAST
+    # database ships with the tool here, so the extra cost is affordable.
+    # The help text says whose choice it is.
+    ("algpred", "model"): 2,
+}
+
+
+@pytest.mark.parametrize("key,name", sorted(TOOL_DEFAULTS))
+def test_a_default_matches_the_tool_or_says_it_does_not(key, name):
+    """A parameter left alone must do what the tool would do alone.
+
+    Three had drifted. IL2Pred's threshold sat at 0.6 against the tool's
+    0.38 -- a far more conservative call on every peptide -- while the
+    worker and pipeline.py both passed 0.38, so only this layer disagreed.
+    IFNEpitope's sat at 0.5 against 0.49.
+
+    Both were unreachable on their own slider, which is how it happened:
+    step 0.05 cannot express 0.38 or 0.49, so a round neighbour went in.
+    The sliders are 0.01 now. That is also why this list is written down
+    rather than read from the installed tool -- the point is to notice
+    when the two part company, which reading the tool would hide.
+    """
+    spec = next(p for p in steps.by_key(key).params if p.name == name)
+    assert spec.default == TOOL_DEFAULTS[(key, name)]
+
+
+@pytest.mark.parametrize("key,name", sorted(DELIBERATE))
+def test_a_deliberate_difference_is_still_the_one_intended(key, name):
+    spec = next(p for p in steps.by_key(key).params if p.name == name)
+    assert spec.default == DELIBERATE[(key, name)]
+
+
+@pytest.mark.parametrize("key,name", sorted(TOOL_DEFAULTS))
+def test_a_slider_can_express_its_own_default(key, name):
+    """A default the control cannot reach is a default you cannot restore.
+
+    Nudge IL2Pred's old 0.05-step slider off 0.38 and there was no way
+    back to it, which makes "the tool's default" unrecoverable by hand.
+    """
+    spec = next(p for p in steps.by_key(key).params if p.name == name)
+    if spec.kind != "slider":
+        return
+    low, step = spec.minimum or 0, spec.step
+    steps_away = (spec.default - low) / step
+    assert abs(steps_away - round(steps_away)) < 1e-6, (
+        f"{key}.{name}={spec.default} is not a multiple of {step} above {low}")
+
+
+def test_no_help_text_claims_a_default_the_tool_does_not_have(tmp_path):
+    """The sentence and the number have to agree.
+
+    Each of the three drifted defaults was also *asserted* in its help --
+    "0.6 is IL2Pred's own default" -- so the panel stated something untrue
+    about the tool rather than merely differing from it. That is the part
+    that misleads: a number can be a choice, a claim cannot.
+    """
+    for (key, name), expected in TOOL_DEFAULTS.items():
+        spec = next(p for p in steps.by_key(key).params if p.name == name)
+        help_text = spec.help or ""
+        if "own default" not in help_text:
+            continue
+        assert str(expected) in help_text, (key, name, help_text)
+
+    for (key, name) in DELIBERATE:
+        spec = next(p for p in steps.by_key(key).params if p.name == name)
+        assert "own default is" in (spec.help or ""), (
+            f"{key}.{name} differs from the tool and must say so")
 
 
 def test_a_step_with_no_runner_is_never_gated(tmp_path):
@@ -457,3 +610,135 @@ def test_il4pred_is_held_back_when_nothing_is_in_its_range(tmp_path):
     why = steps.gate_reason(steps.by_key("il4pred"), tmp_path)
     assert "9-22 amino acids" in why
     assert "whole proteins" in why
+
+
+# --- the contract the job manager calls every runner with ---------------------
+
+def test_every_runner_accepts_what_the_job_manager_passes():
+    """`JobManager._run` hands every runner `stop_file` and
+    `progress_callback`, whether or not the runner wants them.
+
+    A runner that does not accept one is not a runner with a missing
+    feature. It is a step that cannot start at all: the call raises
+    TypeError before the tool is reached, the job is marked failed in
+    under a second, and -- because the handle is popped as soon as it
+    finishes -- the reason is gone by the time the panel asks. The user
+    sees a step that greys out and comes back saying nothing.
+
+    Eight of the twelve runnable steps were in that state: GibbsCluster,
+    DeepLoc2, DeepTMHMM and all five Raghava tools. They had been ported
+    with the signatures the Streamlit app called them with, which did not
+    include a progress callback because Streamlit had no live progress to
+    report. Nothing caught it, because nothing asserted the contract --
+    so the contract is asserted here, against the registry, which means a
+    ninth runner cannot be added without one.
+    """
+    import inspect
+
+    required = ("stop_file", "progress_callback")
+    missing = {}
+    for step in steps.RUNNABLE:
+        params = inspect.signature(step.runner).parameters
+        takes_kwargs = any(p.kind is p.VAR_KEYWORD for p in params.values())
+        if takes_kwargs:
+            continue
+        absent = [name for name in required if name not in params]
+        if absent:
+            missing[step.label] = absent
+
+    assert not missing, (
+        "these steps cannot be started at all; their runner rejects what "
+        f"the job manager passes: {missing}")
+
+
+def test_a_prepared_input_always_lands_in_the_step_s_own_folder(tmp_path):
+    """`filter_input` places the file, not only filters it.
+
+    Several runners derive their output directory and their log file from
+    the input file's *parent* -- the five Raghava tools and DeepTMHMM. Hand
+    one `<project>/inputs/SB_peptides.fasta` and it writes its results into
+    `<project>/inputs/il2pred/`, beside the peptide sets, where no step and
+    no results page looks.
+
+    That is what IL2Pred did. It is the one Raghava tool with no length
+    rule of its own, so `filters_length` was False, so `prepare_input`
+    handed back the original path -- and the step then ran to completion,
+    reported success, produced 677 correct predictions, and left its own
+    folder empty. Nothing on screen could tell that from a tool that had
+    silently done nothing.
+
+    So the copy is made whenever `filter_input` is set, whether or not
+    there is anything to filter out.
+    """
+    peptide = "ACDEFGHIKLMNPQR"  # 15 aa: inside every tool's range
+    for step in steps.RUNNABLE:
+        if not step.filter_input:
+            continue
+        source = tmp_path / "inputs" / "SB_peptides.fasta"
+        write_fasta(source, [("p1", peptide)])
+        prepared, _, _ = steps.prepare_input(
+            step, tmp_path, source, steps.defaults(step))
+        assert prepared.parent == steps.folder(step, tmp_path), (
+            f"{step.label} would write its output beside "
+            f"{prepared.parent.name}/, not in its own folder")
+
+
+def test_a_step_with_no_length_rule_reports_no_counts(tmp_path):
+    """The copy is made, but "N of M kept" would be a lie.
+
+    `kept`/`total` are how the panel draws its "200 of 200 kept" badge. A
+    step that filters nothing has no such number, and None is how a caller
+    knows there is nothing to report -- so placing the file must not start
+    inventing counts for steps that drop nothing.
+    """
+    source = tmp_path / "inputs" / "SB_peptides.fasta"
+    write_fasta(source, [("p1", "ACDEFGHIKLMNPQR"), ("p2", "AC")])
+    step = steps.by_key("il2pred")
+    assert not steps.filters_length(step)
+
+    prepared, kept, total = steps.prepare_input(
+        step, tmp_path, source, steps.defaults(step))
+    assert kept is None and total is None
+    # Nothing dropped: the two-residue peptide is still there.
+    assert prepared.read_text().count(">") == 2
+
+
+def test_no_tooltip_runs_longer_than_a_tooltip_should():
+    """A parameter's help is a reference, not a description.
+
+    Twenty-two of the thirty-three ran past twelve words and four past
+    forty. At that length the tooltip stands taller than the control it
+    belongs to, covers the fields above it, and is dismissed by the next
+    pointer movement -- so the words are paid for and never read.
+
+    The client appends the generated "One of: ..." / "Accepts ..." sentence
+    to whatever is written here, so the rendered tooltip is always longer
+    than this string: twelve is the budget for the half an author writes.
+    Anything needing more than that needs a place on the page instead.
+    """
+    LIMIT = 12
+    too_long = {
+        f"{step.key}.{param.name}": len(param.help.split())
+        for step in steps.ALL
+        for param in (step.params or ())
+        if param.help and len(param.help.split()) > LIMIT
+    }
+    assert not too_long, too_long
+
+
+def test_no_tooltip_lost_a_space_where_its_source_wraps():
+    """These are written as adjacent string literals across several lines.
+
+    Python joins them with nothing, so a line that ends without a trailing
+    space silently welds two words together -- "own defaultis AAC". It
+    reads as a typo on screen and nothing else would catch it, because the
+    string is still a perfectly valid string.
+    """
+    import re
+    welded = {
+        f"{step.key}.{param.name}": param.help
+        for step in steps.ALL
+        for param in (step.params or ())
+        if param.help and re.search(r"[a-z0-9][;,.][A-Za-z]", param.help)
+    }
+    assert not welded, welded

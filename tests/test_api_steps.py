@@ -27,6 +27,13 @@ def write_fasta(path, records):
     path.write_text("".join(f">{h}\n{s}\n" for h, s in records))
 
 
+def _metadata(project_dir):
+    """`project_data.json`, which a project that has run nothing has not
+    written yet."""
+    path = project_dir / "project_data.json"
+    return json.loads(path.read_text()) if path.exists() else {}
+
+
 # --- the catalogue ------------------------------------------------------------
 
 async def test_the_catalogue_lists_all_fourteen_steps(client):
@@ -78,6 +85,21 @@ async def test_the_class_two_gap_is_a_number_not_an_absence(client):
     assert "DQ" in body["gap_note"] and "DP" in body["gap_note"]
 
 
+async def test_the_class_two_gap_note_does_not_overstate_itself(client):
+    """It used to open "Only DR alleles are offered".
+
+    Eight mouse H-2-IA and H-2-IE alleles are offered, and I-A is the
+    mouse's DQ rather than its DR, so the sentence contradicted the four
+    H-2-IA chips sitting above it on the same panel.
+    """
+    body = (await client.get("/api/alleles/mhc2")).json()
+    note = body["gap_note"]
+    assert "Only DR" not in note
+    assert "H-2" in note
+    species = {s["name"] for s in body["species"]}
+    assert "Mouse" in species
+
+
 async def test_species_counts_come_with_the_list(client):
     body = (await client.get("/api/alleles/mhc1")).json()
     counts = {s["name"]: s["count"] for s in body["species"]}
@@ -93,6 +115,139 @@ async def test_alleles_can_be_searched(client):
                              params={"q": "DRB1*03"})).json()
     assert body["alleles"]
     assert all("DRB1*03" in a for a in body["alleles"])
+
+
+async def test_every_species_the_pipeline_was_built_around_is_offered(client):
+    """The nine groups in `config.NETMHCPAN_SPECIES_ALLELES`.
+
+    Named one by one rather than compared against the config dictionary,
+    because a test that reads the same source as the code cannot notice a
+    species going missing from it. The whole MHC analysis is decided by
+    which alleles were ticked, and a species nobody can tick is a species
+    that cannot be studied.
+    """
+    body = (await client.get("/api/alleles/mhc1")).json()
+    assert {s["name"] for s in body["species"]} == {
+        "Human", "Monkey", "Chimpanzee", "Equine (Horse)", "Dog",
+        "Bovine", "Gorilla", "Mouse", "Pig"}
+
+
+async def test_the_class_two_species_are_the_three_that_have_alleles(client):
+    body = (await client.get("/api/alleles/mhc2")).json()
+    assert {s["name"] for s in body["species"]} == {"Human", "Mouse", "Bovine"}
+
+
+async def test_one_species_narrows_the_list_to_it(client):
+    body = (await client.get("/api/alleles/mhc1",
+                             params={"species": "Mouse"})).json()
+    assert body["matched"] == 6
+    assert body["alleles"]
+    assert all(a.startswith("H-2-") for a in body["alleles"])
+
+
+async def test_several_species_union(client):
+    """Tick boxes, so two at once is the ordinary case and not a special
+    one. Six mouse alleles and three dog."""
+    body = (await client.get(
+        "/api/alleles/mhc1",
+        params=[("species", "Mouse"), ("species", "Dog")])).json()
+    assert body["matched"] == 9
+    prefixes = {a.split("-")[0] + "-" for a in body["alleles"]}
+    assert prefixes == {"H-", "DLA-"}
+
+
+async def test_the_union_keeps_the_lists_own_order(client):
+    """Not the order the names arrived in. Somebody is reading down a list,
+    and ticking Dog before Mouse must not reshuffle it under them."""
+    first = (await client.get(
+        "/api/alleles/mhc1",
+        params=[("species", "Mouse"), ("species", "Dog")])).json()["alleles"]
+    second = (await client.get(
+        "/api/alleles/mhc1",
+        params=[("species", "Dog"), ("species", "Mouse")])).json()["alleles"]
+    assert first == second
+
+
+async def test_the_species_filter_reaches_what_no_page_would(client):
+    """The gorilla case, and the reason the filter is not a convenience.
+
+    One gorilla allele among 3,586, and 2,915 human ones come first. It is
+    past the end of any page a picker would draw, so filtering by species
+    is the only route to it.
+    """
+    body = (await client.get("/api/alleles/mhc1",
+                             params={"species": "Gorilla"})).json()
+    assert body["matched"] == 1
+    assert body["alleles"][0].startswith("Gogo-")
+    unfiltered = (await client.get("/api/alleles/mhc1")).json()
+    assert body["alleles"][0] not in unfiltered["alleles"]
+
+
+async def test_a_species_and_a_search_narrow_together(client):
+    body = (await client.get(
+        "/api/alleles/mhc1",
+        params={"species": "Bovine", "q": "00101"})).json()
+    assert body["matched"] == 5
+    assert all(a.startswith("BoLA-") and "00101" in a
+               for a in body["alleles"])
+    # And the search alone would also find non-bovine alleles, so the two
+    # really are narrowing together rather than one of them doing nothing.
+    # 00101 also matches monkey and horse alleles, so the species box is
+    # doing real work here rather than the search doing all of it.
+    assert (await client.get(
+        "/api/alleles/mhc1", params={"q": "00101"})).json()["matched"] == 9
+
+
+async def test_an_unknown_species_is_empty_rather_than_an_error(client):
+    """The names come from this endpoint, so an unknown one means a client
+    holding a stale catalogue. Telling it there are no alleles is more use
+    than a 500."""
+    r = await client.get("/api/alleles/mhc1", params={"species": "Wombat"})
+    assert r.status_code == 200
+    assert r.json()["alleles"] == []
+    assert r.json()["matched"] == 0
+
+
+async def test_how_many_matched_survives_the_response(client):
+    """Computed all along and then dropped on the way out for want of a
+    field on the schema, which left a picker able to show 300 of 2,915 with
+    nothing on screen saying so."""
+    body = (await client.get("/api/alleles/mhc1",
+                             params={"species": "Human", "limit": 10})).json()
+    assert len(body["alleles"]) == 10
+    assert body["matched"] == 2915
+    assert body["truncated"] is True
+
+
+async def test_an_allele_the_build_lists_twice_is_counted_once(client):
+    """Five class II DRB1s appear twice in `config`, so Human is 907
+    entries and 902 alleles.
+
+    `matched` is the number the picker's "Select all" button puts in its
+    own label, and the request behind that button is this one, so 907 would
+    be a promise the answer does not keep -- press it and 902 come back.
+    Two rows for one allele is also a picker that looks broken.
+
+    `offered` is left counting the raw list on purpose: 1,280 is what this
+    build lists, and the gap note's arithmetic against the 11,069 the tool
+    knows is about that list rather than about distinct names."""
+    body = (await client.get("/api/alleles/mhc2",
+                             params={"species": "Human",
+                                     "limit": 20000})).json()
+    assert body["matched"] == 902
+    assert len(body["alleles"]) == 902
+    assert len(set(body["alleles"])) == 902
+    assert body["offered"] == 1280
+
+
+async def test_nothing_asked_for_means_every_species(client):
+    """The endpoint's own default, which the offered and total counts are
+    built from. The picker does not lean on it: it offers no alleles until
+    a species is ticked. That is a rule about making the choice deliberate
+    and it lives in the client, not here."""
+    body = (await client.get("/api/alleles/mhc1",
+                             params={"limit": 20000})).json()
+    assert body["matched"] == body["offered"] == 3586
 
 
 async def test_an_unknown_mhc_class_is_a_404(client):
@@ -117,6 +272,39 @@ async def test_the_detail_is_one_request_not_five(client, project_dir):
                                      "too_short": 0, "too_long": 0}
 
 
+async def test_the_detail_the_panel_opens_on_judges_no_parameter(
+        client, project_dir):
+    """The endpoint the Run button's state is actually read from.
+
+    `/state` and this are two paths to the same sentence and only one of
+    them was fixed first, so this is the one the panel reads on mount. It
+    used to be answered with `defaults(step)` -- right for one render and
+    wrong from the first click after it, because nothing recomputes it when
+    a parameter changes. The result was "Choose at least one allele."
+    however many were chosen.
+
+    The parameter is still required: `required_reason` below carries the
+    sentence to the client, and the run is refused with it.
+    """
+    created = await make_project(client, project_dir)
+    write_fasta(project_dir / "peptide.fasta", [("p1", "SIINFEKLGG")])
+    body = (await client.get(
+        f"/api/projects/{created['id']}/steps/netmhcpan")).json()
+    assert body["state"]["gate_reason"] is None
+    alleles = next(p for p in body["params"] if p["name"] == "alleles")
+    assert alleles["required_reason"] == "Choose at least one allele."
+
+
+async def test_the_detail_still_reports_a_reason_about_the_files(
+        client, project_dir):
+    """Narrowing what the gate judges must not have silenced it."""
+    created = await make_project(client, project_dir)
+    body = (await client.get(
+        f"/api/projects/{created['id']}/steps/netmhcpan")).json()
+    assert "peptide.fasta is not in this project yet" \
+        in body["state"]["gate_reason"]
+
+
 async def test_a_file_row_is_listed_whether_or_not_it_is_there(client, project_dir):
     """A result row that appears only on success cannot tell you a run
     produced nothing, which is not the same as a run that did not happen."""
@@ -128,6 +316,39 @@ async def test_a_file_row_is_listed_whether_or_not_it_is_there(client, project_d
     assert labels["Result JSON"]["exists"] is False
     assert labels["Result JSON"]["name"] == "netmhc_results.json"
     assert labels["Log"]["name"] == "NetMHCpan.log"
+
+
+async def test_deeptmhmm_lists_the_per_residue_files_it_keeps(
+        client, project_dir):
+    """result.json holds one call per protein and nothing else.
+
+    The per-residue detail is in TMRs.gff3 and predicted_topologies.3line,
+    which the worker used to delete as soon as result.json was written. It
+    keeps them now, so the panel has to say so -- a file nobody is told
+    about is a file nobody reads.
+    """
+    created = await make_project(client, project_dir)
+    folder = project_dir / "deeptmhmm" / "deeptmhmm"
+    folder.mkdir(parents=True)
+    (folder / "TMRs.gff3").write_text("# SYN0001 Length: 20\n")
+    (folder / "predicted_topologies.3line").write_text(">a | GLOB\nAC\nOO\n")
+    body = (await client.get(
+        f"/api/projects/{created['id']}/steps/deeptmhmm")).json()
+    labels = {f["label"]: f for f in body["files"]}
+    assert labels["Transmembrane regions"]["exists"] is True
+    assert labels["Transmembrane regions"]["name"] == "TMRs.gff3"
+    assert labels["Per-residue topology"]["exists"] is True
+
+
+async def test_the_deeptmhmm_detail_rows_are_listed_before_a_run_too(
+        client, project_dir):
+    """Listed and absent, so an empty row says the run produced none."""
+    created = await make_project(client, project_dir)
+    body = (await client.get(
+        f"/api/projects/{created['id']}/steps/deeptmhmm")).json()
+    labels = {f["label"]: f for f in body["files"]}
+    assert labels["Transmembrane regions"]["exists"] is False
+    assert labels["Per-residue topology"]["exists"] is False
 
 
 async def test_an_input_outside_the_steps_own_choices_is_refused(
@@ -227,6 +448,51 @@ async def test_step_one_offers_what_it_accepts(client, project_dir):
     assert ".xlsx" in body["suffixes"] and ".fasta" in body["suffixes"]
     assert {"code": "HUMAN", "label": "Human (HUMAN)"} in body["species"]
     assert body["candidates"] == []
+
+
+async def test_step_one_says_which_columns_an_export_needs(client, project_dir):
+    """The panel beside the file picker is drawn from this.
+
+    Sent by the server rather than written into the client, because a
+    second copy of a schema is a copy that drifts from the validator.
+    """
+    created = await make_project(client, project_dir)
+    body = (await client.get(
+        f"/api/projects/{created['id']}/steps/upload/options")).json()
+    rules = body["column_rules"]
+    required = {c["name"]: c for c in rules["required"]}
+    assert "Peptide Sequence" in required
+    assert required["Peptide Sequence"]["match"] == "exact"
+    # The protein column is matched loosely, and the panel has to say so --
+    # a user told "Protein" exactly would rename a perfectly good
+    # "Protein ID" column.
+    assert required["Protein"]["match"] == "contains"
+    assert {c["name"] for c in rules["optional"]} >= {"Prev AA", "Charges"}
+    assert any("renamed" in note for note in rules["notes"])
+
+
+async def test_the_columns_named_are_the_columns_enforced(client, project_dir):
+    """The guide is only worth showing if it matches the validator.
+
+    A file carrying exactly what the required list names must validate,
+    and one missing a required column must not.
+    """
+    import pandas as pd
+
+    from veda import proteins
+
+    created = await make_project(client, project_dir)
+    body = (await client.get(
+        f"/api/projects/{created['id']}/steps/upload/options")).json()
+    names = [c["name"] for c in body["column_rules"]["required"]]
+    good = pd.DataFrame({name: ["SIINFEKLGG" if "Peptide" in name else "sp|P1|A"]
+                         for name in names})
+    ok, messages = proteins.validate_fragpipe_file(good)
+    assert ok, messages
+    short = good.drop(columns=["Peptide Sequence"])
+    ok, messages = proteins.validate_fragpipe_file(short)
+    assert not ok
+    assert any("peptide sequence" in m.lower() for m in messages)
 
 
 async def test_a_file_already_in_the_folder_is_offered(client, project_dir):
@@ -627,3 +893,196 @@ async def test_start_fresh_does_not_delete_the_input_it_just_wrote(
     assert seen[0]["fasta_file"] == prepared
     assert prepared.exists()
     assert prepared.read_text() == ">a\nACDEFGHIKL\n>b\nMNPQRSTVWY\n"
+
+
+async def test_the_schema_drops_nothing_the_registry_says_about_a_parameter(
+        client, project_dir):
+    """Every key `Param.describe()` emits has to survive the response model.
+
+    FastAPI serialises through `schemas.ParamSpec`, so a key the registry
+    describes and the schema does not declare is silently dropped on the
+    way out. Nothing fails; the client simply never learns it.
+
+    `shown_when` was dropped that way, and it is the field that says a
+    parameter only applies in one mode. Two consequences, both invisible:
+    DeepTMHMM's upload-consent box was drawn in local mode, where nothing
+    is uploaded and its own help text says it is not asked; and
+    IFNEpitope's scan window was drawn -- and sent -- in predict mode,
+    where this registry uses that same number as the step's minimum
+    peptide length.
+
+    Asserted against the registry rather than against a list of names, so
+    the next field added to `Param` is covered the day it is added.
+    """
+    described = set()
+    for step in registry.ALL:
+        for spec in step.params:
+            described |= set(spec.describe())
+
+    from veda.api import schemas
+
+    declared = set(schemas.ParamSpec.model_fields)
+    assert described <= declared, (
+        "the registry describes these, and ParamSpec does not declare them, "
+        f"so a client never sees them: {sorted(described - declared)}")
+
+
+# --- what a finished step says it was given -----------------------------------
+
+async def test_a_finished_step_names_the_file_it_actually_ran_on(
+        client, project_dir):
+    """The File Status row used to name the server's *guess*.
+
+    `chosen` on the detail endpoint is `resolve_input`'s fallback -- the
+    first input that exists -- and the "Input peptides" row was built from
+    it. So a step run against `WB_peptides.fasta` reported, on every later
+    page load, that it had been given `SB_peptides.fasta`: the first file in
+    the list, which the run never saw. The provenance in project_data.json
+    had the right answer the whole time.
+    """
+    created = await make_project(client, project_dir)
+    write_fasta(project_dir / "inputs/SB_peptides.fasta",
+                [("sb", "ACDEFGHIKLM")])
+    write_fasta(project_dir / "inputs/WB_peptides.fasta",
+                [("wb", "MLKIHGFEDCA")])
+    # The run that happened, as the job manager would have recorded it.
+    meta = _metadata(project_dir)
+    meta["algpred"] = {
+        "state": "completed",
+        "inputs": {
+            "input_file": str(project_dir / "algpred/input_filtered.fasta"),
+            "source_file": str(project_dir / "inputs/WB_peptides.fasta"),
+        },
+    }
+    (project_dir / "project_data.json").write_text(json.dumps(meta))
+
+    body = (await client.get(
+        f"/api/projects/{created['id']}/steps/algpred")).json()
+
+    assert body["last_input"] == "inputs/WB_peptides.fasta"
+    row = next(f for f in body["files"] if f["label"].startswith("Input"))
+    assert row["name"] == "WB_peptides.fasta", (
+        "the row names the guess, not the run")
+
+
+async def test_a_step_that_has_not_run_names_no_input_of_its_own(
+        client, project_dir):
+    """`last_input` is provenance, so it stays null until there is some.
+
+    It must not quietly become the same fallback guess under another name:
+    the client preselects it, and a preselected guess is the thing the
+    picker was built to refuse.
+    """
+    created = await make_project(client, project_dir)
+    write_fasta(project_dir / "inputs/SB_peptides.fasta",
+                [("sb", "ACDEFGHIKLM")])
+    body = (await client.get(
+        f"/api/projects/{created['id']}/steps/algpred")).json()
+    assert body["last_input"] is None
+
+
+async def test_the_caller_s_own_choice_still_wins_over_the_last_run(
+        client, project_dir):
+    """Asking about a file is asking about that file."""
+    created = await make_project(client, project_dir)
+    write_fasta(project_dir / "inputs/SB_peptides.fasta",
+                [("sb", "ACDEFGHIKLM")])
+    write_fasta(project_dir / "inputs/WB_peptides.fasta",
+                [("wb", "MLKIHGFEDCA")])
+    meta = _metadata(project_dir)
+    meta["algpred"] = {"state": "completed", "inputs": {
+        "input_file": str(project_dir / "inputs/WB_peptides.fasta")}}
+    (project_dir / "project_data.json").write_text(json.dumps(meta))
+
+    body = (await client.get(
+        f"/api/projects/{created['id']}/steps/algpred",
+        params={"input": "inputs/SB_peptides.fasta"})).json()
+    row = next(f for f in body["files"] if f["label"].startswith("Input"))
+    assert row["name"] == "SB_peptides.fasta"
+    assert body["last_input"] == "inputs/WB_peptides.fasta"
+
+
+async def test_a_finished_step_shows_the_parameters_it_ran_with(
+        client, project_dir):
+    """NetMHCpan finished with "0 chosen" beside its own results table.
+
+    The panel opens on the registry defaults, which for the allele box is
+    an empty list -- so a completed run over six mouse alleles offered no
+    way to see, anywhere on the page, which six. The run recorded them the
+    whole time.
+    """
+    created = await make_project(client, project_dir)
+    meta = _metadata(project_dir)
+    meta["netmhcpan"] = {"state": "completed", "parameters": {
+        "tool_name": "NetMHCpan",
+        "input_fasta": "/elsewhere/input_filtered.fasta",
+        "alleles": ["H-2-Kb", "H-2-Kd"], "threads": 4, "length": 9,
+        "batch_size": 90, "elapsed_seconds": 5.68}}
+    (project_dir / "project_data.json").write_text(json.dumps(meta))
+
+    body = (await client.get(
+        f"/api/projects/{created['id']}/steps/netmhcpan")).json()
+
+    assert body["last_parameters"] == {
+        "alleles": ["H-2-Kb", "H-2-Kd"], "threads": 4, "length": 9,
+        "batch_size": 90}
+
+
+async def test_the_record_s_own_bookkeeping_is_not_offered_as_a_parameter(
+        client, project_dir):
+    """`elapsed_seconds` and the input path are in the record and are not
+    controls. A client that dropped the whole record into its parameters
+    would send them back on the next run."""
+    created = await make_project(client, project_dir)
+    meta = _metadata(project_dir)
+    meta["deeploc2"] = {"state": "completed", "parameters": {
+        "model": "Fast", "plot": False, "elapsed_seconds": 43.8}}
+    (project_dir / "project_data.json").write_text(json.dumps(meta))
+    body = (await client.get(
+        f"/api/projects/{created['id']}/steps/deeploc2")).json()
+    assert body["last_parameters"] == {"model": "Fast", "plot": False}
+
+
+async def test_a_step_that_has_not_run_offers_no_parameters_of_its_own(
+        client, project_dir):
+    created = await make_project(client, project_dir)
+    body = (await client.get(
+        f"/api/projects/{created['id']}/steps/netmhcpan")).json()
+    assert body["last_parameters"] == {}
+
+
+async def test_the_two_locally_trained_models_are_offered(client):
+    """Parasite and fungus reach the panel the same way the rest do.
+
+    They are not in the stock tool: both were trained here, and the only
+    thing that puts them in front of the user is this options list. The
+    worker knows the same two names -- test_vaxign_worker.py pins that it
+    turns each into the right model directory.
+    """
+    body = (await client.get("/api/steps/vaxign_ml")).json()
+    organism = next(p for p in body["params"] if p["name"] == "organism_type")
+    offered = {o["value"] if isinstance(o, dict) else o[0]
+               for o in organism["options"]}
+    assert {"parasite", "fungus"} <= offered, offered
+    # The two bacterial settings are untouched.
+    assert {"g+", "g-"} <= offered, offered
+    # Virus is deliberately gone: the stock model loads and runs, but
+    # nothing here has validated it and it missed HBsAg on a smoke test.
+    assert "virus" not in offered, offered
+
+
+async def test_every_organism_offered_is_one_the_worker_can_run(client):
+    """The panel must not offer a setting the worker would reject.
+
+    The two lists are written in different files -- the options in
+    steps.py, the routing in vaxign_worker.NON_BACTERIAL -- so nothing but
+    this stops one from growing an entry the other has never heard of.
+    """
+    from veda.workers.vaxign_worker import NON_BACTERIAL
+    body = (await client.get("/api/steps/vaxign_ml")).json()
+    organism = next(p for p in body["params"] if p["name"] == "organism_type")
+    offered = {o["value"] if isinstance(o, dict) else o[0]
+               for o in organism["options"]}
+    bacterial = {"g+", "g-"}
+    assert offered - bacterial == set(NON_BACTERIAL), (
+        f"offered {offered}, worker knows {set(NON_BACTERIAL) | bacterial}")

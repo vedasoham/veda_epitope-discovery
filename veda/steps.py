@@ -41,7 +41,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from . import config, pipeline
+from . import config, pipeline, projects
 from .services import bindmount, fasta, mhc_runner, step1
 from .workers import deeploc_worker, gibbscluster_worker, vaxign_worker
 
@@ -75,12 +75,20 @@ class Param:
     #: True for a value that must never be logged or echoed back.
     secret: bool = False
     #: `(name, (values...))` -- this parameter only applies when the named
-    #: parameter holds one of those values. IFNEpitope's window is the only
-    #: one: it is a scan-mode setting, and in predict mode the tool ignores
-    #: it. A client hides it; the server pins it to its default, because a
-    #: window that quietly took effect in the wrong mode would change the
-    #: length filter and therefore which peptides were scored at all.
+    #: parameter holds one of those values. IFNEpitope's window is a
+    #: scan-mode setting, and in predict mode the tool ignores it. A client
+    #: hides it; the server pins it to its default, because a window that
+    #: quietly took effect in the wrong mode would change the length filter
+    #: and therefore which peptides were scored at all.
     shown_when: Optional[tuple] = None
+    #: The sentence that disables Run while this parameter is empty, or
+    #: None for one that may be left alone. It lives on the parameter
+    #: because the parameter is the only thing that knows it is required,
+    #: and because the client has to be able to say it too: the parameters
+    #: are held in the browser until Run is pressed, so the server is asked
+    #: for a step's state without them and cannot judge them itself. One
+    #: string, read by `gate_reason` here and by the Run button there.
+    required_reason: Optional[str] = None
 
     def __post_init__(self):
         if self.kind not in KINDS:
@@ -102,6 +110,7 @@ class Param:
             "shown_when": ({"name": self.shown_when[0],
                             "values": list(self.shown_when[1])}
                            if self.shown_when else None),
+            "required_reason": self.required_reason,
         }
 
     def applies(self, params):
@@ -157,6 +166,22 @@ PEPTIDE_CHOICES = (
     "inputs/vaxign_peptides.fasta", "inputs/SB_peptides.fasta",
     "inputs/WB_peptides.fasta", "inputs/NB_peptides.fasta", "peptide.fasta",
 )
+
+#: The same, minus the file the two safety steps themselves produce.
+#:
+#: `inputs/safe_peptides.fasta` is AlgPred's verdict intersected with
+#: ToxinPred's, so offering it back to either of them first means a re-run
+#: scores the peptides it already cleared: AlgPred on its own output
+#: reports every peptide non-allergenic, which is true and useless, and
+#: the intersection rebuilt from it shrinks again. The list is ordered
+#: best-first and nothing says the input changed under you, so the trap is
+#: silent -- it springs on the second run, not the first.
+#:
+#: services/safety.py already leaves it out of PEPTIDE_SOURCES for exactly
+#: this reason. Steps 10, 11 and 12 do want it and keep the full list;
+#: test_api_filters.py pins that, and names only those three.
+SAFETY_PEPTIDE_CHOICES = tuple(
+    c for c in PEPTIDE_CHOICES if c != "inputs/safe_peptides.fasta")
 
 #: The same, for the tools that score whole proteins.
 PROTEIN_CHOICES = (
@@ -248,18 +273,19 @@ class Step:
 def _mhc_params(min_window, default_window, tool):
     return (
         Param("alleles", "alleles", "Alleles", [],
+              required_reason="Choose at least one allele.",
               help=f"Which {tool} alleles to score against."),
         Param("threads", "slider", "Threads", _threads_default(),
               minimum=1, maximum=os.cpu_count() or 4, step=1,
               help="How many batches run at once."),
         Param("length", "slider", "Peptide max window size", default_window,
               minimum=min_window, maximum=25, step=1,
-              help="Sequences longer than this are chopped into sliding "
-                   "windows. Shorter sequences are evaluated as they are."),
+              help="Longer sequences are chopped into sliding windows; "
+                   "shorter ones pass through."),
         Param("batch_size", "int", "Alleles per batch", mhc_runner.BATCH_SIZE,
               minimum=1, maximum=500, step=1,
-              help="A command line has a length limit, and the tool is given "
-                   "its alleles on it. This is that limit, not a speed dial."),
+              help="A command line's length limit on alleles, not a speed "
+                   "dial."),
     )
 
 
@@ -283,11 +309,11 @@ ALL = (
             Param("mode", "select", "What kind of file", "fragpipe",
                   options=(("fragpipe", "FragPipe export (TSV, XLSX, CSV)"),
                            ("fasta", "Protein FASTA")),
-                  help="A FragPipe export needs its sequences fetched from "
-                       "UniProt. A protein FASTA already has them."),
+                  help="A FragPipe export needs its sequences fetched "
+                       "from UniProt."),
             Param("keywords", "alleles", "Species keywords", [],
                   help="Rows whose identifiers mention one of these are "
-                       "kept. Leave empty to keep everything."),
+                       "kept."),
         ),
     ),
     Step(
@@ -336,10 +362,8 @@ ALL = (
                   help="How many motif groups to look for."),
             Param("motif_len", "slider", "Motif length", 9,
                   minimum=8, maximum=20, step=1,
-                  help="How wide a motif to look for, in amino acids. 9 is "
-                       "the tool's default and the length of an MHC class I "
-                       "binding core. Set it longer than your shortest "
-                       "peptide and there is nothing to align it against."),
+                  help="Motif width in amino acids. 9 is the MHC class I "
+                       "core."),
         ),
     ),
     Step(
@@ -358,10 +382,8 @@ ALL = (
                   help="Accurate is markedly slower and rarely changes the "
                        "localisation call."),
             Param("plot", "bool", "Long output, with per-residue plots", False,
-                  help="Adds DeepLoc2's -p output: one plot per sequence, "
-                       "showing which residues drove the call. Useful for a "
-                       "figure about a handful of proteins, slow and large "
-                       "for a whole proteome."),
+                  help="Adds one plot per sequence. Slow and large for a "
+                       "proteome."),
         ),
     ),
     Step(
@@ -372,19 +394,34 @@ ALL = (
         runner=pipeline.run_deeptmhmm,
         result_rel="deeptmhmm/result.json", log_rel="deeptmhmm/deeptmhmm.log",
         result_label="Result JSON", next_step="7. Vaxign-ML",
+        # result.json keeps one call per protein and drops the per-residue
+        # detail. The two files below are where that detail lives, and the
+        # worker used to delete them the moment it had written result.json.
+        # It keeps them now, so the panel says they are there -- otherwise
+        # the only way to find out is to open the folder.
+        extra_files=(
+            ("Transmembrane regions", "deeptmhmm/deeptmhmm/TMRs.gff3"),
+            ("Per-residue topology",
+             "deeptmhmm/deeptmhmm/predicted_topologies.3line"),
+        ),
         needs_container=True, may_leave_machine=True,
         params=(
             Param("machine", "select", "Where it runs", "cloud",
                   options=(("cloud", "BioLib cloud"),
                            ("local", "This machine, under Docker")),
-                  help="Cloud uploads the sequences to BioLib. Local uploads "
-                       "nothing but app metadata and takes about 104 minutes "
-                       "on CPU, measured."),
+                  help="Cloud uploads sequences to BioLib. Local uploads "
+                       "nothing; about 104 CPU minutes."),
             Param("consent", "bool",
                   "I understand these sequences will be uploaded to BioLib",
                   False,
-                  help="Asked only for cloud mode, which is the only mode "
-                       "that sends sequence data off this machine."),
+                  # Its own help said "asked only for cloud mode" while it
+                  # was drawn in both. Now it is asked only for cloud mode.
+                  shown_when=("machine", ("cloud",)),
+                  required_reason="Tick the upload box to enable the run: "
+                                  "cloud mode sends these sequences to "
+                                  "BioLib.",
+                  help="Asked only for cloud mode, the only mode that "
+                       "sends sequences off-machine."),
         ),
     ),
     Step(
@@ -403,24 +440,22 @@ ALL = (
             Param("organism_type", "select", "Organism type", "g+",
                   options=(("g+", "Gram-positive bacteria"),
                            ("g-", "Gram-negative bacteria"),
-                           ("virus", "Virus")),
-                  help="Which of Vaxign-ML's models scores these proteins. "
-                       "It has to match where they came from: the wrong one "
-                       "does not fail, it returns protegenicity scores for "
-                       "the wrong organism class. Virus is a separate "
-                       "entry point in the tool, not a third setting of "
-                       "the bacterial one."),
+                           ("parasite", "Parasite"),
+                           ("fungus", "Fungus")),
+                  # One line on purpose. The client appends the list of
+                  # options to this, which is the part somebody reaching
+                  # for the tooltip actually wants; anything longer stands
+                  # tall enough to cover the controls above it. What the
+                  # eukaryote models are and what they were trained on is
+                  # in <VAXIGN_DIR>/eukaryote-training/README.md.
+                  help="Select target organism type."),
             Param("threads", "slider", "Threads", 15,
                   minimum=1, maximum=max(15, os.cpu_count() or 15), step=1,
-                  help="CPU threads for the numeric libraries Vaxign-ML "
-                       "uses (OMP_NUM_THREADS and friends). More helps up "
-                       "to the number of cores this machine has; past that "
-                       "the threads contend and it gets slower. The top of "
-                       "the range is this machine's core count."),
+                  help="CPU threads for Vaxign-ML's numeric libraries. "
+                       "Past your core count it slows."),
             Param("sudo_password", "text", "Sudo password", None, secret=True,
-                  help="Only of use when Docker cannot be reached as your "
-                       "own user. Adding yourself to the `docker` group "
-                       "fixes it for every step and asks nothing again."),
+                  help="Only needed when Docker is unreachable as your "
+                       "own user."),
         ),
     ),
     # --- the five Raghava predictors -----------------------------------------
@@ -442,7 +477,8 @@ ALL = (
     Step(
         key="algpred", label="8. AlgPred", tool="AlgPred 2.0",
         blurb="Flags candidates that are likely allergens.",
-        choices=PEPTIDE_CHOICES, fallback="inputs/vaxign_sb_peptides.fasta",
+        choices=SAFETY_PEPTIDE_CHOICES,
+        fallback="inputs/vaxign_sb_peptides.fasta",
         runner=pipeline.run_algpred,
         result_rel="algpred/algpred_results.csv", log_rel="algpred/algpred.log",
         next_step="9. ToxinPred",
@@ -450,23 +486,21 @@ ALL = (
         min_sequences=2,
         params=(
             Param("threshold", "slider", "Threshold", 0.3,
-                  minimum=0.1, maximum=1.0, step=0.05,
+                  minimum=0.1, maximum=1.0, step=0.01,
                   help="Higher is more specific."),
             Param("model", "select", "Model", 2,
                   options=((2, "Hybrid (BLAST+ARPs)"), (1, "AAC (fast)")),
-                  help="Hybrid is AlgPred's own default: the composition "
-                       "model plus a BLAST search and a match against "
-                       "allergen-representative peptides. AAC is the "
-                       "composition model alone -- faster, and the one to "
-                       "use when the BLAST database is not installed."),
+                  help="Hybrid is AAC plus BLAST. AlgPred's own default "
+                       "is AAC."),
         ),
         tally=("Prediction", "Non-Allergen",
-               "{n} of {total} peptides are non-allergenic.", "safe_count"),
+               "Non-allergenic: {n} of {total} peptides.", "safe_count"),
     ),
     Step(
         key="toxinpred", label="9. ToxinPred", tool="ToxinPred 2.0",
         blurb="Flags candidates that are likely toxic.",
-        choices=PEPTIDE_CHOICES, fallback="inputs/vaxign_peptides.fasta",
+        choices=SAFETY_PEPTIDE_CHOICES,
+        fallback="inputs/vaxign_sb_peptides.fasta",
         runner=pipeline.run_toxinpred,
         result_rel="toxinpred/toxinpred_results.csv",
         log_rel="toxinpred/toxinpred.log", next_step="10. IL2Pred",
@@ -474,17 +508,15 @@ ALL = (
         min_sequences=2,
         params=(
             Param("threshold", "slider", "Threshold", 0.6,
-                  minimum=0.0, maximum=1.0, step=0.05,
+                  minimum=0.0, maximum=1.0, step=0.01,
                   help="The score is proportional to toxic potential."),
             Param("model", "select", "Model", 1,
                   options=((1, "AAC-based random forest"), (2, "Hybrid")),
-                  help="The random forest on amino-acid composition is "
-                       "ToxinPred's default and runs on the sequence alone. "
-                       "Hybrid adds a motif and similarity search on top, "
-                       "which catches a few more toxins and takes longer."),
+                  help="Random forest on composition is ToxinPred's "
+                       "default. Hybrid adds motif search."),
         ),
         tally=("Prediction", "Non-Toxin",
-               "{n} of {total} peptides are non-toxic.", "safe_count"),
+               "Non-toxic: {n} of {total} peptides.", "safe_count"),
     ),
     Step(
         key="il2pred", label="10. IL2Pred", tool="IL2Pred",
@@ -497,31 +529,23 @@ ALL = (
         # is visible here rather than three steps later.
         extra_files=(("Safe proteins", "inputs/safe_proteins.fasta"),),
         params=(
-            Param("threshold", "slider", "Threshold", 0.6,
-                  minimum=0.0, maximum=1.0, step=0.05,
-                  help="A peptide scoring at or above this is called an "
-                       "IL-2 inducer. 0.6 is IL2Pred's own default. Raising "
-                       "it returns fewer and more confident calls; lowering "
-                       "it returns more of everything. It has not been "
-                       "recalibrated for this pipeline's peptides."),
+            Param("threshold", "slider", "Threshold", 0.38,
+                  minimum=0.0, maximum=1.0, step=0.01,
+                  help="At or above this is an IL-2 inducer. IL2Pred's "
+                       "own default: 0.38."),
             Param("job", "select", "Job type", 1,
                   options=((1, "IL-2 vs non-IL-2"),
                            (2, "IL-2 vs other cytokine"),
                            (3, "IL-2 vs random")),
-                  help="Which question the model was trained to answer, "
-                       "which is to say what it was trained against: "
-                       "peptides known not to induce IL-2, peptides that "
-                       "induce a different cytokine, or random sequence. "
-                       "The same peptide can come back differently from "
-                       "each, because each is a different comparison."),
+                  help="What the model was trained against: non-inducers, "
+                       "other cytokines, or random sequence."),
             Param("model", "select", "Model", 1,
                   options=((1, "ET"), (2, "Hybrid")),
-                  help="ET is the extra-trees classifier on sequence "
-                       "features and is the default. Hybrid adds a motif "
-                       "search on top of it."),
+                  help="ET, an extra-trees classifier, is default. Hybrid "
+                       "adds a motif search."),
         ),
         tally=("Prediction", "il2 inducing",
-               "{n} of {total} peptides induce IL-2.", "inducer_count"),
+               "IL-2 inducing: {n} of {total} peptides.", "inducer_count"),
     ),
     Step(
         key="il4pred", label="11. IL4Pred", tool="IL4Pred",
@@ -539,28 +563,22 @@ ALL = (
                      "like whole proteins rather than peptides"),
         params=(
             Param("threshold", "slider", "Threshold", 0.5,
-                  minimum=0.0, maximum=1.0, step=0.05,
-                  help="A peptide scoring at or above this is called an "
-                       "IL-4 inducer. 0.5 is IL4Pred's own default, and has "
-                       "not been recalibrated for this pipeline."),
+                  minimum=0.0, maximum=1.0, step=0.01,
+                  help="At or above this is an IL-4 inducer. IL4Pred's "
+                       "own default: 0.5."),
             Param("host", "select", "Host", 1,
                   options=((1, "Human"), (2, "Mouse")),
                   help="Which host's IL-4 response the model was trained "
-                       "on. Pick the species the vaccine is for -- a mouse "
-                       "model scoring human candidates answers a different "
-                       "question from the one being asked."),
+                       "on. Pick yours."),
             Param("job", "select", "Model", 1,
                   options=((1, "Main"), (2, "Alternate 1"),
                            (3, "Alternate 2")),
-                  help="Which of IL4Pred's trained models scores the "
-                       "peptides. Main is the tool's default; the "
-                       "alternates are the same question answered by a "
-                       "differently trained model, so a borderline peptide "
-                       "can flip between them."),
+                  help="Which trained model scores the peptides. Main is "
+                       "the tool's default."),
         ),
         # il4pred2.py writes "IL4-inducing" / "IL4 non-inducing".
         tally=("Prediction", "IL4-inducing",
-               "{n} of {total} peptides induce IL-4.", "inducer_count"),
+               "IL-4 inducing: {n} of {total} peptides.", "inducer_count"),
     ),
     Step(
         key="ifnepitope", label="12. IFNEpitope", tool="IFNEpitope",
@@ -576,32 +594,23 @@ ALL = (
         params=(
             Param("job", "select", "Job type", 1,
                   options=((1, "1: Predict"), (3, "3: Scan")),
-                  help="Predict scores each sequence whole, which is what "
-                       "you want for peptides. Scan slides a window along "
-                       "each sequence and scores every position, which is "
-                       "what you want for whole proteins -- and it turns "
-                       "on the window-length slider, which then also "
-                       "becomes the minimum length anything must have to "
-                       "be scored at all."),
+                  help="Predict scores whole sequences; Scan slides a "
+                       "window, for whole proteins."),
             Param("host", "select", "Host", 1,
                   options=((1, "Human"), (2, "Mouse")),
                   help="Which host's interferon-gamma response the model "
-                       "was trained on. Pick the species the vaccine is "
-                       "for."),
-            Param("threshold", "slider", "Threshold", 0.5,
-                  minimum=0.0, maximum=1.0, step=0.05,
-                  help="An epitope scoring at or above this is called an "
-                       "IFN-gamma inducer. 0.5 is IFNEpitope's own "
-                       "default, and has not been recalibrated for this "
-                       "pipeline."),
+                       "was trained on."),
+            Param("threshold", "slider", "Threshold", 0.49,
+                  minimum=0.0, maximum=1.0, step=0.01,
+                  help="At or above this is an IFN-gamma inducer. "
+                       "IFNEpitope's own default: 0.49."),
             Param("window", "slider", "Window length (scan mode)", 8,
                   minimum=8, maximum=20, step=1, shown_when=("job", (3,)),
-                  help="Scan mode slides a window of this length along each "
-                       "sequence. It also becomes the minimum length: "
-                       "anything shorter cannot be scored."),
+                  help="Window length for Scan mode, and the minimum "
+                       "scorable length."),
         ),
         tally=("Prediction", "IFN-γ inducer",
-               "{n} of {total} epitopes induce IFN-γ.", "inducer_count"),
+               "IFN-γ inducing: {n} of {total} epitopes.", "inducer_count"),
     ),
     # --- the two pages that run nothing --------------------------------------
     Step(
@@ -717,6 +726,72 @@ def resolve_input(step, project_dir, chosen=None):
     return project_dir / step.fallback if step.fallback else None
 
 
+def last_input(step, project_dir, metadata=None):
+    """The input the last recorded run of this step was actually given.
+
+    `resolve_input` answers a different question -- "which file would a run
+    started now be handed" -- and the two part company the moment a user
+    picks anything but the first choice. A step run against
+    `WB_peptides.fasta` still resolves to `SB_peptides.fasta`, so anything
+    that describes a *finished* run from `resolve_input` describes a run
+    that never happened.
+
+    Returned as a relative name, matching `available_inputs`, so a client
+    can line it up against the list it is offering. None when the step has
+    not run, when its record names no input, or when the file it names is
+    outside this project -- a project folder that was copied or moved
+    carries absolute paths from wherever it was written, and a path
+    pointing out of the folder is not one of this step's choices.
+    """
+    project_dir = Path(project_dir)
+    if metadata is None:
+        metadata = projects.read_metadata(project_dir)
+    entry = (metadata or {}).get(step.key)
+    if not isinstance(entry, dict):
+        return None
+    inputs = entry.get("inputs")
+    if not isinstance(inputs, dict):
+        return None
+    # `source_file` is what the user picked; `input_file` is what the tool
+    # was handed, which is the same path whenever nothing was filtered out.
+    named = inputs.get("source_file") or inputs.get("input_file")
+    if not named:
+        return None
+    try:
+        rel = Path(named).resolve().relative_to(project_dir.resolve())
+    except (ValueError, OSError):
+        return None
+    rel = rel.as_posix()
+    return rel if rel in available_inputs(step, project_dir) else None
+
+
+def last_parameters(step, project_dir, metadata=None):
+    """The parameters the last recorded run of this step was given.
+
+    Keyed by the step's own parameter names, so a client can drop them
+    straight into its controls. The record holds the full kwargs handed to
+    the runner -- paths, the tool's name, how long it took -- and only the
+    names this step declares as parameters come back, because everything
+    else is either not a control or not the user's.
+
+    Empty when the step has not run. A finished step whose controls show the
+    registry defaults is telling the user that the output in front of them
+    came from those defaults, which is true only by coincidence: NetMHCpan
+    finished with "0 chosen" in its allele box next to a results table built
+    from six of them.
+    """
+    if metadata is None:
+        metadata = projects.read_metadata(project_dir)
+    entry = (metadata or {}).get(step.key)
+    if not isinstance(entry, dict):
+        return {}
+    recorded = entry.get("parameters")
+    if not isinstance(recorded, dict):
+        return {}
+    return {p.name: recorded[p.name] for p in step.params
+            if p.name in recorded}
+
+
 # --- the input a runner is actually given --------------------------------------
 
 def effective_min_len(step, params=None):
@@ -771,13 +846,38 @@ def prepare_input(step, project_dir, chosen, params=None):
     The filtered file is named `input_filtered.fasta`, which is
     `fasta.filter_by_length`'s own default and therefore the name the
     Streamlit app wrote too.
+
+    THE COPY IS MADE EVEN WHEN NOTHING IS FILTERED OUT
+    ---------------------------------------------------
+    The second reason above is about *placing* the file, and it applies
+    whether or not the step has a length rule. This used to key on
+    `filters_length`, so the two steps with `filter_input` and no length
+    of their own -- IL2Pred and DeepTMHMM -- were handed the original path
+    and wrote their output next to it.
+
+    IL2Pred showed what that costs. It ran, it was right, it produced 677
+    predictions, and it put them in `<project>/inputs/il2pred/`, where no
+    step and no results page looks. Its own folder held nothing but
+    `status.txt`, and the panel reported a completed run with no results:
+    indistinguishable from a tool that had quietly done nothing.
+
+    So the condition is `filter_input`, and the length rule only decides
+    whether anything is dropped on the way.
     """
     chosen = Path(chosen)
-    if not filters_length(step):
+    if not step.filter_input:
         return chosen, None, None
-    return fasta.filter_by_length(chosen, folder(step, project_dir),
-                                  min_len=effective_min_len(step, params),
-                                  max_len=step.max_len)
+    prepared, kept, total = fasta.filter_by_length(
+        chosen, folder(step, project_dir),
+        min_len=effective_min_len(step, params),
+        max_len=step.max_len)
+    # No length rule means nothing was dropped. `kept`/`total` are what the
+    # panel's "200 of 200 kept" badge is drawn from, and a step that
+    # filters nothing has no such number to show -- None is how the caller
+    # knows that, so it must not become "677 of 677".
+    if not filters_length(step):
+        return prepared, None, None
+    return prepared, kept, total
 
 
 # --- parameters ---------------------------------------------------------------
@@ -832,8 +932,18 @@ def gate_reason(step, project_dir, params=None, *, docker_ok=None,
 
     Order matters. A missing input is said first because it is the reason a
     user can act on without understanding any of the others.
+
+    `params` of None means "not supplied", which is different from an empty
+    dict meaning "supplied and empty". The reasons that read a parameter are
+    skipped for None, because a parameter nobody passed cannot be judged and
+    a guess is wrong by construction: the step-state endpoints ask without
+    parameters -- they are held in the browser until Run -- and guessing
+    there reported "Choose at least one allele." however many were chosen,
+    for ever, on both MHC steps and on DeepTMHMM's consent. The run itself
+    passes the real parameters and is still refused.
     """
     project_dir = Path(project_dir)
+    given = params is not None
     params = params or {}
 
     if step.runner is None:
@@ -884,16 +994,21 @@ def gate_reason(step, project_dir, params=None, *, docker_ok=None,
                     f"features and the model refuses a single sample. "
                     f"{chosen.name} needs at least {step.min_sequences}.")
 
-    if step.kind == "mhc" and not params.get("alleles"):
-        return "Choose at least one allele."
+    # A required parameter that is still empty -- the alleles, and cloud
+    # consent. Only when the caller actually supplied parameters: see the
+    # note on `params` at the top of this function. Each sentence belongs to
+    # its parameter, so this loop and the Run button in the client read the
+    # same string rather than keeping a copy each.
+    if given:
+        for spec in step.params:
+            if (spec.required_reason and spec.applies(params)
+                    and not params.get(spec.name)):
+                return spec.required_reason
 
-    # DeepTMHMM is the one step whose gate depends on a parameter: cloud
-    # mode needs consent and nothing else, local mode needs Docker and a
-    # mountable folder and no consent.
+    # Cloud mode runs on BioLib, so Docker and the bind mount below are
+    # beside the point -- which is why this returns rather than falling
+    # through. Consent is one of the required parameters above.
     if step.may_leave_machine and params.get("machine", "cloud") == "cloud":
-        if not params.get("consent"):
-            return ("Tick the upload box to enable the run: cloud mode sends "
-                    "these sequences to BioLib.")
         return None
 
     if step.needs_container:
