@@ -9,7 +9,7 @@ from .. import config
 from ..services import cancel
 
 def run(fasta_path, output_dir, model="Fast", plot=False, log_file=None,
-        stop_file=None):
+        stop_file=None, progress_callback=None):
     def log(msg):
         timestamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         entry = f"[{timestamp}] {msg}"
