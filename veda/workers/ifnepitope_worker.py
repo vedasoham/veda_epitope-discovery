@@ -1,10 +1,33 @@
+"""IFNEpitope2 worker -- predicts interferon-gamma inducing epitopes.
+
+Runs the tool in a private working directory, which is the whole reason
+this worker is longer than its siblings.
+
+ifnepitope2.py resolves everything against its own cwd: `envfile`,
+`model/human_et.pkl`, `./model.zip`, the uuid-named query FASTA it writes
+-- and `RES_1_6_6.out`, the BLAST hit table, whose name is fixed. Run two
+projects' step 12 at once in the shared install directory and both runs
+write that one file: one is scored against the other's BLAST hits, and the
+other crashes when `os.remove` finds it already gone. The job manager
+cannot stop it, because its lock is keyed on (project_id, step_key) and
+these are two different projects.
+
+So each run gets its own directory of symlinks back into the install, and
+writes its own envfile and wrapper there. Nothing is copied -- the models
+and the BLAST database stay where they are -- and the directory goes when
+the run ends.
+"""
+
 import subprocess
 import os
+import shutil
 import sys
+import tempfile
 from pathlib import Path
 import datetime
 import time
 from .. import config
+from . import installed
 from ..services import cancel
 
 def run(fasta_path, output_dir, threshold=0.49, host=1, job=1, window=8,
@@ -24,26 +47,13 @@ def run(fasta_path, output_dir, threshold=0.49, host=1, job=1, window=8,
     fasta_path = Path(fasta_path).resolve()
     output_dir = Path(output_dir).resolve()
     output_csv = output_dir / "ifnepitope_results.csv"
-    
+    install_dir = Path(config.IFNEPITOPE_DIR)
+
     log(f"📄 Input File: {fasta_path}")
     log(f"📂 Output File: {output_csv}")
     log(f"📝 Log File: {log_file}")
-    
-    # --- Update envfile dynamically ---
-    envfile_path = config.IFNEPITOPE_DIR / "envfile"
-    blastp_path = Path(config.TOOL_PYTHON).parent / "blastp"
-    
-    # Point BLASTDB to the Database folder
-    env_content = f"BLASTP:{blastp_path}\n" \
-                  f"BLASTDB:{config.IFNEPITOPE_DIR}/Database\n"
-    try:
-        with open(envfile_path, "w") as f:
-            f.write(env_content)
-    except Exception as e:
-        log(f"⚠️  Warning: Could not write envfile: {e}")
 
     # --- Create Patch Script for Pandas 2.0 Compatibility ---
-    patch_script = config.IFNEPITOPE_DIR / "ifnepitope_patch.py"
     patch_content = """
 import sys
 import pandas as pd
@@ -119,16 +129,67 @@ except Exception as e:
     print(f"Wrapper Error: {e}")
     sys.exit(1)
 """
-    try:
-        with open(patch_script, "w") as f:
-            f.write(patch_content)
-    except Exception as e:
-        log(f"⚠️ Warning: Could not write patch script: {e}")
-
     output_dir.mkdir(parents=True, exist_ok=True)
 
+    # Last run's CSV goes before this one starts. The step folder is only
+    # emptied when a run asks to Start Fresh, and the panel never does, so
+    # without this the file that decides success below could be the answer
+    # to an older question -- a crashed re-run would be reported as
+    # complete and the step page would show the previous numbers.
+    output_csv.unlink(missing_ok=True)
+
+    if not installed(log,
+                     interpreter=config.IFNEPITOPE_PYTHON,
+                     tool=install_dir):
+        return False
+
+    # --- this run's own working directory ---------------------------------
+    # Symlinks, not copies: `model/` alone is tens of megabytes and the
+    # BLAST database more, and the tool only ever reads them. `envfile`
+    # and the wrapper are skipped because this run writes its own -- and
+    # writing them here rather than into the install is the point.
+    work_dir = Path(tempfile.mkdtemp(prefix="veda-ifnepitope-"))
+    try:
+        for entry in sorted(install_dir.iterdir()):
+            if entry.name in ("envfile", "ifnepitope_patch.py"):
+                continue
+            try:
+                (work_dir / entry.name).symlink_to(entry)
+            except OSError as e:
+                log(f"⚠️ Could not link {entry.name} into the run folder: {e}")
+
+        # The tool reads these two positionally -- it drops every line
+        # containing "#" and then insists on exactly two remaining -- so
+        # the keys are labels for a human and the order is what counts.
+        # BLASTDB is a directory, not a database prefix: the tool appends
+        # "/human_db" or "/mouse_db" itself.
+        #
+        # blastp is looked for beside TOOL_PYTHON, not beside this tool's
+        # own interpreter, and that is deliberate: IFNEpitope runs under
+        # the veda-ifn environment, which has the pinned scikit-learn its
+        # models were pickled against but no BLAST. veda-tools has blastp.
+        blastp_path = Path(config.TOOL_PYTHON).parent / "blastp"
+        (work_dir / "envfile").write_text(
+            f"BLASTP:{blastp_path}\n"
+            f"BLASTDB:{install_dir}/Database\n")
+
+        patch_script = work_dir / "ifnepitope_patch.py"
+        patch_script.write_text(patch_content)
+
+        return _execute(log, work_dir, patch_script, fasta_path, output_csv,
+                        threshold, host, job, window, stop_file, start_time)
+    finally:
+        # Scaffolding, not output. Left behind it would accumulate one
+        # directory per run, and each one pins the install directory's
+        # inodes through its symlinks.
+        shutil.rmtree(work_dir, ignore_errors=True)
+
+
+def _execute(log, work_dir, patch_script, fasta_path, output_csv,
+             threshold, host, job, window, stop_file, start_time):
+    """Start the tool in `work_dir` and decide whether it finished."""
     cmd = [
-        config.IFNEPITOPE_PYTHON,
+        str(config.IFNEPITOPE_PYTHON),
         str(patch_script),
         "-i", str(fasta_path),
         "-o", str(output_csv),
@@ -144,7 +205,7 @@ except Exception as e:
         result = cancel.run(
             cmd,
             stop_file=stop_file,
-            cwd=str(config.IFNEPITOPE_DIR), 
+            cwd=str(work_dir),
             capture_output=True,
             text=True,
             # Not the inherited environment: these models are pickled against
@@ -163,17 +224,20 @@ except Exception as e:
         if result.stderr:
             log(f"⚠️ IFNEpitope STDERR: {result.stderr[-500:]}")
             
-        if output_csv.exists():
-            end_time = time.time()
-            elapsed = end_time - start_time
-            log(f"✅ IFNEpitope finished. Saved to {output_csv}. Elapsed: {elapsed:.2f}s")
-            return True
-        else:
-            end_time = time.time()
-            elapsed = end_time - start_time
-            log(f"❌ IFNEpitope Failed. No output file. Elapsed: {elapsed:.2f}s")
+        elapsed = time.time() - start_time
+
+        # Both halves matter. A non-zero exit is the tool saying it failed;
+        # a missing CSV catches the run that fails and exits 0 anyway. The
+        # CSV cannot be a leftover -- it was deleted before the run.
+        if result.returncode != 0 or not output_csv.exists():
+            log(f"❌ IFNEpitope failed (exit {result.returncode}, "
+                f"output {'written' if output_csv.exists() else 'missing'}). "
+                f"Elapsed: {elapsed:.2f}s")
             log(f"STDOUT: {result.stdout}")
             return False
+
+        log(f"✅ IFNEpitope finished. Saved to {output_csv}. Elapsed: {elapsed:.2f}s")
+        return True
 
     except Exception as e:
         log(f"❌ Execution Error: {e}")

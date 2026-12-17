@@ -3,6 +3,7 @@ import os
 import sys
 from pathlib import Path
 from .. import config
+from . import installed
 from ..services import cancel
 import datetime
 import time
@@ -106,6 +107,21 @@ except Exception as e:
 
     output_dir.mkdir(parents=True, exist_ok=True)
 
+    # Last run's CSV goes before this one starts. The step folder is only
+    # emptied when a run asks to Start Fresh, and the panel never does, so
+    # without this the file that decides success below could be the answer
+    # to an older question -- a crashed re-run would be reported as
+    # complete and the step page would show the previous numbers.
+    output_csv.unlink(missing_ok=True)
+
+    # The directory, not the script: this worker writes a pandas-2
+    # wrapper into it and runs that, so the wrapper's absence would be
+    # its own doing rather than a missing install.
+    if not installed(log,
+                     interpreter=config.TOOL_PYTHON,
+                     tool=config.TOXINPRED_DIR):
+        return False
+
     cmd = [
         config.TOOL_PYTHON,
         str(patch_script), # Run the patch wrapper instead of the original script
@@ -142,17 +158,20 @@ except Exception as e:
             # Print only last 500 chars to avoid clutter
             log(f"⚠️ ToxinPred STDERR: {result.stderr[-500:]}")
             
-        if output_csv.exists():
-            end_time = time.time()
-            elapsed = end_time - start_time
-            log(f"✅ ToxinPred finished. Saved to {output_csv}. Elapsed: {elapsed:.2f}s")
-            return True
-        else:
-            end_time = time.time()
-            elapsed = end_time - start_time
-            log(f"❌ ToxinPred Failed. No output file. Elapsed: {elapsed:.2f}s")
+        elapsed = time.time() - start_time
+
+        # Both halves matter. A non-zero exit is the tool saying it failed;
+        # a missing CSV catches the run that fails and exits 0 anyway. The
+        # CSV cannot be a leftover -- it was deleted before the run.
+        if result.returncode != 0 or not output_csv.exists():
+            log(f"❌ ToxinPred failed (exit {result.returncode}, "
+                f"output {'written' if output_csv.exists() else 'missing'}). "
+                f"Elapsed: {elapsed:.2f}s")
             log(f"STDOUT: {result.stdout}")
             return False
+
+        log(f"✅ ToxinPred finished. Saved to {output_csv}. Elapsed: {elapsed:.2f}s")
+        return True
 
     except Exception as e:
         log(f"❌ Execution Error: {e}")

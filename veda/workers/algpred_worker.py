@@ -3,6 +3,7 @@ import os
 import sys
 from pathlib import Path
 from .. import config
+from . import installed
 from ..services import cancel
 import datetime
 import time
@@ -47,6 +48,19 @@ def run(fasta_path, output_dir, threshold=0.3, model=2, log_file=None,
 
     output_dir.mkdir(parents=True, exist_ok=True)
 
+    # Last run's CSV goes before this one starts. The step folder is only
+    # emptied when a run asks to Start Fresh, and the panel never does, so
+    # without this the file that decides success below could be the answer
+    # to an older question -- a crashed re-run would be reported as
+    # complete and the step page would show the previous numbers.
+    output_csv.unlink(missing_ok=True)
+
+    if not installed(lambda m: log(m, log_file),
+                     interpreter=config.TOOL_PYTHON,
+                     script=config.ALGPRED_SCRIPT,
+                     tool=config.ALGPRED_DIR):
+        return False
+
     cmd = [
         config.TOOL_PYTHON,  # <--- Using the dedicated environment from config
         str(config.ALGPRED_SCRIPT),
@@ -83,18 +97,21 @@ def run(fasta_path, output_dir, threshold=0.3, model=2, log_file=None,
             # Print only last 500 chars to avoid clutter
             log(f"⚠️ AlgPred STDERR: {result.stderr[-500:]}", log_file)
             
-        if output_csv.exists():
-            end_time = time.time()
-            elapsed = end_time - start_time
-            log(f"✅ AlgPred finished. Saved to {output_csv}. Elapsed: {elapsed:.2f}s", log_file)
-            return True
-        else:
-            end_time = time.time()
-            elapsed = end_time - start_time
-            log(f"❌ AlgPred Failed. No output file. Elapsed: {elapsed:.2f}s", log_file)
-            # Print STDOUT to see why it failed (path errors often show here)
+        elapsed = time.time() - start_time
+
+        # Both halves matter. A non-zero exit is the tool saying it failed;
+        # a missing CSV catches the run that fails and exits 0 anyway. The
+        # CSV cannot be a leftover -- it was deleted before the run.
+        if result.returncode != 0 or not output_csv.exists():
+            log(f"❌ AlgPred failed (exit {result.returncode}, "
+                f"output {'written' if output_csv.exists() else 'missing'}). "
+                f"Elapsed: {elapsed:.2f}s", log_file)
+            # Path errors usually show up here rather than on stderr.
             log(f"STDOUT: {result.stdout}", log_file)
             return False
+
+        log(f"✅ AlgPred finished. Saved to {output_csv}. Elapsed: {elapsed:.2f}s", log_file)
+        return True
 
     except Exception as e:
         log(f"❌ Execution Error: {e}", log_file)

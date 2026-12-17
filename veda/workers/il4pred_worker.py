@@ -22,6 +22,7 @@ import time
 from pathlib import Path
 
 from .. import config
+from . import installed
 from ..services import cancel
 
 
@@ -93,14 +94,16 @@ def run(fasta_path, output_dir, threshold=0.5, host=1, job=1, log_file=None,
 
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    script = Path(config.IL4PRED_SCRIPT)
-    if not script.exists():
-        log(f"❌ IL4Pred not installed: {script} is missing", log_file)
-        return False
+    # Last run's CSV goes before this one starts, so the check at the end
+    # cannot be satisfied by a leftover. See the other four workers: the
+    # return code alone did not cover a tool that fails and exits 0.
+    output_csv.unlink(missing_ok=True)
 
+    # The check the other four did not have, now the one they all share.
+    script = Path(config.IL4PRED_SCRIPT)
     interpreter = Path(config.IL4PRED_PYTHON)
-    if not interpreter.exists():
-        log(f"❌ Interpreter missing: {interpreter}", log_file)
+    if not installed(lambda m: log(m, log_file),
+                     interpreter=interpreter, script=script):
         return False
 
     cmd = [
@@ -146,10 +149,10 @@ def run(fasta_path, output_dir, threshold=0.5, host=1, job=1, log_file=None,
 
         elapsed = time.time() - start_time
 
-        # The tool writes nothing at all when it fails, so presence of the CSV
-        # is the real test -- but check the return code too: a zero-row file
-        # from a successful run is a legitimate (if empty) result, while a
-        # stale file from an earlier run is not.
+        # The tool writes nothing at all when it fails, so presence of the
+        # CSV is the real test -- but check the return code too: a zero-row
+        # file from a successful run is a legitimate (if empty) result. A
+        # leftover cannot reach here; it was deleted before the run.
         if result.returncode != 0 or not output_csv.exists():
             log(f"❌ IL4Pred failed (exit {result.returncode}). Elapsed: {elapsed:.2f}s", log_file)
             log(f"   Reason: {_diagnose(result.stdout, result.stderr)}", log_file)

@@ -3,6 +3,7 @@ import os
 import sys
 from pathlib import Path
 from .. import config
+from . import installed
 from ..services import cancel
 import datetime
 import time
@@ -29,6 +30,18 @@ def run(fasta_path, output_dir, threshold=0.38, job=1, model=1, log_file=None,
     log(f"📂 Output File: {output_csv}", log_file)
     
     output_dir.mkdir(parents=True, exist_ok=True)
+
+    # Last run's CSV goes before this one starts. The step folder is only
+    # emptied when a run asks to Start Fresh, and the panel never does, so
+    # without this the file that decides success below could be the answer
+    # to an older question -- a crashed re-run would be reported as
+    # complete and the step page would show the previous numbers.
+    output_csv.unlink(missing_ok=True)
+
+    if not installed(lambda m: log(m, log_file),
+                     interpreter=config.IL2PRED_PYTHON,
+                     tool=config.IL2PRED_DIR):
+        return False
 
     # --- Create Patch Script for Pandas 2.0 Compatibility ---
     patch_script = config.IL2PRED_DIR / "il2pred_patch.py"
@@ -136,15 +149,20 @@ except Exception as e:
         if result.stderr:
             log(f"⚠️ IL2Pred STDERR: {result.stderr[-500:]}", log_file)
             
-        if output_csv.exists():
-            elapsed = time.time() - start_time
-            log(f"✅ IL2Pred finished. Saved to {output_csv}. Elapsed: {elapsed:.2f}s", log_file)
-            return True
-        else:
-            elapsed = time.time() - start_time
-            log(f"❌ IL2Pred Failed. No output file. Elapsed: {elapsed:.2f}s", log_file)
+        elapsed = time.time() - start_time
+
+        # Both halves matter. A non-zero exit is the tool saying it failed;
+        # a missing CSV catches the run that fails and exits 0 anyway. The
+        # CSV cannot be a leftover -- it was deleted before the run.
+        if result.returncode != 0 or not output_csv.exists():
+            log(f"❌ IL2Pred failed (exit {result.returncode}, "
+                f"output {'written' if output_csv.exists() else 'missing'}). "
+                f"Elapsed: {elapsed:.2f}s", log_file)
             log(f"STDOUT: {result.stdout}", log_file)
             return False
+
+        log(f"✅ IL2Pred finished. Saved to {output_csv}. Elapsed: {elapsed:.2f}s", log_file)
+        return True
 
     except Exception as e:
         log(f"❌ Execution Error: {e}", log_file)
