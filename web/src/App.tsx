@@ -187,6 +187,7 @@ function Workspace({
             projectId={project.id}
             stepKey={currentKey}
             onProgressed={() => { void load(); }}
+            onGoToStep={setCurrent}
           />
         ) : (
           <section className="veda-card" style={{ padding: "1rem", display: "grid", gap: "0.5rem" }}>

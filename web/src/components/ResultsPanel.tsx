@@ -38,32 +38,28 @@ import { Icons } from "./Icon";
 import { Tooltip } from "./Tooltip";
 
 import { HELP } from "../lib/help";
-const WHY = "Each step writes its output under its own conventions and no "
-  + "two agree: DeepLoc writes results.csv, DeepTMHMM result.json, "
-  + "Vaxign-ML <input>.result.tsv, the Raghava tools nest one directory "
-  + "deeper than their own name, and GibbsCluster writes one .ds.out per "
-  + "group count. Collecting writes a tidy copy into results/ under "
-  + "consistent step-numbered names, plus one workbook with a sheet per "
-  + "tool. It is a copy, not a move: every tool's own output stays where "
-  + "it is, because the later steps read it there.";
+// Every tool names its output differently -- results.csv, result.json,
+// <input>.result.tsv, one .ds.out per group count. Collecting renames
+// them consistently into results/. The detail belongs in the docs, not
+// in a tooltip somebody is holding a pointer still to read.
+const WHY = "Tool outputs are renamed consistently into results/. "
+  + "Copies, not moves.";
 
 function Kpi({ label, value, unit }: {
   label: string; value: string; unit?: string;
 }) {
   return (
-    <div className="veda-card" style={{
-      padding: "0.65rem 0.8rem", display: "grid", gap: 2,
-      background: "var(--veda-grad-icon-well)",
-    }}>
+    // See `.veda-stat` in theme.css. This was a full `.veda-card` -- the
+    // 14px radius and the drop shadow of a page-level panel, on a tile
+    // 70px tall -- with a number half again as big as the identical tiles
+    // on the binding pages.
+    <div className="veda-stat">
       <span className="veda-eyebrow">{label}</span>
-      <span className="veda-nums" style={{
-        fontSize: "1.3rem", fontWeight: 650, color: "var(--veda-ink)",
-        lineHeight: 1.1,
-      }}>
+      <span className="veda-nums veda-stat-value">
         {value}
         {unit && (
           <span style={{
-            fontSize: "0.8rem", fontWeight: 400, marginLeft: 4,
+            fontSize: "0.78rem", fontWeight: 400, marginLeft: 4,
             color: "var(--veda-muted)",
           }}>{unit}</span>
         )}
@@ -80,8 +76,8 @@ const cell: React.CSSProperties = {
 function Row({ row, base }: { row: ToolResultRow; base: string }) {
   return (
     <Tooltip content={row.found
-      ? `${row.tool} — its result is on disk. ${HELP.collect.row}`
-      : `${row.tool} has produced nothing yet. ${HELP.collect.row}`}>
+      ? `${row.tool} — result is on disk.`
+      : `${row.tool} — nothing produced yet.`}>
     <tr tabIndex={0} style={{
       opacity: row.found ? 1 : 0.55, cursor: "help",
     }}>
@@ -92,7 +88,7 @@ function Row({ row, base }: { row: ToolResultRow; base: string }) {
         <div style={{ color: "var(--veda-text)" }}>{row.tool}</div>
         {row.source && (
           <code className="veda-mono" style={{
-            fontSize: "0.68rem", color: "var(--veda-muted)",
+            fontSize: "0.72rem", color: "var(--veda-muted)",
           }}>{row.source}</code>
         )}
         {/* An unreadable file is not a missing one, and the difference is
@@ -235,7 +231,13 @@ export function ResultsPanel({ projectId }: { projectId: string }) {
                   <th style={cell}>Tool</th>
                   <th style={{ ...cell, textAlign: "right" }}>Rows</th>
                   <th style={{ ...cell, textAlign: "right" }}>Size</th>
-                  <th style={{ ...cell, textAlign: "right" }} />
+                  {/* Named, because the cell under it reads "collect
+                      first" on every tool that has run and nothing has
+                      been collected yet. Unheaded and in the pending
+                      colour, nine of those down the edge of the table
+                      look like nine warnings; under "Download" it reads
+                      as what it is -- the state of the download. */}
+                  <th style={{ ...cell, textAlign: "right" }}>Download</th>
                 </tr>
               </thead>
               <tbody>
@@ -255,7 +257,12 @@ export function ResultsPanel({ projectId }: { projectId: string }) {
               disabled={busy}
               style={{
                 font: "inherit", fontSize: "0.82rem", cursor: "pointer",
-                padding: "0.4rem 0.9rem", color: "var(--veda-ink)",
+                // White, as on every other button that carries the teal
+                // gradient (Open, New project, Create here). The ink it
+                // used to be is #0f3d3a on a fill that darkens to #00796b
+                // -- 2.2:1, so the label on the page's main action was the
+                // least readable text on the page.
+                padding: "0.4rem 0.9rem", color: "#fff",
                 background: "var(--veda-grad-primary)", border: "none",
                 boxShadow: "var(--veda-shadow-primary)",
                 borderRadius: "var(--veda-radius-button)",

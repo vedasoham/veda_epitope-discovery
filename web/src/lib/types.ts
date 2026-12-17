@@ -107,7 +107,9 @@ export type StepStatus =
 
 export interface StepState {
   label: string;
-  status: "done" | "active" | "pending" | "view";
+  /** "running" is laid over the rest from the job manager; every other
+   *  value comes from what is on disk. */
+  status: "done" | "running" | "active" | "pending" | "view";
 }
 
 export interface JobState {
@@ -160,6 +162,11 @@ export interface ParamSpec {
    *  values. IFNEpitope's window is the only one: it is a scan-mode
    *  setting, and in predict mode the tool ignores it. */
   shown_when: { name: string; values: unknown[] } | null;
+  /** The sentence that disables Run while this parameter is empty.
+   *  The server cannot judge it -- the parameters live in this
+   *  component until Run is pressed -- so it sends the words and the
+   *  panel applies them. */
+  required_reason: string | null;
 }
 
 export interface ParamOption {
@@ -212,10 +219,34 @@ export interface StepDetail extends StepInfo {
    *  view steps. Not "", which would render as a path. */
   chosen_input: string | null;
   chosen_input_exists: boolean;
+  /** The input the last recorded run was actually given, relative, matching
+   *  an entry of `inputs`. Null until the step has run. Provenance, not a
+   *  suggestion: `chosen_input` is the server's fallback for a run started
+   *  now, and the two differ as soon as anything but the first choice was
+   *  picked. */
+  last_input: string | null;
+  /** The parameters the last recorded run was given, keyed by this step's
+   *  parameter names. Empty until it has run. Provenance, like
+   *  `last_input`. */
+  last_parameters: Record<string, unknown>;
   files: StepFile[];
   length_report: LengthReport | null;
+  tally: StepTally | null;
   state: JobState;
   defaults: Record<string, unknown>;
+}
+
+/** What a finished result says, counted and worded by the server.
+ *
+ * The sentence is not assembled here. Which column holds the verdict and
+ * which value counts as a hit is the step's own business -- `steps.py`
+ * declares both beside the wording -- and a client that rebuilt the
+ * phrasing from `matching` and `total` would be a second opinion on it.
+ */
+export interface StepTally {
+  matching: number;
+  total: number;
+  sentence: string;
 }
 
 // --- the MHC results table --------------------------------------------------
@@ -279,6 +310,13 @@ export interface MhcSummary {
 export interface Solution {
   name: string;
   groups: number | null;
+  /** The sum of this solution's clusters' Kullback-Leibler distances, from
+   *  the table the run wrote. Null when the run left no table. Higher is a
+   *  sharper motif. */
+  kld: number | null;
+  /** True for the solution with the highest `kld` -- the one GibbsCluster
+   *  itself would nominate. A label, not a filter. */
+  best: boolean;
 }
 
 export interface SolutionList {
@@ -398,6 +436,11 @@ export interface AlleleCatalogue {
    *  table is DR-only -- no DQ, no DP -- and an endpoint that reported only
    *  what it offers would hide that. */
   offered: number;
+  /** How many the current filter matched, and whether the list was cut to
+   *  `limit`. 2,915 human alleles do not fit in a 300-row list and the
+   *  shortfall has to be sayable. */
+  matched: number;
+  truncated: boolean;
   gap_note: string | null;
 }
 
@@ -556,4 +599,35 @@ export interface SavedFigure {
 export interface SavedFigures {
   directory: string;
   files: SavedFigure[];
+}
+
+/** One column a FragPipe export is expected to carry. */
+export interface ColumnRule {
+  name: string;
+  /** "exact" -- the words must match, capitalisation ignored.
+   *  "contains" -- any column whose name contains this word will do. */
+  match: string;
+  note: string;
+}
+
+export interface ColumnRules {
+  required: ColumnRule[];
+  optional: ColumnRule[];
+  notes: string[];
+}
+
+/** What step 1 can take, asked when the step is drawn. */
+export interface Step1Options {
+  candidates: string[];
+  suffixes: string[];
+  species: { code: string; label: string }[];
+  column_rules: ColumnRules;
+}
+
+/** What came back from handing the server a file. */
+export interface UploadResponse {
+  name: string;
+  path: string;
+  size_bytes: number;
+  mode: string | null;
 }

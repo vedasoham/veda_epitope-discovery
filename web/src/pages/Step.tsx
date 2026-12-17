@@ -36,7 +36,7 @@ import { MhcResults } from "../components/MhcResults";
 import { ResultsPanel } from "../components/ResultsPanel";
 import { SafetyCard } from "../components/SafetyCard";
 import { StepRunner } from "../components/StepRunner";
-import { HelpDot, Tooltip } from "../components/Tooltip";
+import { HelpDot } from "../components/Tooltip";
 import { useJobState } from "../hooks/useJobState";
 import { ApiError, api } from "../lib/api";
 import { HELP } from "../lib/help";
@@ -70,12 +70,15 @@ function Card({ title, note, help, children }: {
   );
 }
 
-export function Step({ projectId, stepKey, onProgressed }: {
+export function Step({ projectId, stepKey, onProgressed, onGoToStep }: {
   projectId: string;
   stepKey: string;
   /** The sidebar reads the project's folder, so it needs telling when a
    *  run finishes and the folder has changed. */
   onProgressed: () => void;
+  /** Passed through to the finished banner, which offers the next step as
+   *  somewhere to go. Only the shell can switch steps. */
+  onGoToStep?: (label: string) => void;
 }) {
   const [detail, setDetail] = useState<StepDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -103,11 +106,16 @@ export function Step({ projectId, stepKey, onProgressed }: {
   // separate subscriptions to the same fact.
   const status = state?.status;
   useEffect(() => {
-    if (!status || RUNNING.has(status)) return;
-    // Both of these settle past an await, which the rule cannot trace.
+    if (!status) return;
+    // The sidebar is told a run has STARTED as well as finished. It used
+    // to hear only about the end, so the step whose tool was running for
+    // the next three quarters of an hour sat there labelled "next to
+    // run" -- the server reports it as running, and nothing asked.
+    onProgressed();
+    if (RUNNING.has(status)) return;
+    // This settles past an await, which the rule cannot trace.
     // oxlint-disable-next-line react/set-state-in-effect
     void load();
-    onProgressed();
     // `load` and `onProgressed` are stable; listing them would re-fire this
     // on every render of the parent.
     // oxlint-disable-next-line react-hooks/exhaustive-deps
@@ -147,7 +155,6 @@ export function Step({ projectId, stepKey, onProgressed }: {
   }
 
   const live = RUNNING.has(state?.status ?? "");
-  const finished = (state?.status ?? detail.state.status) === "completed";
 
   return (
     <div style={{ display: "grid", gap: "1rem" }}>
@@ -156,6 +163,7 @@ export function Step({ projectId, stepKey, onProgressed }: {
           detail={detail}
           state={state}
           onChanged={() => { void refresh(); void load(); }}
+          onGoToStep={onGoToStep}
         />
         <LogDrawer projectId={projectId} stepKey={stepKey} live={live} />
       </Card>
@@ -202,15 +210,6 @@ export function Step({ projectId, stepKey, onProgressed }: {
           <SafetyCard projectId={projectId}
                       onBuilt={() => { void load(); onProgressed(); }} />
         </Card>
-      )}
-
-      {finished && detail.next_step && (
-        <Tooltip content={HELP.step.nextStep}>
-          <p tabIndex={0} style={{ margin: 0, fontSize: "0.78rem",
-                      color: "var(--veda-muted)", cursor: "help" }}>
-            Next: {detail.next_step}
-          </p>
-        </Tooltip>
       )}
     </div>
   );

@@ -112,8 +112,10 @@ function Tile({
         }}>{options.title}</h3>
         {!panel.has_data && (
           <Tooltip content={HELP.figures.notRun}>
+            {/* The size override is gone: `.veda-pill` is the size this
+                asked for, and the two were a hair apart. */}
             <span className="veda-pill" tabIndex={0} style={{
-              fontSize: "0.68rem", background: "var(--veda-idle-bg)",
+              background: "var(--veda-idle-bg)",
               color: "var(--veda-idle-fg)", cursor: "help",
               border: "1px solid var(--veda-idle-line)",
             }}>not run</span>

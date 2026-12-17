@@ -31,16 +31,63 @@
  * labels printed in front of the value they name; the server drops those.
  * The old page counted twenty-four, matched neither of its two expected
  * shapes, and showed `0 1 2 … 23` with the header line as its first row.
+ *
+ * AND WHY FOUR OF THEM READ "—"
+ * -----------------------------
+ * IP, IL, DP and DL are the position and length of an insertion and of a
+ * deletion in the alignment. GibbsCluster writes -99 in all four when the
+ * alignment has neither, and this app passes no indel flags, so that is
+ * every row of every run it makes.
+ *
+ * Printed as given, a column of `-99` reads like a score: four numeric
+ * columns, all large and negative, sitting beside Self and cScore, which
+ * are real scores. It means "none", so it is drawn as "—" -- the same mark
+ * the table already uses for a value that is not there, which is what this
+ * one is. The number is not hidden: the column stays, and the note under
+ * the table says what the tool wrote and why.
  */
 
 import { useCallback, useEffect, useState } from "react";
 
 import { ApiError, api } from "../lib/api";
 import { count } from "../lib/format";
-import type { LogoGallery, SolutionList, SolutionTable } from "../lib/types";
+import type {
+  LogoGallery, Solution, SolutionList, SolutionTable,
+} from "../lib/types";
+
+/** The four columns GibbsCluster fills with -99 when the alignment has no
+ *  insertion and no deletion. See the note at the top of this file. */
+const INDEL_COLUMNS = new Set(["IP", "IL", "DP", "DL"]);
+
+/** One cell, as the table should read it rather than as the tool wrote it. */
+function cell(column: string, value: unknown) {
+  if (value === null || value === undefined) return "\u2014";
+  if (INDEL_COLUMNS.has(column) && Number(value) === -99) return "\u2014";
+  return String(value);
+}
 
 import { HELP } from "../lib/help";
 import { HelpDot, Tooltip } from "./Tooltip";
+/**
+ * What one option in the solution picker reads.
+ *
+ * The run writes `images/gibbs.KLDvsClusters.tab`, which is GibbsCluster's
+ * own ranking of the solutions it produced, and the picker used to list
+ * them by group count alone -- so it opened on "1 cluster" because 1 sorts
+ * first, with no sign anywhere on the page that the tool scored two
+ * clusters higher. The list is still every solution in group order: this
+ * labels them rather than choosing for the user.
+ */
+function solutionLabel(s: Solution) {
+  const name = s.groups === null
+    ? s.name
+    : `${s.groups} cluster${s.groups === 1 ? "" : "s"}`;
+  if (s.kld === null || s.kld === undefined) return name;
+  const score = `KLD ${s.kld.toFixed(2)}`;
+  return s.best ? `${name} — ${score}, the tool's best`
+    : `${name} — ${score}`;
+}
+
 const PAGE = 200;
 
 export function GibbsResults({ projectId, stepKey }: {
@@ -62,7 +109,13 @@ export function GibbsResults({ projectId, stepKey }: {
         const list = await api.get<SolutionList>(`${base}/solutions`);
         if (!live) return;
         setSolutions(list);
-        setChosen((c) => c || list.solutions[0]?.name || "");
+        // Open on the solution the tool itself preferred, not on
+        // whichever came first in group order. GibbsCluster is run over a
+        // range of group counts precisely so its KLD can pick between
+        // them; opening on the 1-cluster solution when the tool scored
+        // 2 clusters higher buried that answer one dropdown down.
+        const best = list.solutions.find((s) => s.best);
+        setChosen((c) => c || best?.name || list.solutions[0]?.name || "");
         setError(null);
       } catch (exc) {
         if (live) setError(exc instanceof ApiError ? exc.message : String(exc));
@@ -140,8 +193,7 @@ export function GibbsResults({ projectId, stepKey }: {
           >
             {solutions.solutions.map((s) => (
               <option key={s.name} value={s.name}>
-                {s.groups === null ? s.name
-                  : `${s.groups} cluster${s.groups === 1 ? "" : "s"}`}
+                {solutionLabel(s)}
               </option>
             ))}
           </select>
@@ -149,6 +201,10 @@ export function GibbsResults({ projectId, stepKey }: {
         </label>
         <span style={{ fontSize: "0.72rem", color: "var(--veda-muted)" }}>
           every solution the run produced — comparing them is the point
+          {solutions.solutions.some((s) => s.kld !== null) && (
+            <>; KLD is the tool&rsquo;s own score, higher being a sharper
+            motif</>
+          )}
         </span>
       </div>
 
@@ -256,8 +312,7 @@ export function GibbsResults({ projectId, stepKey }: {
                         borderBottom: "1px solid var(--veda-line)",
                         whiteSpace: "nowrap",
                       }}>
-                        {row[c] === null || row[c] === undefined
-                          ? "—" : String(row[c])}
+                        {cell(c, row[c])}
                       </td>
                     ))}
                   </tr>
@@ -265,6 +320,17 @@ export function GibbsResults({ projectId, stepKey }: {
               </tbody>
             </table>
           </div>
+          {table.columns.some((c) => INDEL_COLUMNS.has(c)) && (
+            <p style={{
+              margin: 0, fontSize: "0.72rem", color: "var(--veda-muted)",
+              maxWidth: "var(--veda-measure)",
+            }}>
+              IP, IL, DP and DL are an insertion's and a deletion's position
+              and length. GibbsCluster writes <span className="veda-mono">
+              −99</span> for all four when the alignment has neither, which
+              is every row here: this run allowed no insertions or deletions.
+            </p>
+          )}
           {table.total > PAGE && (
             <Tooltip content={HELP.table.pager}>
             <div tabIndex={0} style={{

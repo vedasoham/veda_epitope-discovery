@@ -32,6 +32,10 @@
   --veda-status-active: #ef8c20;
   --veda-status-pending: #94a3b8;
   --veda-status-view: #0288a6;
+  /* A step that is running now. Distinct from "active", which means "the
+     next one to do": a DeepTMHMM run holds the sidebar for the better part
+     of an hour and must not look like a step nobody has started. */
+  --veda-status-running: #0f766e;
 
   /* semantic triples — foreground / background / border.
    * Kept as triples because a status is never one colour: a pill needs text
@@ -57,12 +61,21 @@
   --veda-danger-hover-line: #d98787;
   --veda-danger-hover-fg: #8f2020;
 
-  /* threshold ramp — see lib/thresholds.ts, which owns the numbers */
-  --veda-warn-bar: #e0922a;
+  /* threshold ramp — see lib/thresholds.ts, which owns the numbers.
+   *
+   * Muted on purpose. A gauge is read at a glance from across the page and
+   * it is on screen the whole time, so the hot end has to say "look here"
+   * without being the loudest thing in the window: a saturated #c23b3b bar
+   * at 100% GPU pulled the eye off whatever step was actually being run,
+   * every second of every session. These are the same two hues, desaturated
+   * to sit with the rest of the palette — the bar is a dusty rose rather
+   * than a signal red, and the figure beside it keeps 5.6:1 on white, so
+   * nothing is lost but the glare. */
+  --veda-warn-bar: #e2ab62;
   --veda-warn-text: #b4690e;
   --veda-warn-bg: #fdf7ec;
-  --veda-hot-bar: #c23b3b;
-  --veda-hot-text: #b02a2a;
+  --veda-hot-bar: #d98c8c;
+  --veda-hot-text: #a84a4f;
   --veda-hot-bg: #fdf0f0;
   --veda-gauge-track: #e4edec;
   --veda-bar-track: #e8eff0;
@@ -116,12 +129,28 @@
    * size here -- the three read as peers on the masthead. Written as
    * the crest's own value so they cannot drift apart. */
   --veda-logo-lab: var(--veda-logo-institute);
-  --veda-card-min-h: clamp(148px, 20vh, 290px);
+  /* A project card holds a ring, a name, a path, two chips, the next
+   * step and a button -- about 170px of content. The old 20vh ceiling
+   * let it grow to 290px on a tall screen, so every card carried a
+   * third of its height as white space and five projects filled the
+   * page. The floor still keeps the row even when a card has no note. */
+  --veda-card-min-h: clamp(140px, 13vh, 186px);
   --veda-measure: 27rem;
   --veda-sidebar-w: 268px;
 }
 
 *, *::before, *::after { box-sizing: border-box; }
+
+/* Checkboxes, radios and range sliders are drawn by the browser, and the
+ * browser draws them in its own blue. Every other control on the page is
+ * teal, so a run panel read as teal buttons around a blue slider and a
+ * column of blue ticks. One property moves the lot onto the palette; it
+ * changes the fill only, so the native focus ring and the platform's own
+ * sizing are left alone. */
+input[type="checkbox"], input[type="radio"], input[type="range"],
+progress {
+  accent-color: var(--veda-teal);
+}
 
 html, body, #root { height: 100%; }
 
@@ -145,8 +174,14 @@ body {
   font-size: 0.72rem;
 }
 
+/* A label above or beside a value: "CPU", "PROJECT", "FIGURE 3". Uppercase
+   and letterspaced, so it needs a little more size than its lowercase
+   weight suggests -- at 0.605rem it was 9.7px, under the 10px floor below
+   which small caps stop being legible on a laptop panel. It is a label
+   only: a sentence set in it reads as shouting, which is why the empty and
+   loading states that used to borrow it no longer do. */
 .veda-eyebrow {
-  font-size: 0.605rem;
+  font-size: 0.66rem;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 1.3px;
@@ -203,13 +238,50 @@ body {
   box-shadow: var(--veda-shadow);
 }
 
+/* A figure in a box: a resource gauge, a binding count, a results KPI.
+ *
+ * One shape for all three. They were written in three places and drifted
+ * into three: the gauge was a 10px-radius hairline box, the binding tile
+ * the same box with different padding and a label that was not an eyebrow,
+ * and the results KPI a full `.veda-card` -- 14px radius, a drop shadow and
+ * a gradient fill -- with its number half again as large as the other two.
+ * Put side by side on the Results page and the NetMHCpan page they read as
+ * widgets from two different applications. The value size sits between the
+ * old 1.02 and 1.3rem, which is also where it should have been: these are
+ * numbers to read, not a scoreboard.
+ *
+ * `align-content: start` is what keeps a row of them level. The tiles are
+ * grid cells and stretch to the tallest, and a stretched grid shares the
+ * slack out between its rows -- so a CPU tile with no caption put its bar
+ * a third of the slack lower than the Memory tile beside it, and seven
+ * gauges in a row had seven bars at five different heights. Packed to the
+ * top, every tile's label, figure and bar sit on the same line and the
+ * slack all lands at the bottom, where there is nothing to misalign. */
+.veda-stat {
+  border: 1px solid var(--veda-line);
+  border-radius: var(--veda-radius-tile);
+  background: var(--veda-surface);
+  padding: 0.55rem 0.7rem;
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  min-width: 0;
+}
+
+.veda-stat-value {
+  font-size: 1.1rem;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--veda-ink);
+}
+
 .veda-pill {
   display: inline-flex;
   align-items: center;
   gap: 0.3rem;
   border-radius: var(--veda-radius-pill);
   padding: 0.15rem 0.55rem;
-  font-size: 0.64rem;
+  font-size: 0.68rem;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.4px;
@@ -217,9 +289,54 @@ body {
   white-space: nowrap;
 }
 
+/* "Select all" and "Clear selection": the pair that sits under a list of
+   tick boxes. Darker than the page's other quiet buttons on purpose --
+   they act on the whole list at once, so reading as incidental text would
+   understate what a click does. */
+.veda-bulk {
+  font: inherit;
+  font-size: 0.76rem;
+  font-weight: 600;
+  padding: 0.28rem 0.68rem;
+  color: var(--veda-ink);
+  background: var(--veda-tint);
+  border: 1px solid var(--veda-soft);
+  border-radius: var(--veda-radius-button);
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease,
+              border-color 120ms ease;
+}
+
+.veda-bulk:hover:not(:disabled) {
+  background: var(--veda-mid);
+  border-color: var(--veda-teal);
+  color: #ffffff;
+}
+
+.veda-bulk:disabled {
+  background: var(--veda-idle-bg);
+  border-color: var(--veda-idle-line);
+  color: var(--veda-muted);
+  cursor: default;
+}
+
 .veda-focus:focus-visible {
   outline: 2px solid var(--veda-cyan);
   outline-offset: 2px;
+}
+
+/* The running marker. The pulse is a second signal beside the colour and
+   the ring shape, for the same reason the tick and the dot exist: the
+   state has to survive greyscale and colour blindness. It stops entirely
+   under prefers-reduced-motion, below, where the ring alone still
+   distinguishes it from the solid dot of "next to run". */
+@keyframes veda-pulse {
+  0%, 100% { opacity: 1; }
+  50%      { opacity: 0.35; }
+}
+
+.veda-running-dot {
+  animation: veda-pulse 1.6s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {

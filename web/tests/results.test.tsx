@@ -13,7 +13,8 @@
  *   * `written: false` from the SB extraction is an answer, not an error.
  */
 
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within }
+  from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -254,6 +255,55 @@ describe("the clustering view", () => {
     expect(screen.getByText("Cluster 2 of 2")).toBeTruthy();
   });
 
+  it("draws the indel columns as none, not as minus ninety-nine", async () => {
+    // GibbsCluster writes -99 in IP, IL, DP and DL when the alignment has
+    // no insertion and no deletion, which is every run this app makes --
+    // it passes no indel flags. Four numeric columns, all large and
+    // negative, sat beside Self and cScore, which are real scores.
+    routes({
+      [`GET ${GIBBS}/solutions`]: () => ({
+        solutions: [{ name: "gibbs.1g.ds.out", groups: 1 }],
+      }),
+      [`GET ${GIBBS}/logos`]: () => ({ solution: null, solutions: [], images: [] }),
+      [`GET ${GIBBS}/solutions/gibbs.1g.ds.out`]: () => ({
+        name: "gibbs.1g.ds.out", groups: 1, total: 1, offset: 0, limit: 200,
+        columns: ["Sequence", "IP", "IL", "DP", "DL", "cScore"],
+        rows: [{ Sequence: "ACDEFGHIK", IP: -99, IL: -99, DP: -99, DL: -99,
+                 cScore: -99 }],
+      }),
+    });
+    render(<GibbsResults projectId="p1" stepKey="gibbscluster" />);
+    await waitFor(() => expect(screen.getByText("ACDEFGHIK")).toBeTruthy());
+
+    const cells = [...document.querySelectorAll("tbody td")]
+      .map((td) => td.textContent);
+    // Four of the five -99s are the indel columns and read as none.
+    expect(cells.filter((c) => c === "\u2014")).toHaveLength(4);
+    // cScore is a real score. A -99 there is a number and stays one.
+    expect(cells[cells.length - 1]).toBe("-99");
+  });
+
+  it("says what the tool wrote, rather than quietly hiding it", async () => {
+    // Drawing "—" without a word of explanation replaces one puzzle with
+    // another: the reader cannot tell a column the tool left empty from
+    // one this page decided not to show.
+    routes({
+      [`GET ${GIBBS}/solutions`]: () => ({
+        solutions: [{ name: "gibbs.1g.ds.out", groups: 1 }],
+      }),
+      [`GET ${GIBBS}/logos`]: () => ({ solution: null, solutions: [], images: [] }),
+      [`GET ${GIBBS}/solutions/gibbs.1g.ds.out`]: () => ({
+        name: "gibbs.1g.ds.out", groups: 1, total: 1, offset: 0, limit: 200,
+        columns: ["Sequence", "IP", "IL", "DP", "DL"],
+        rows: [{ Sequence: "ACDEFGHIK", IP: -99, IL: -99, DP: -99, DL: -99 }],
+      }),
+    });
+    render(<GibbsResults projectId="p1" stepKey="gibbscluster" />);
+    await waitFor(() => expect(screen.getByText("ACDEFGHIK")).toBeTruthy());
+    expect(screen.getByText(/insertion's and a deletion's position/)).toBeTruthy();
+    expect(screen.getByText(/−99/)).toBeTruthy();
+  });
+
   it("asks for the chosen solution's logos, not the whole folder", async () => {
     const asked: string[] = [];
     routes({
@@ -296,6 +346,14 @@ const FILTER_STATE = {
   ],
   sets: {}, summary_csv: null, recorded: null,
 };
+
+type Queries = { getByRole: (role: string, opts?: object) => HTMLElement };
+
+const button = (q: Queries, name: string | RegExp) =>
+  q.getByRole("button", { name }) as HTMLButtonElement;
+
+const box = (q: Queries, name: string | RegExp) =>
+  q.getByRole("checkbox", { name }) as HTMLInputElement;
 
 describe("the filter builder", () => {
   it("previews without writing anything", async () => {
@@ -368,6 +426,78 @@ describe("the filter builder", () => {
     render(<FilterBuilder projectId="p1" />);
     await waitFor(() => expect(
       screen.getByText("no results on disk")).toBeTruthy());
+  });
+
+  it("fills and empties a list in one click", async () => {
+    // The same pair as the allele picker, on the lists that decide which
+    // predictions the sets are built from. Everything after step 5 reads
+    // those files, so a list quietly left empty is nine steps running on
+    // nothing.
+    routes({
+      [`GET ${FILTER}`]: () => FILTER_STATE,
+      [`GET ${FILTER}/summary`]: () => new Refusal(404, "No summary yet."),
+    });
+    render(<FilterBuilder projectId="p1" />);
+    await waitFor(() => expect(screen.getByText("NetMHCpan")).toBeTruthy());
+    const levels = within(
+      screen.getByRole("group", { name: /Write sets for/ }));
+
+    // All three start ticked, so there is nothing to select all of.
+    expect(button(levels, "Select all 3").disabled).toBe(true);
+
+    await userEvent.click(
+      levels.getByRole("button", { name: "Clear selection" }));
+    await waitFor(() => expect(
+      box(levels, "Strong binders").checked).toBe(false));
+    // Nothing left to clear, so the button that would do nothing is gone.
+    expect(levels.queryByRole("button", { name: "Clear selection" }))
+      .toBeNull();
+
+    await userEvent.click(levels.getByRole("button", { name: "Select all 3" }));
+    await waitFor(() => expect(
+      box(levels, "Non-binders").checked).toBe(true));
+  });
+
+  it("keeps Preview and Build refused while a list is empty", async () => {
+    // Clearing is now one click, so the state where the panel can do
+    // nothing is one click away and has to stay visibly refused.
+    routes({
+      [`GET ${FILTER}`]: () => FILTER_STATE,
+      [`GET ${FILTER}/summary`]: () => new Refusal(404, "No summary yet."),
+    });
+    render(<FilterBuilder projectId="p1" />);
+    await waitFor(() => expect(screen.getByText("NetMHCpan")).toBeTruthy());
+    const sources = within(
+      screen.getByRole("group", { name: /Read predictions from/ }));
+    await userEvent.click(
+      sources.getByRole("button", { name: "Clear selection" }));
+    await waitFor(() => expect(
+      button(screen, "Preview").disabled).toBe(true));
+    expect(button(screen, "Build the sets").disabled).toBe(true);
+  });
+
+  it("selects a source with no results rather than skipping it", async () => {
+    // The default ticks only what is on disk. "Select all" means all, and
+    // the warning beside the absent one is what says so -- silently
+    // leaving it out would make the button's count a lie.
+    routes({
+      [`GET ${FILTER}`]: () => ({
+        ...FILTER_STATE,
+        sources: [
+          { source: "NetMHCpan", path: "/p/a.json", present: false },
+          { source: "NetMHCIIpan", path: "/p/b.json", present: true },
+        ],
+      }),
+      [`GET ${FILTER}/summary`]: () => new Refusal(404, "No summary yet."),
+    });
+    render(<FilterBuilder projectId="p1" />);
+    const sources = within(await screen.findByRole(
+      "group", { name: /Read predictions from/ }));
+    await userEvent.click(
+      sources.getByRole("button", { name: "Select all 2" }));
+    await waitFor(() => expect(
+      box(sources, /NetMHCpan/).checked).toBe(true));
+    expect(screen.getByText("no results on disk")).toBeTruthy();
   });
 
   it("reports what the build wrote", async () => {
@@ -454,5 +584,156 @@ describe("the antigen panel", () => {
     const button = await waitFor(() =>
       screen.getByRole("button", { name: "Extract SB peptides" }));
     expect((button as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+describe("the promiscuity table", () => {
+  const SUMMARY = {
+    total: 2353, offset: 0, limit: 25,
+    columns: ["S.No.", "Peptide", "UniProt_ID", "Header_Accession",
+              "Entry_Name", "Gene", "Protein_Description", "FASTA_Header",
+              "N_Source_Proteins", "Binding_Levels", "SB_Allele_Count",
+              "SB_Allele_List", "WB_Allele_Count", "WB_Allele_List",
+              "NB_Allele_Count", "NB_Allele_List"],
+    rows: [{
+      "S.No.": 1, Peptide: "FPIPFSTRL", UniProt_ID: "SYN0005",
+      Header_Accession: null, Entry_Name: "LPPX_SYNTH", Gene: null,
+      Protein_Description: "Lipoprotein X", FASTA_Header: "sp|SYN0005|LPPX",
+      N_Source_Proteins: 1, Binding_Levels: "SB, WB",
+      SB_Allele_Count: 1, SB_Allele_List: "H-2-Ld",
+      WB_Allele_Count: 5, WB_Allele_List: "H-2-Db, H-2-Dd",
+      NB_Allele_Count: 0, NB_Allele_List: null,
+    }],
+  };
+
+  it("shows the counts the table is named after", async () => {
+    // It used to show the CSV's first eight columns, which stop one short
+    // of every number that makes a peptide promiscuous.
+    routes({
+      [`GET ${FILTER}`]: () => FILTER_STATE,
+      [`GET ${FILTER}/summary`]: () => SUMMARY,
+    });
+    render(<FilterBuilder projectId="p1" />);
+    await waitFor(() => expect(
+      screen.getByText("Most promiscuous peptides")).toBeTruthy());
+    expect(screen.getByRole("columnheader",
+                            { name: "SB_Allele_Count" })).toBeTruthy();
+    expect(screen.getByRole("columnheader",
+                            { name: "Binding_Levels" })).toBeTruthy();
+    expect(screen.getByText("SB, WB")).toBeTruthy();
+  });
+
+  it("leaves the allele lists to the CSV it points at", async () => {
+    // Hundreds of characters wide, and the caption names the file.
+    routes({
+      [`GET ${FILTER}`]: () => FILTER_STATE,
+      [`GET ${FILTER}/summary`]: () => SUMMARY,
+    });
+    render(<FilterBuilder projectId="p1" />);
+    await waitFor(() => expect(
+      screen.getByText("Most promiscuous peptides")).toBeTruthy());
+    expect(screen.queryByRole("columnheader",
+                              { name: "SB_Allele_List" })).toBeNull();
+  });
+
+  it("falls back to what a summary it does not recognise has", async () => {
+    routes({
+      [`GET ${FILTER}`]: () => FILTER_STATE,
+      [`GET ${FILTER}/summary`]: () => ({
+        total: 1, offset: 0, limit: 25,
+        columns: ["seq", "n"], rows: [{ seq: "AAA", n: 3 }],
+      }),
+    });
+    render(<FilterBuilder projectId="p1" />);
+    await waitFor(() => expect(
+      screen.getByText("Most promiscuous peptides")).toBeTruthy());
+    expect(screen.getByRole("columnheader", { name: "seq" })).toBeTruthy();
+    expect(screen.getByText("AAA")).toBeTruthy();
+  });
+});
+
+describe("which clustering solution the tool preferred", () => {
+  const stub = (solutions: unknown[]) => routes({
+    [`GET ${GIBBS}/solutions`]: () => ({ solutions }),
+    [`GET ${GIBBS}/logos`]: () => ({
+      solution: null, solutions: [], images: [],
+    }),
+    [`GET ${GIBBS}/solutions/gibbs.1g.ds.out`]: () => ({
+      name: "gibbs.1g.ds.out", groups: 1, total: 1, offset: 0, limit: 200,
+      columns: ["Gn", "Sequence"], rows: [{ Gn: 0, Sequence: "AQVSRAWNVL" }],
+    }),
+    [`GET ${GIBBS}/solutions/gibbs.2g.ds.out`]: () => ({
+      name: "gibbs.2g.ds.out", groups: 2, total: 1, offset: 0, limit: 200,
+      columns: ["Gn", "Sequence"], rows: [{ Gn: 1, Sequence: "AQVSRAWNVL" }],
+    }),
+  });
+
+  it("says which one it scored highest, and what it scored", async () => {
+    // The picker opened on "1 cluster" because 1 sorts first, with the
+    // run's own ranking sitting unread in images/.
+    stub([
+      { name: "gibbs.1g.ds.out", groups: 1, kld: 5.077758, best: false },
+      { name: "gibbs.2g.ds.out", groups: 2, kld: 5.129349, best: true },
+      { name: "gibbs.3g.ds.out", groups: 3, kld: 4.617097, best: false },
+    ]);
+    render(<GibbsResults projectId="p1" stepKey="gibbscluster" />);
+    const select = await waitFor(() =>
+      screen.getByLabelText("Clustering solution")) as HTMLSelectElement;
+    expect([...select.options].map((o) => o.text)).toEqual([
+      "1 cluster — KLD 5.08",
+      "2 clusters — KLD 5.13, the tool's best",
+      "3 clusters — KLD 4.62",
+    ]);
+  });
+
+  it("opens on the one it scored highest, not on the first", async () => {
+    // The run is spread over a range of group counts so that the KLD can
+    // choose between them; opening on 1 cluster threw that choice away.
+    stub([
+      { name: "gibbs.1g.ds.out", groups: 1, kld: 5.077758, best: false },
+      { name: "gibbs.2g.ds.out", groups: 2, kld: 5.129349, best: true },
+    ]);
+    render(<GibbsResults projectId="p1" stepKey="gibbscluster" />);
+    const select = await waitFor(() =>
+      screen.getByLabelText("Clustering solution")) as HTMLSelectElement;
+    expect(select.value).toBe("gibbs.2g.ds.out");
+  });
+
+  it("falls back to the first when the run ranked nothing", async () => {
+    stub([
+      { name: "gibbs.1g.ds.out", groups: 1, kld: null, best: false },
+      { name: "gibbs.2g.ds.out", groups: 2, kld: null, best: false },
+    ]);
+    render(<GibbsResults projectId="p1" stepKey="gibbscluster" />);
+    const select = await waitFor(() =>
+      screen.getByLabelText("Clustering solution")) as HTMLSelectElement;
+    expect(select.value).toBe("gibbs.1g.ds.out");
+  });
+
+  it("names the solutions plainly when the run left no ranking", async () => {
+    stub([
+      { name: "gibbs.1g.ds.out", groups: 1, kld: null, best: false },
+      { name: "gibbs.2g.ds.out", groups: 2, kld: null, best: false },
+    ]);
+    render(<GibbsResults projectId="p1" stepKey="gibbscluster" />);
+    const select = await waitFor(() =>
+      screen.getByLabelText("Clustering solution")) as HTMLSelectElement;
+    expect([...select.options].map((o) => o.text))
+      .toEqual(["1 cluster", "2 clusters"]);
+  });
+});
+
+describe("what the three binding levels mean", () => {
+  it("says on the panel that the sets overlap", async () => {
+    // "Non-binders: 13,128 of 13,150" reads as a result until you know it
+    // counts peptides that failed against at least one allele.
+    routes({
+      [`GET ${FILTER}`]: () => FILTER_STATE,
+      [`GET ${FILTER}/summary`]: () => new Refusal(404, "No summary yet."),
+    });
+    render(<FilterBuilder projectId="p1" />);
+    await waitFor(() => expect(screen.getByText("NetMHCpan")).toBeTruthy());
+    expect(screen.getByText(/the three sets overlap/)).toBeTruthy();
+    expect(screen.getByText(/failed against/)).toBeTruthy();
   });
 });

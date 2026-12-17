@@ -25,12 +25,46 @@ import { useCallback, useEffect, useState } from "react";
 import { ApiError, api } from "../lib/api";
 import { count } from "../lib/format";
 import { HELP } from "../lib/help";
+import { BulkActions } from "./BulkActions";
 import type {
   FilterPreview, FilterResult, FilterState, FilterSummaryPage,
 } from "../lib/types";
 import { HelpDot, Tooltip } from "./Tooltip";
 
 const LEVELS = ["SB", "WB", "NB"] as const;
+
+/**
+ * The columns the promiscuity table shows, in this order.
+ *
+ * It used to show `columns.slice(0, 8)` -- the first eight of the CSV,
+ * which are the S.No., the peptide and six provenance columns. The counts
+ * that make a peptide promiscuous start at column 11, so the table named
+ * after them never showed one. The allele *lists* stay out: they run to
+ * hundreds of characters and the caption already says where the full file
+ * is.
+ *
+ * Anything here that the file does not have is skipped, so an older
+ * summary CSV still draws; a file with none of them falls back to its own
+ * first eight columns rather than to an empty table.
+ */
+const SUMMARY_COLUMNS = [
+  "S.No.", "Peptide", "Binding_Levels",
+  "SB_Allele_Count", "WB_Allele_Count", "NB_Allele_Count",
+  "N_Source_Proteins", "UniProt_ID", "Entry_Name", "Gene",
+  "Protein_Description",
+];
+
+/** Nothing to show: the tool wrote no value, not a value of nothing. */
+function blank(value: unknown) {
+  return value === null || value === undefined || value === "";
+}
+
+/** The summary's columns, in reading order, restricted to what it has. */
+function summaryColumns(columns: string[]) {
+  const have = new Set(columns);
+  const picked = SUMMARY_COLUMNS.filter((c) => have.has(c));
+  return picked.length > 0 ? picked : columns.slice(0, 8);
+}
 const LEVEL_WORDS: Record<string, string> = {
   SB: "Strong binders", WB: "Weak binders", NB: "Non-binders",
 };
@@ -44,6 +78,7 @@ export function FilterBuilder({ projectId }: { projectId: string }) {
   const [preview, setPreview] = useState<FilterPreview | null>(null);
   const [result, setResult] = useState<FilterResult | null>(null);
   const [table, setTable] = useState<FilterSummaryPage | null>(null);
+  const shown = summaryColumns(table?.columns ?? []);
   const [busy, setBusy] = useState<"" | "preview" | "build">("");
   const [error, setError] = useState<string | null>(null);
 
@@ -158,6 +193,18 @@ export function FilterBuilder({ projectId }: { projectId: string }) {
           Reading both is what makes a peptide promiscuous <em>across</em>
           {" "}class I and class II mean anything.
         </span>
+        {/* Two options rather than two thousand, so this is here for one
+            hand to work the same way on every list in the app, not because
+            ticking two boxes is a chore. */}
+        <BulkActions
+          total={(state?.sources ?? []).length}
+          onAll={() => setSources((state?.sources ?? []).map((s) => s.source))}
+          onClear={() => setSources([])}
+          clearable={sources.length > 0}
+          complete={sources.length === (state?.sources ?? []).length}
+          allHelp={HELP.filter.selectAll}
+          clearHelp={HELP.filter.clearAll}
+        />
       </fieldset>
 
       {/* --- levels --- */}
@@ -182,23 +229,55 @@ export function FilterBuilder({ projectId }: { projectId: string }) {
             {LEVEL_WORDS[level]}
           </label>
         ))}
+        <BulkActions
+          total={LEVELS.length}
+          onAll={() => setLevels([...LEVELS])}
+          onClear={() => setLevels([])}
+          clearable={levels.length > 0}
+          complete={levels.length === LEVELS.length}
+          allHelp={HELP.filter.selectAll}
+          clearHelp={HELP.filter.clearAll}
+        />
+        {/* What the three words mean here, which is not what they sound
+            like. The level is per allele, so one peptide can be a strong
+            binder to one allele and a non-binder to another and land in
+            both sets. On a six-allele run that made non-binders 13,128 of
+            13,150 peptides -- a number that reads as a result until you
+            know it counts "failed against at least one". */}
+        <p style={{
+          margin: 0, flexBasis: "100%", fontSize: "0.7rem",
+          color: "var(--veda-muted)", maxWidth: "var(--veda-measure)",
+        }}>
+          A level is per allele, so the three sets overlap: a peptide that
+          binds one allele strongly and another not at all is written to
+          both. Non-binders are the peptides that failed against
+          <em> at least one</em> allele, which on a run over many alleles
+          is nearly all of them.
+        </p>
       </fieldset>
 
       {/* --- promiscuity --- */}
       <div style={{ display: "grid", gap: 6 }}>
-        <label style={{
-          display: "flex", alignItems: "center", gap: 8, fontSize: "0.8rem",
-        }}>
-          <input
-            type="checkbox"
-            checked={usePromiscuity}
-            onChange={(e) => setUsePromiscuity(e.target.checked)}
-          />
-          Require binding to several alleles
-        </label>
-        <span style={{ marginTop: -4 }}>
+        {/* The dot beside the label, not under it.
+            It sits outside the <label> because anything inside one becomes
+            part of the control's accessible name -- but it was also
+            outside the *line*, in a block of its own, so the page showed a
+            lone "?" hanging under the checkbox against the left margin,
+            attached to nothing. A flex row keeps the a11y reason and puts
+            it where every other field in the app puts it. */}
+        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+          <label style={{
+            display: "flex", alignItems: "center", gap: 8, fontSize: "0.8rem",
+          }}>
+            <input
+              type="checkbox"
+              checked={usePromiscuity}
+              onChange={(e) => setUsePromiscuity(e.target.checked)}
+            />
+            Require binding to several alleles
+          </label>
           <HelpDot content={HELP.filter.promiscuity} />
-        </span>
+        </div>
         {usePromiscuity && (
           <div style={{ display: "grid", gap: 4,
                         maxWidth: "var(--veda-measure)" }}>
@@ -254,7 +333,9 @@ export function FilterBuilder({ projectId }: { projectId: string }) {
           disabled={busy !== "" || sources.length === 0 || levels.length === 0}
           style={{
             font: "inherit", fontSize: "0.82rem", cursor: "pointer",
-            padding: "0.4rem 0.9rem", color: "var(--veda-ink)",
+            // White on the gradient; see the note on the same button in
+            // ResultsPanel. Ink on it was 2.2:1.
+            padding: "0.4rem 0.9rem", color: "#fff",
             background: "var(--veda-grad-primary)", border: "none",
             boxShadow: "var(--veda-shadow-primary)",
             borderRadius: "var(--veda-radius-button)",
@@ -319,8 +400,7 @@ export function FilterBuilder({ projectId }: { projectId: string }) {
                       key={rung.threshold}
                       content={`At least ${rung.threshold} allele`
                                + `${rung.threshold === 1 ? "" : "s"}: `
-                               + `${n} strong binders. `
-                               + HELP.filter.ladder}
+                               + `${n} strong binders.`}
                     >
                     <div
                       tabIndex={0}
@@ -418,7 +498,7 @@ export function FilterBuilder({ projectId }: { projectId: string }) {
                             fontSize: "0.72rem" }}>
               <thead>
                 <tr>
-                  {table.columns.slice(0, 8).map((c) => (
+                  {shown.map((c) => (
                     <th key={c} style={{
                       textAlign: "left", padding: "0.3rem 0.45rem",
                       borderBottom: "1px solid var(--veda-line)",
@@ -432,15 +512,19 @@ export function FilterBuilder({ projectId }: { projectId: string }) {
               <tbody>
                 {table.rows.map((row, i) => (
                   <tr key={i}>
-                    {table.columns.slice(0, 8).map((c) => (
+                    {shown.map((c) => (
+                      // No `title` for the clipped text: a native tooltip
+                      // is unreachable from the keyboard, which is the rule
+                      // help.test.tsx holds this whole directory to. The
+                      // caption above names the CSV, which has the full
+                      // value and every column left out here.
                       <td key={c} className="veda-mono" style={{
                         padding: "0.22rem 0.45rem",
                         borderBottom: "1px solid var(--veda-line)",
                         whiteSpace: "nowrap", maxWidth: 220,
                         overflow: "hidden", textOverflow: "ellipsis",
                       }}>
-                        {row[c] === null || row[c] === undefined
-                          || row[c] === "" ? "—" : String(row[c])}
+                        {blank(row[c]) ? "—" : String(row[c])}
                       </td>
                     ))}
                   </tr>

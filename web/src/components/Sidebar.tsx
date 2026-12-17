@@ -18,6 +18,7 @@ import type { StepState } from "../lib/types";
 
 const STATUS_COLOUR: Record<string, string> = {
   done: "var(--veda-status-done)",
+  running: "var(--veda-status-running)",
   active: "var(--veda-status-active)",
   pending: "var(--veda-status-pending)",
   view: "var(--veda-status-view)",
@@ -25,6 +26,7 @@ const STATUS_COLOUR: Record<string, string> = {
 
 const STATUS_WORD: Record<string, string> = {
   done: "finished",
+  running: "running now",
   active: "next to run",
   pending: "not started",
   view: "a view of results, not a step that runs",
@@ -161,6 +163,15 @@ export function Sidebar({ steps, current, onSelect, projectName, footer }: Props
                       vision. */}
                   <span aria-hidden style={{ color: colour, display: "flex", flexShrink: 0 }}>
                     {step.status === "done" && <Icons.check size={14} />}
+                    {/* A ring, not the solid dot of "next to run": the two
+                        states are a shape apart as well as a colour and a
+                        pulse apart. */}
+                    {step.status === "running" && (
+                      <span className="veda-running-dot" style={{
+                        width: 9, height: 9, borderRadius: 999,
+                        border: `2px solid ${colour}`, display: "block",
+                      }} />
+                    )}
                     {step.status === "active" && (
                       <span style={{
                         width: 7, height: 7, borderRadius: 999,

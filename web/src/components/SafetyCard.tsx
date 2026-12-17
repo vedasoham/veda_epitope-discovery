@@ -55,13 +55,29 @@ function Venn({ left, right, both }: {
   const share = Math.min(both / smaller, 1);
   const gap = (rl + rr) * (1 - 0.55 * share);
   const width = 260;
-  const cy = 72;
+
+  // The box is laid out from R_MAX rather than from this draw's radii, so
+  // it is the same height whichever way the counts fall and the card does
+  // not resize under the pointer. The caption still follows the circles.
+  //
+  // It used to be a fixed 148 tall with the caption at `cy + rl + 28`,
+  // which is 152 whenever the left circle is at full size -- that is,
+  // whenever AlgPred clears at least as many as ToxinPred, the common
+  // case. "0 passed both" was then drawn below the viewBox and clipped,
+  // and the one number somebody actually needs was the one missing.
+  // Reading `rl` alone was the second half of it: a larger right circle
+  // put the text through its own edge.
+  const HEAD = 20;          // baseline of the "non-allergenic ∩ ..." label
+  const CAP_GAP = 26;       // circle edge to caption baseline
+  const cy = HEAD + 6 + R_MAX;
   const cxl = width / 2 - gap / 2;
   const cxr = width / 2 + gap / 2;
+  const captionY = cy + Math.max(rl, rr) + CAP_GAP;
+  const height = cy + R_MAX + CAP_GAP + 8;
 
   return (
     <Tooltip content={HELP.safety.venn}>
-    <svg width={width} height={148} viewBox={`0 0 ${width} 148`}
+    <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`}
          tabIndex={0}
          style={{ cursor: "help" }}
          role="img"
@@ -81,11 +97,11 @@ function Venn({ left, right, both }: {
             fontSize={12} fill="var(--veda-ink)" className="veda-nums">
         {count(right.safe)}
       </text>
-      <text x={width / 2} y={20} textAnchor="middle" fontSize={11}
+      <text x={width / 2} y={HEAD} textAnchor="middle" fontSize={11}
             fill="var(--veda-muted)">
         non-allergenic ∩ non-toxic
       </text>
-      <text x={width / 2} y={cy + rl + 28} textAnchor="middle"
+      <text x={width / 2} y={captionY} textAnchor="middle"
             fontSize={13} fontWeight={600} fill="var(--veda-ink)"
             className="veda-nums">
         {count(both)} passed both
@@ -212,7 +228,12 @@ export function SafetyCard({ projectId, onBuilt }: {
         style={{
           font: "inherit", fontSize: "0.82rem", justifySelf: "start",
           cursor: summary.ready ? "pointer" : "not-allowed",
-          padding: "0.4rem 0.9rem", color: "var(--veda-ink)",
+          padding: "0.4rem 0.9rem",
+          // Ink on the grey disabled fill, white on the teal gradient.
+          // It was ink on both, and #0f3d3a on a fill darkening to
+          // #00796b is 2.2:1 -- under AA for any size. Same pairing as
+          // AntigenPanel's button and the primary buttons elsewhere.
+          color: summary.ready ? "#fff" : "var(--veda-ink)",
           background: summary.ready
             ? "var(--veda-grad-primary)" : "var(--veda-idle-bg)",
           border: summary.ready

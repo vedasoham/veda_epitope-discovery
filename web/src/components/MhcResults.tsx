@@ -43,20 +43,16 @@ function Tile({ label, value, note }: {
   label: string; value: string; note?: string;
 }) {
   return (
-    <div style={{
-      border: "1px solid var(--veda-line)",
-      borderRadius: "var(--veda-radius-tile)",
-      padding: "0.55rem 0.7rem", display: "grid", gap: 2,
-      background: "var(--veda-surface)",
-    }}>
-      <span style={{ fontSize: "0.7rem", color: "var(--veda-muted)" }}>
-        {label}
-      </span>
-      <strong className="veda-mono" style={{ fontSize: "1.05rem" }}>
+    // See `.veda-stat` in theme.css: the same box as the resource gauges
+    // and the Results KPIs, which these used to be three slightly
+    // different versions of.
+    <div className="veda-stat">
+      <span className="veda-eyebrow">{label}</span>
+      <strong className="veda-nums veda-stat-value">
         {value}
       </strong>
       {note && (
-        <span style={{ fontSize: "0.68rem", color: "var(--veda-muted)" }}>
+        <span style={{ fontSize: "0.72rem", color: "var(--veda-muted)" }}>
           {note}
         </span>
       )}
@@ -275,8 +271,16 @@ export function MhcResults({ projectId, stepKey }: {
       )}
 
       {page && !page.indexing && page.rows.length > 0 && (
+        // Capped and scrolled, like the GibbsCluster and filter-preview
+        // tables. A hundred rows at full height made the NetMHCpan page
+        // four and a half thousand pixels tall: the column headings were
+        // three screens above the row being read, and the pager under the
+        // table could only be reached by scrolling past all of it. The
+        // headings stick, so sorting stays one click away wherever you are
+        // in the page.
         <div style={{
-          overflowX: "auto", border: "1px solid var(--veda-line)",
+          overflowX: "auto", overflowY: "auto", maxHeight: "28rem",
+          border: "1px solid var(--veda-line)",
           borderRadius: "var(--veda-radius-row)",
         }}>
           <table style={{
@@ -290,6 +294,8 @@ export function MhcResults({ projectId, stepKey }: {
                     borderBottom: "1px solid var(--veda-line)",
                     color: "var(--veda-muted)", fontWeight: 600,
                     whiteSpace: "nowrap",
+                    position: "sticky", top: 0, zIndex: 1,
+                    background: "var(--veda-surface)",
                   }}>
                     <Tooltip content={`${HELP.table.sort}`}>
                     <button

@@ -225,14 +225,20 @@ export function DirectoryPicker({
           maxHeight: "16rem", overflowY: "auto", background: "var(--veda-surface)",
         }}
       >
-        {busy && <div className="veda-eyebrow" style={{ padding: "0.6rem" }}>Reading…</div>}
+        {/* Sentences, so set as sentences. The eyebrow is for labels --
+            uppercase, 700, letterspaced -- and "NO FOLDERS IN HERE."
+            rendered in it reads as a fault being announced rather than as
+            an empty folder, which is a thing a folder is allowed to be.
+            It also matched the error line below it in weight, and the
+            error is the one of the two worth noticing. */}
+        {busy && <div style={quietRow}>Reading…</div>}
         {!busy && error && (
           <div style={{ padding: "0.6rem", color: "var(--veda-bad-fg)", fontSize: "0.78rem" }}>
             {error}
           </div>
         )}
         {!busy && !error && entries.length === 0 && (
-          <div className="veda-eyebrow" style={{ padding: "0.6rem" }}>
+          <div style={quietRow}>
             {filter ? "Nothing matches that." : "No folders in here."}
           </div>
         )}
@@ -255,7 +261,7 @@ export function DirectoryPicker({
               {entry.name}
             </span>
             {entry.is_project && (
-              <Tooltip content="This folder already holds pipeline output. Opening it adopts the existing results rather than starting over.">
+              <Tooltip content="Already holds pipeline output. Opening it adopts those results.">
                 <span className="veda-pill" style={{
                   background: "var(--veda-ok-bg)", color: "var(--veda-ok-fg)",
                   borderColor: "var(--veda-ok-line)",
@@ -380,6 +386,12 @@ const primary: React.CSSProperties = {
   fontSize: "0.8rem",
   boxShadow: "var(--veda-shadow-primary)",
   cursor: "pointer",
+};
+
+/** "Reading…", "No folders in here." -- a row of the list that is not a
+ *  folder. Set like the folder rows it stands in for, one tone quieter. */
+const quietRow: React.CSSProperties = {
+  padding: "0.6rem", fontSize: "0.78rem", color: "var(--veda-muted)",
 };
 
 const ghost: React.CSSProperties = {

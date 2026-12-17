@@ -119,7 +119,12 @@ export function LengthBadge({
           {report.too_long > 0 && `${count(report.too_long)} too long`}
         </Chip>
       )}
-      {note && <span>{note}.</span>}
+      {/* Only when something was actually dropped. The note explains a
+          loss -- "so this looks like whole proteins rather than peptides"
+          -- and it was printed beside "677 of 677 kept", where it reads
+          as a verdict on a file nothing is wrong with. The range chip
+          already states the window for the case where nothing is lost. */}
+      {note && dropped > 0 && <span>{note}.</span>}
     </div>
   );
 }

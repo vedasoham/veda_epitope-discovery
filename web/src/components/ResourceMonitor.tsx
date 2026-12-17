@@ -99,27 +99,15 @@ function Gauge({ tile }: { tile: Tile }) {
     >
     <div
       tabIndex={0}
-      className="veda-focus"
-      style={{
-        cursor: "help",
-        border: "1px solid var(--veda-line)",
-        borderRadius: "var(--veda-radius-tile)",
-        background: "var(--veda-surface)",
-        padding: "0.5rem 0.6rem",
-        minWidth: 0,
-      }}
+      className="veda-focus veda-stat"
+      style={{ cursor: "help" }}
     >
-      <div className="veda-eyebrow" style={{ marginBottom: 2 }}>
+      <div className="veda-eyebrow">
         {tile.label}
       </div>
       <div
-        className="veda-nums"
-        style={{
-          fontSize: "1.02rem",
-          fontWeight: 700,
-          color: LEVEL_TEXT[level],
-          lineHeight: 1.2,
-        }}
+        className="veda-nums veda-stat-value"
+        style={{ color: LEVEL_TEXT[level] }}
       >
         {tile.display}
       </div>
@@ -145,7 +133,7 @@ function Gauge({ tile }: { tile: Tile }) {
       {tile.caption && (
         <div
           className="veda-nums"
-          style={{ fontSize: "0.63rem", color: "var(--veda-muted)", marginTop: 4 }}
+          style={{ fontSize: "0.66rem", color: "var(--veda-muted)", marginTop: 2 }}
         >
           {tile.caption}
         </div>
@@ -159,8 +147,12 @@ export function ResourceMonitor({ path }: { path?: string }) {
   const { sample, connected } = useTelemetry(path);
 
   if (!sample) {
+    // A sentence, so not the eyebrow: uppercase and letterspaced,
+    // "CONNECTING TO THE MACHINE…" reads as an alarm rather than as the
+    // ordinary first two seconds of a page.
     return (
-      <div className="veda-eyebrow" style={{ padding: "0.5rem 0" }}>
+      <div style={{ padding: "0.5rem 0", fontSize: "0.78rem",
+                    color: "var(--veda-muted)" }}>
         {connected ? "Waiting for the first reading…" : "Connecting to the machine…"}
       </div>
     );
@@ -219,7 +211,7 @@ export function ResourceMonitor({ path }: { path?: string }) {
       <div
         style={{
           display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(128px, 1fr))",
+          gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))",
           gap: 8,
         }}
       >
@@ -231,8 +223,8 @@ export function ResourceMonitor({ path }: { path?: string }) {
         content={
           connected
             ? HELP.resources.live
-            : "The connection dropped. Retrying every 2 seconds. The "
-              + "numbers above are the last ones that arrived."
+            : "Connection dropped, retrying every 2 seconds. "
+              + "Numbers above are stale."
         }
       >
         <div

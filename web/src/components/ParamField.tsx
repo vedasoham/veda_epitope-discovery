@@ -183,7 +183,7 @@ export function ParamField({
         />
         <span style={{
           display: "flex", justifyContent: "space-between",
-          fontSize: "0.68rem", color: "var(--veda-muted)",
+          fontSize: "0.72rem", color: "var(--veda-muted)",
         }}>
           <span>{min}</span><span>{max}</span>
         </span>

@@ -24,11 +24,13 @@ import { useId, useMemo, useState } from "react";
 import { ApiError, api } from "../lib/api";
 import { bytes } from "../lib/format";
 import { HELP } from "../lib/help";
+import { useStep1Options } from "../lib/step1";
 import type { JobState, ParamSpec, StepDetail } from "../lib/types";
 import { AlleleField } from "./AlleleField";
 import { Icons } from "./Icon";
 import { LengthBadge } from "./LengthBadge";
 import { ParamField } from "./ParamField";
+import { BrowseButton, ColumnGuide } from "./SourceFileInput";
 import { HelpDot, Tooltip } from "./Tooltip";
 
 const RUNNING = new Set(["running", "finalizing"]);
@@ -40,12 +42,94 @@ function elapsedText(seconds: number | null) {
   return `${m}m ${Math.round(seconds - m * 60)}s`;
 }
 
+/**
+ * What a run that is over says about itself.
+ *
+ * One shape for both outcomes, because they are the same announcement with
+ * a different answer: the run ended, here is how, here is where to go. The
+ * tone picks the semantic triple -- `ok` and `bad` are the names in
+ * theme.css -- so neither banner carries its own colours and they cannot
+ * drift apart.
+ *
+ * The live region differs on purpose. A finished run is `status`, which a
+ * screen reader reads at the next pause; a failed one is `alert`, which
+ * interrupts. These tools run for hours, nobody is watching the panel, and
+ * a failure is the one thing worth breaking into whatever is being read.
+ */
+function RunBanner({ tone, children }: {
+  tone: "ok" | "bad";
+  children: React.ReactNode;
+}) {
+  return (
+    <p
+      role={tone === "ok" ? "status" : "alert"}
+      style={{
+        margin: 0, display: "flex", alignItems: "center", gap: 7,
+        flexWrap: "wrap", fontSize: "0.84rem", fontWeight: 700,
+        background: `var(--veda-${tone}-bg)`,
+        border: `1px solid var(--veda-${tone}-line)`,
+        color: `var(--veda-${tone}-fg)`,
+        borderRadius: "var(--veda-radius-row)",
+        padding: "0.5rem 0.65rem", maxWidth: "var(--veda-measure)",
+      }}
+    >
+      {tone === "ok"
+        ? <Icons.check size={16} />
+        : <Icons.error size={16} style={{ flexShrink: 0 }} />}
+      <span>{children}</span>
+    </p>
+  );
+}
+
+/**
+ * The next step's name, inside the finished banner.
+ *
+ * A button when the shell gave us a way to navigate, plain text when it did
+ * not. Rendering a button either way would mean a control that looks
+ * clickable and does nothing, which is worse than text.
+ */
+function NextStep({ label, onGo }: {
+  label: string;
+  onGo?: (label: string) => void;
+}) {
+  if (!onGo) return <>{label}</>;
+  return (
+    <Tooltip content={HELP.step.nextStep}>
+      <button
+        type="button"
+        className="veda-focus"
+        onClick={() => onGo(label)}
+        style={{
+          font: "inherit", fontWeight: 700, color: "inherit",
+          background: "none", border: "none", padding: 0,
+          cursor: "pointer", textDecoration: "underline",
+          textUnderlineOffset: 3,
+        }}
+      >
+        {label}
+      </button>
+    </Tooltip>
+  );
+}
+
+/** Empty enough to block a run: nothing, no text, an unticked box, or an
+ *  empty list. `0` is a value somebody chose, so it is not empty. */
+function isEmpty(value: unknown) {
+  if (Array.isArray(value)) return value.length === 0;
+  return value === undefined || value === null || value === ""
+    || value === false;
+}
+
 export function StepRunner({
-  detail, state, onChanged,
+  detail, state, onChanged, onGoToStep,
 }: {
   detail: StepDetail;
   state: JobState | null;
   onChanged: () => void;
+  /** Go to another step, named by the label the sidebar uses. Optional
+   *  because navigating is the shell's job, not the runner's: without it
+   *  the finished banner still says what comes next. */
+  onGoToStep?: (label: string) => void;
 }) {
   // Seeded once from the server's defaults, and never re-seeded. The whole
   // component is remounted when the step changes -- `<Step key={stepKey}>`
@@ -57,12 +141,38 @@ export function StepRunner({
   // a run ends, and an effect that copied `detail.defaults` back into state
   // would throw away whatever the user had set while the last run was
   // going.
+  //
+  // What it *is* seeded with, on top of the defaults, is what the last run
+  // was given. `last_parameters` is provenance read back out of
+  // project_data.json, and it is empty until the step has run, so this
+  // changes nothing for a step opened for the first time. For a finished
+  // one it is the difference between a page that describes its own output
+  // and a page that does not: NetMHCpan sat at "Alleles: 0 chosen" beside
+  // a results table built from six of them, with the six recorded on disk
+  // and shown nowhere.
   const [params, setParams] = useState<Record<string, unknown>>(
-    () => ({ ...(detail.defaults ?? {}) }));
-  const [chosen, setChosen] = useState("");
+    () => ({ ...(detail.defaults ?? {}), ...(detail.last_parameters ?? {}) }));
+  // A step that has already run opens on the file it ran on -- not on a
+  // guess, which is the distinction the comment below is about. `last_input`
+  // is provenance read back from project_data.json, so preselecting it says
+  // "this is what produced what you are looking at" and a second Run repeats
+  // the run rather than quietly changing it. It is null until a step has run.
+  const [chosen, setChosen] = useState(() => detail.last_input ?? "");
   const [busy, setBusy] = useState(false);
   const inputId = useId();
   const [error, setError] = useState<string | null>(null);
+
+  // Step 1 is the only step whose input comes from outside the project.
+  // It is also the only one whose file list can be empty with nothing
+  // wrong: a new project's folder has nothing in it yet.
+  const isUpload = detail.kind === "upload";
+  // Bumped after an upload so the options -- the suffix list, and the
+  // candidates the server can see -- are asked for again.
+  const [uploads, setUploads] = useState(0);
+  const options = useStep1Options(detail.project_id, isUpload, uploads);
+  // The column guide describes a FragPipe export, so it is shown when one
+  // is what the panel is set to read. `mode` is step 1's own parameter.
+  const wantsTable = isUpload && params.mode === "fragpipe";
 
   // Nothing is chosen until somebody chooses it. This used to fall back to
   // `detail.chosen_input` and then to the first file in the list, so a step
@@ -86,17 +196,13 @@ export function StepRunner({
   const running = RUNNING.has(status);
   const stopping = state?.stopping ?? false;
 
-  // The gate the server last computed. It is recomputed per request, so
-  // after a parameter change it is stale until the next poll -- which is
-  // why the server refuses as well, rather than trusting this.
+  // The gate the server computed from the project and the files on disk.
+  // It no longer covers the parameters: they live in this component until
+  // Run is pressed, so `/steps/{key}` is asked without them and a server
+  // that judged them anyway reported "Choose at least one allele." however
+  // many were chosen -- for ever, on both MHC steps, and the same for
+  // DeepTMHMM's consent box.
   const gate = state?.gate_reason ?? detail.state.gate_reason;
-
-  // The server's reason, or ours. Ours is the unchosen input: the panel
-  // refuses to run rather than quietly letting the server's fallback decide
-  // which peptide set this was. One string, so the button has one disabled
-  // state and one tooltip explaining it.
-  const blocked = gate
-    ?? (needsInput ? "Choose an input file first." : null);
 
   const pct = state?.progress.pct ?? null;
   const detailBits = useMemo(() => {
@@ -139,6 +245,37 @@ export function StepRunner({
   const shown = detail.params.filter(applies);
   const sent = () => Object.fromEntries(
     shown.map((spec) => [spec.name, params[spec.name]]));
+
+  // A required parameter still empty. The sentence is the server's --
+  // `required_reason` on the parameter, the same string `steps.gate_reason`
+  // refuses the run with -- so the disabled button and the refusal cannot
+  // drift apart, which they did once before.
+  const unmet = shown.find(
+    (spec) => spec.required_reason && isEmpty(params[spec.name]));
+
+  // Why Run is disabled: the server's reasons, then the parameter's own.
+  const reason = gate ?? unmet?.required_reason ?? null;
+
+  // What disables Run. The unchosen input is here and not in the banner --
+  // the panel refuses to run rather than quietly letting the server's
+  // fallback decide which peptide set this was. One string, so the button
+  // has one disabled state and one tooltip explaining it.
+  const blocked = reason
+    ?? (needsInput ? "Choose an input file first." : null);
+
+  // What the banner says, which is not the same thing once the step has
+  // finished. The panel forgets the selection on purpose (see `chosen`
+  // above), so every visit to a completed step reopened with an amber
+  // "Choose at least one allele." sitting directly over the green
+  // "Complete, proceed to..." -- a warning about a run that had already
+  // happened, on the one screen that should read as settled.
+  //
+  // Only the parameter's own sentence goes quiet. The server's reasons
+  // stay: "Docker is not running" is still true of a finished step, and
+  // it is what a second run would hit. Run is disabled either way and
+  // still carries `blocked` in its tooltip, so starting another run is
+  // unchanged -- this hides a warning, never a refusal.
+  const bannered = status === "completed" ? gate : reason;
 
   // Does this step write a filtered copy of its input? The registry says so
   // in three fields rather than one boolean, because they are three
@@ -219,7 +356,14 @@ export function StepRunner({
           </select>
           </Tooltip>
         </div>
-      ) : (
+      ) : isUpload ? null : (
+        // Step 1 says nothing here. Two reasons. The sentence was wrong on
+        // it -- "once an earlier step has produced one", printed on the
+        // first step of the pipeline, described a wait that was never
+        // going to end. And the server's own gate below already says what
+        // step 1 is waiting for, with the Browse button that ends it
+        // sitting between the two; three ways of saying "no file yet" on
+        // one short panel is two too many.
         <Tooltip content={HELP.step.noInput}>
           <p tabIndex={0} style={{
             margin: 0, fontSize: "0.78rem", color: "var(--veda-muted)",
@@ -229,6 +373,24 @@ export function StepRunner({
             earlier step has produced one.
           </p>
         </Tooltip>
+      )}
+
+      {/* The second route in, and on a new project the only one. See the
+          note at the top of SourceFileInput.tsx. */}
+      {isUpload && (
+        <BrowseButton
+          projectId={detail.project_id}
+          options={options}
+          disabled={running}
+          onUploaded={(name) => {
+            // Choose what was just copied in. The dropdown is rebuilt from
+            // the step detail, so ask for that again as well -- otherwise
+            // the select holds a value none of its options has.
+            setUploads((n) => n + 1);
+            setInput(name);
+            onChanged();
+          }}
+        />
       )}
 
       {/* The one place a user finds out that their peptides are the wrong
@@ -245,10 +407,29 @@ export function StepRunner({
         />
       )}
 
-      {/* --- the parameters --- */}
-      {shown.length > 0 && (
+      {/* --- the parameters, with step 1's schema panel beside them ---
+
+          The guide sits to the right of the controls rather than under
+          them because it is read *while* the file kind is being chosen:
+          "FragPipe export" is a choice about a file the user has not
+          looked at the header row of yet. Below the fold it would be
+          found after the run that failed, not before it. The row wraps on
+          a narrow window, so on a laptop it becomes the stack it would
+          otherwise have been. */}
+      {(shown.length > 0 || wantsTable) && (
         <div style={{
-          display: "grid", gap: "0.7rem",
+          display: "flex", gap: "1rem", alignItems: "flex-start",
+          flexWrap: "wrap",
+        }}>
+        {shown.length > 0 && (
+        <div style={{
+          // Wider between the columns than down them, which is not
+          // symmetry for its own sake: a slider puts its value hard
+          // against its own right edge, so at an even 0.7rem the "0.35" of
+          // AlgPred's threshold sat eleven pixels from the word "Model"
+          // and the two read as one phrase. The row gap stays where it was.
+          display: "grid", rowGap: "0.75rem", columnGap: "1.75rem",
+          flex: "1 1 22rem", minWidth: 0,
           gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))",
           alignItems: "start",
         }}>
@@ -277,10 +458,17 @@ export function StepRunner({
             )
           ))}
         </div>
+        )}
+        {wantsTable && <ColumnGuide options={options} />}
+        </div>
       )}
 
-      {/* --- the gate, the server's own words --- */}
-      {gate && !running && (
+      {/* --- the gate, the server's own words ---
+          The unchosen input is deliberately not here: the select right
+          above it already reads "Select a file...", and a banner repeating
+          the control it sits under is noise. A required parameter does get
+          one, because "0 chosen" beside a list is easy to read past. */}
+      {bannered && !running && (
         <Tooltip content={HELP.step.gate}>
         <p role="status" tabIndex={0} style={{
           margin: 0, fontSize: "0.78rem", cursor: "help",
@@ -290,7 +478,7 @@ export function StepRunner({
           borderRadius: "var(--veda-radius-row)",
           padding: "0.45rem 0.6rem", maxWidth: "var(--veda-measure)",
         }}>
-          {gate}
+          {bannered}
         </p>
         </Tooltip>
       )}
@@ -346,7 +534,14 @@ export function StepRunner({
               font: "inherit", fontSize: "0.82rem",
               cursor: blocked ? "not-allowed" : "pointer",
               padding: "0.4rem 0.9rem", display: "inline-flex",
-              alignItems: "center", gap: 6, color: "var(--veda-ink)",
+              alignItems: "center", gap: 6,
+              // Ink on the grey "blocked" fill, white on the teal
+              // gradient. It was ink on both: #0f3d3a on a gradient that
+              // darkens to #00796b is 2.2:1, so Run -- the one control
+              // every one of the twelve tool pages is built around -- had
+              // the least readable label on its page, and read as muddy
+              // beside the white-on-teal Open and New project buttons.
+              color: blocked ? "var(--veda-ink)" : "#fff",
               background: blocked ? "var(--veda-idle-bg)" : "var(--veda-grad-primary)",
               border: blocked ? "1px solid var(--veda-idle-line)" : "none",
               boxShadow: blocked ? "none" : "var(--veda-shadow-primary)",
@@ -405,6 +600,58 @@ export function StepRunner({
           </span>
         </div>
         </Tooltip>
+      )}
+
+      {/* --- how the run ended ---
+          Loud on purpose. These tools take minutes to hours, so the run
+          ends while somebody is in another window, and the only sign of it
+          was the status word going from "running" to "completed" in 0.76rem
+          grey -- the same 0.76rem grey it goes to when the run failed.
+          Green names the step that reads this one's output, because "what
+          now?" is the question a finished run raises; red points at the
+          log, because that is the only place a failure explains itself.
+          The green label is the sidebar's own -- `next_step` is the
+          following step's label, which `test_steps.py` holds to -- so
+          clicking it goes there.
+
+          `stopped` gets nothing. Somebody pressed Stop: they know. */}
+      {status === "completed" && (
+        <RunBanner tone="ok">
+          {detail.next_step
+            ? <>Complete, proceed to{" "}
+                <NextStep label={detail.next_step} onGo={onGoToStep} /></>
+            : "Complete."}
+          {/* What it actually found. The banner answered "what now?" and
+              said nothing about the result, so a finished safety step
+              showed a file size and a green tick -- and the count was
+              only reachable by opening the CSV. The server has been
+              computing this all along for the provenance record; the
+              sentence beside it had no reader until now.
+
+              Not bold: the line above is the call to action, and two
+              bold lines in one banner compete. */}
+          {detail.tally && (
+            <span style={{
+              display: "block", fontWeight: 400, marginTop: 3,
+            }}>{detail.tally.sentence}</span>
+          )}
+        </RunBanner>
+      )}
+
+      {status === "failed" && (
+        <RunBanner tone="bad">
+          Failed, check the log below.
+          {/* The run's own error, which until now nothing rendered at all:
+              the server has been filling `error` on every failed job and
+              no part of the client read it, so a failed run said "failed"
+              and nothing else. Not bold -- it is the tool's sentence, it
+              can be long, and shouting it does not help read it. */}
+          {state?.error && (
+            <span style={{
+              display: "block", fontWeight: 400, marginTop: 3,
+            }}>{state.error}</span>
+          )}
+        </RunBanner>
       )}
 
       {/* --- what is on disk --- */}

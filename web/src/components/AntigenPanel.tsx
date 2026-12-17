@@ -115,8 +115,7 @@ export function AntigenPanel({ projectId }: { projectId: string }) {
           proteins above. The safety and cytokine steps offer it first.
         </p>
         <Tooltip content={summary.n_protective === 0
-          ? "No protein scored as protective, so there is nothing to "
-            + "narrow the strong binders to."
+          ? "No protein scored as protective, so there is nothing to narrow."
           : HELP.safety.writeAntigens}>
         <button
           type="button" className="veda-focus"
@@ -125,7 +124,10 @@ export function AntigenPanel({ projectId }: { projectId: string }) {
           style={{
             font: "inherit", fontSize: "0.82rem", justifySelf: "start",
             cursor: summary.n_protective === 0 ? "not-allowed" : "pointer",
-            padding: "0.4rem 0.9rem", color: "var(--veda-ink)",
+            padding: "0.4rem 0.9rem",
+            // Ink on the grey disabled fill, white on the teal gradient.
+            // It was ink on both, and ink on the gradient is 2.2:1.
+            color: summary.n_protective === 0 ? "var(--veda-ink)" : "#fff",
             background: summary.n_protective === 0
               ? "var(--veda-idle-bg)" : "var(--veda-grad-primary)",
             border: summary.n_protective === 0

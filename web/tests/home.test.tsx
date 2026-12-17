@@ -353,3 +353,37 @@ describe("creating a project", () => {
     expect(screen.queryByText("/opt/veda/data/projects/project")).toBeNull();
   });
 });
+
+describe("what a project card says about itself", () => {
+  it("names the step to come back to, rather than hiding it in a hover", () => {
+    // Five cards for five projects differ only by name and path until
+    // this line. It used to be in the Open button's title.
+    routes({
+      "GET /api/projects": () => [
+        project({ id: "p1", name: "alpha", next_step: "6. DeepTMHMM" }),
+      ],
+      ...fsStubs,
+    });
+    show(<Home onOpen={() => {}} />);
+    return waitFor(() =>
+      expect(screen.getByText("6. DeepTMHMM")).toBeTruthy());
+  });
+
+  it("says nothing about a next step for a project it cannot find", () => {
+    // A missing project offers Locate, not Open. Telling somebody which
+    // step is next, for a folder that is not there, is an instruction they
+    // cannot follow.
+    routes({
+      "GET /api/projects": () => [
+        project({ id: "p1", name: "alpha", missing: true,
+                  next_step: "6. DeepTMHMM" }),
+      ],
+      ...fsStubs,
+    });
+    show(<Home onOpen={() => {}} />);
+    return waitFor(() => {
+      expect(screen.getByRole("button", { name: /Locate/ })).toBeTruthy();
+      expect(screen.queryByText("6. DeepTMHMM")).toBeNull();
+    });
+  });
+});

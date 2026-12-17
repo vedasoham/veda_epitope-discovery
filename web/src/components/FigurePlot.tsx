@@ -69,7 +69,23 @@ export function FigurePlot({ spec, name, onElement }: {
         // because that size is what the export is computed from, and a
         // figure that silently reflowed to its container would export at a
         // size nobody chose. The wrapper scrolls instead.
-        style={{ width: "100%", minHeight: 240 }}
+        //
+        // Capped at the figure's own width and centred, which is the other
+        // half of that. In one-column layout -- which is what a 1600px
+        // window gets, since two columns need room for two whole 800px
+        // figures -- the box was the full width of the card and Plotly
+        // drew its 800px into the left of it, leaving four hundred pixels
+        // of white down the right of all ten tiles. `maxWidth` and not a
+        // fixed width, and `auto` margins that therefore do nothing below
+        // 800px, so the narrow case is exactly as it was: the figure
+        // overflows to the right and the wrapper above scrolls to it,
+        // rather than being centred and losing its left edge off-screen.
+        style={{
+          width: "100%", minHeight: 240,
+          maxWidth: typeof spec.layout.width === "number"
+            ? spec.layout.width : undefined,
+          marginInline: "auto",
+        }}
         data-figure={name}
       />
       {failed && (

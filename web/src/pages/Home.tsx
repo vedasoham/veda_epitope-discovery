@@ -366,7 +366,15 @@ export function Home({ onOpen }: { onOpen?: (project: ProjectSummary) => void })
             </Tooltip>
           </div>
 
-          {loading && <p className="veda-eyebrow">Reading the registry…</p>}
+          {/* A sentence, not a label: the eyebrow is uppercase and
+              letterspaced, and the first thing the home page said was
+              "READING THE REGISTRY…". */}
+          {loading && (
+            <p style={{ margin: 0, fontSize: "0.8rem",
+                        color: "var(--veda-muted)" }}>
+              Reading the registry…
+            </p>
+          )}
 
           {!loading && shown.length === 0 && (
             <div className="veda-card" style={{ padding: "1.4rem", textAlign: "center" }}>

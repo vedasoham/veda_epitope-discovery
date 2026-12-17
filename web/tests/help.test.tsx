@@ -164,7 +164,7 @@ describe("hover help", () => {
             name: "threshold", kind: "slider", label: "Threshold",
             default: 0.5, minimum: 0, maximum: 1, step: 0.05, options: [],
             help: "Higher is more specific.", secret: false,
-            shown_when: null,
+            shown_when: null, required_reason: null,
           }}
           value={0.5}
           onChange={() => {}}
@@ -184,7 +184,7 @@ describe("hover help", () => {
             name: "threshold", kind: "slider", label: "Threshold",
             default: 0.5, minimum: 0, maximum: 1, step: 0.05, options: [],
             help: "Higher is more specific.", secret: false,
-            shown_when: null,
+            shown_when: null, required_reason: null,
           }}
           value={0.5}
           onChange={() => {}}
@@ -209,6 +209,7 @@ describe("hover help", () => {
             minimum: null, maximum: null, step: null,
             options: [{ value: 1, label: "Human" }, { value: 2, label: "Mouse" }],
             help: "", secret: false, shown_when: null,
+            required_reason: null,
           }}
           value={1}
           onChange={() => {}}
@@ -218,6 +219,23 @@ describe("hover help", () => {
     const dot = screen.getByRole("button");
     expect(dot.getAttribute("aria-label"))
       .toContain("One of: Human, Mouse. Anything else is refused");
+  });
+
+  it("keeps every entry short enough to read on a hover", () => {
+    // A tooltip is a reference, not a paragraph. 107 of the 130 entries
+    // were over twelve words -- several over fifty -- and a tooltip that
+    // long covers the controls it is explaining and is gone before it can
+    // be read. Anything that needs more words needs a place on the page.
+    const LIMIT = 12;
+    const tooLong = leaves(HELP)
+      .map((dotted) => {
+        // leaves() prefixes every path with "HELP", which is not a key.
+        const text = dotted.split(".").slice(1).reduce<unknown>(
+          (node, key) => (node as Record<string, unknown>)[key], HELP);
+        return [dotted, String(text).trim().split(/\s+/).length] as const;
+      })
+      .filter(([, words]) => words > LIMIT);
+    expect(tooLong).toEqual([]);
   });
 
   it("has no entry that nothing uses", () => {

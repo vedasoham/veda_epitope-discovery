@@ -161,7 +161,12 @@ describe("the results page", () => {
     show(<ResultsPanel projectId="p1" />);
     await screen.findByText("2 / 11");
     expect(screen.queryByText(/DeepTMHMM result\.json/)).toBeNull();
-    expect(screen.getByLabelText(/no two agree/)).toBeTruthy();
+    // Still reachable, but as a tooltip of a dozen words rather than the
+    // eight-line paragraph it used to be.
+    const why = screen.getByLabelText(/renamed consistently into results/);
+    expect(why).toBeTruthy();
+    expect(why.getAttribute("aria-label")!.split(/\s+/).length)
+      .toBeLessThanOrEqual(12);
   });
 
   it("says plainly when there is nothing collected yet", async () => {
@@ -190,6 +195,44 @@ describe("the safety intersection", () => {
     expect(screen.getByText(
       new RegExp(`of ${digits(1815).source} cleared by AlgPred`)))
       .toBeTruthy();
+  });
+
+  // The caption sat at `cy + rl + 28` in a box a fixed 148 tall, so it fell
+  // outside the viewBox and was clipped whenever the left circle reached
+  // full size -- that is, whenever AlgPred cleared at least as many as
+  // ToxinPred. The fixture above happens to be the other way round (1204
+  // against 1702), which is why every test passed while the number went
+  // missing on screen.
+  it.each([
+    ["AlgPred clears more", 900, 300, 0],
+    ["ToxinPred clears more", 300, 900, 0],
+    ["both clear the same", 500, 500, 250],
+    ["nothing is cleared at all", 0, 0, 0],
+  ])("keeps the count inside the picture when %s", async (_name, a, t, both) => {
+    routes({ [`GET ${SAFETY}`]: () => safetySummary({
+      algpred: { present: true, total: 1000, safe: a,
+                 path: "algpred/algpred/algpred_results.csv", error: null },
+      toxinpred: { present: true, total: 1000, safe: t,
+                   path: "toxinpred/toxinpred/toxinpred_results.csv",
+                   error: null },
+      both,
+    }) });
+    show(<SafetyCard projectId="p1" />);
+
+    const svg = await screen.findByRole("img");
+    const height = Number(svg.getAttribute("height"));
+    const caption = Array.from(svg.querySelectorAll("text"))
+      .find((t2) => (t2.textContent ?? "").includes("passed both"));
+    expect(caption).toBeTruthy();
+    // The baseline, plus room for a descender. Anything past the height is
+    // drawn outside the viewBox and simply does not appear.
+    const baseline = Number(caption?.getAttribute("y"));
+    expect(baseline).toBeLessThanOrEqual(height - 4);
+
+    // And clear of the circles, rather than struck through one of them.
+    const lowestEdge = Math.max(...Array.from(svg.querySelectorAll("circle"))
+      .map((c) => Number(c.getAttribute("cy")) + Number(c.getAttribute("r"))));
+    expect(baseline).toBeGreaterThan(lowestEdge);
   });
 
   it("will not offer to build what cannot be built", async () => {

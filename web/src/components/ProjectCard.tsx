@@ -23,15 +23,14 @@ function chipFor(project: ProjectSummary) {
     return {
       text: "folder missing",
       fg: "var(--veda-bad-fg)", bg: "var(--veda-bad-bg)", line: "var(--veda-bad-line)",
-      hint: "The folder is not where VEDA last saw it. Locate it to carry on.",
+      hint: "Not where VEDA last saw it. Locate it to carry on.",
     };
   }
   if (project.finished) {
     return {
       text: "finished",
       fg: "var(--veda-ok-fg)", bg: "var(--veda-ok-bg)", line: "var(--veda-ok-line)",
-      hint: "Marked finished. Skipping tools is normal — a run that only " +
-            "wanted binding predictions is done at four of twelve.",
+      hint: "Marked finished. Skipping tools is normal.",
     };
   }
   if (project.archived) {
@@ -79,8 +78,8 @@ export function ProjectCard({ project, onOpen, onLocate }: Props) {
       }}
     >
       <div style={{ display: "flex", alignItems: "flex-start", gap: 10 }}>
-        <Tooltip content={`${HELP.project.ring} ${project.steps_done} of `
-                          + `${project.steps_total} so far.`}>
+        <Tooltip content={`${project.steps_done} of ${project.steps_total} `
+                          + `steps have output here.`}>
           <span tabIndex={0} className="veda-focus"
                 style={{ cursor: "help", display: "inline-flex",
                          borderRadius: "var(--veda-radius-step-icon)" }}>
@@ -138,6 +137,28 @@ export function ProjectCard({ project, onOpen, onLocate }: Props) {
           </span>
         </Tooltip>
       </div>
+
+      {/* Where this project was left off.
+        *
+        * It was in the Open button's tooltip and nowhere else, so the one
+        * fact that tells five near-identical cards apart -- which step
+        * comes next -- was reachable only by hovering each in turn. The
+        * card had the room: everything above sits at the top and the
+        * button is pinned to the bottom, with a card's height of nothing
+        * in between. */}
+      {!project.missing && project.next_step && (
+        <p style={{
+          margin: 0, fontSize: "0.78rem", color: "var(--veda-muted)",
+          display: "flex", alignItems: "baseline", gap: 6,
+        }}>
+          <span className="veda-eyebrow" style={{ letterSpacing: "0.6px" }}>
+            next
+          </span>
+          <span style={{ color: "var(--veda-ink)" }}>
+            {project.next_step}
+          </span>
+        </p>
+      )}
 
       {project.note && (
         <Tooltip content={project.note}>

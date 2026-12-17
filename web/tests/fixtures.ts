@@ -96,7 +96,7 @@ export function param(over: Partial<ParamSpec> = {}): ParamSpec {
   return {
     name: "threads", kind: "int", label: "Threads", default: 4,
     minimum: 1, maximum: 16, step: 1, options: [], help: "", secret: false,
-    shown_when: null,
+    shown_when: null, required_reason: null,
     ...over,
   };
 }
@@ -123,8 +123,11 @@ export function stepDetail(over: Partial<StepDetail> = {}): StepDetail {
     inputs: ["peptide.fasta"],
     chosen_input: "peptide.fasta",
     chosen_input_exists: true,
+    last_input: null,
+    last_parameters: {},
     files: [],
     length_report: null,
+    tally: null,
     state: jobState(),
     defaults: {},
     ...over,
