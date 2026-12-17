@@ -71,12 +71,12 @@ def parse_gff(content):
         line = line.strip()
         if not line: continue
         if line.startswith("#"):
-            len_match = re.search(r"#\s+(\w+)\s+Length:\s+(\d+)", line)
+            len_match = re.search(r"#\s+(\S+)\s+Length:\s+(\d+)", line)
             if len_match:
                 pid = len_match.group(1)
                 if pid not in proteins: proteins[pid] = {"id": pid, "gff_entries": []}
                 proteins[pid]["length"] = int(len_match.group(2))
-            tmr_match = re.search(r"#\s+(\w+)\s+Number of predicted TMRs:\s+(\d+)", line)
+            tmr_match = re.search(r"#\s+(\S+)\s+Number of predicted TMRs:\s+(\d+)", line)
             if tmr_match:
                 pid = tmr_match.group(1)
                 if pid not in proteins: proteins[pid] = {"id": pid, "gff_entries": []}
@@ -91,19 +91,44 @@ def parse_gff(content):
     return proteins
 
 def parse_3line(content):
-    """Parses predicted_topologies.3line content."""
+    """Parses predicted_topologies.3line content.
+
+    DeepTMHMM labels each prediction by appending " | <class>" to the
+    header it was given:
+
+        >sp|SYN0001|OMPA_SYNTH | GLOB
+
+    SPLIT ON THE LAST " | ", NOT THE FIRST "|". A UniProt header already
+    has pipes in it, so splitting on the first one made the protein id
+    "sp" and the topology class "SYN0001" -- for every protein in the
+    file. These records go into a dict keyed by that id, so a run over
+    twenty-five proteins came back with one, and the worker then deleted
+    the .3line it had just read. " | " with its spaces is the separator
+    DeepTMHMM writes and the one thing a FASTA id does not contain.
+    """
     data = {}
     lines = content.splitlines()
     i = 0
     while i < len(lines):
         line = lines[i].strip()
         if line.startswith(">"):
-            header_parts = line[1:].split('|')
-            pid = header_parts[0].strip()
-            pclass = header_parts[1].strip() if len(header_parts) > 1 else "UNKNOWN"
-            seq = lines[i+1].strip()
-            topo = lines[i+2].strip()
-            data[pid] = {"class": pclass, "sequence": seq, "topology": topo}
+            header = line[1:].strip()
+            if " | " in header:
+                pid, _, pclass = header.rpartition(" | ")
+                pid, pclass = pid.strip(), pclass.strip()
+            else:
+                # No class appended: the whole header is the id. Cutting
+                # it at one of its own pipes would invent a protein.
+                pid, pclass = header, "UNKNOWN"
+
+            seq = lines[i + 1].strip() if i + 1 < len(lines) else ""
+            topo = lines[i + 2].strip() if i + 2 < len(lines) else ""
+
+            data[pid] = {
+                "class": pclass,
+                "sequence": seq,
+                "topology": topo,
+            }
             i += 3
         else:
             i += 1

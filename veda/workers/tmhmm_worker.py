@@ -48,14 +48,14 @@ def parse_gff(content):
         # Parse Comments for Metadata
         if line.startswith("#"):
             # Extract ID and Length
-            len_match = re.search(r"#\s+(\w+)\s+Length:\s+(\d+)", line)
+            len_match = re.search(r"#\s+(\S+)\s+Length:\s+(\d+)", line)
             if len_match:
                 pid = len_match.group(1)
                 if pid not in proteins: proteins[pid] = {"id": pid, "gff_entries": []}
                 proteins[pid]["length"] = int(len_match.group(2))
             
             # Extract ID and Predicted TMRs count
-            tmr_match = re.search(r"#\s+(\w+)\s+Number of predicted TMRs:\s+(\d+)", line)
+            tmr_match = re.search(r"#\s+(\S+)\s+Number of predicted TMRs:\s+(\d+)", line)
             if tmr_match:
                 pid = tmr_match.group(1)
                 if pid not in proteins: proteins[pid] = {"id": pid, "gff_entries": []}
@@ -82,24 +82,43 @@ def parse_gff(content):
     return proteins
 
 def parse_3line(content):
-    """Parses predicted_topologies.3line content."""
+    """Parses predicted_topologies.3line content.
+
+    DeepTMHMM labels each prediction by appending " | <class>" to the
+    header it was given:
+
+        >sp|SYN0001|OMPA_SYNTH | GLOB
+
+    SPLIT ON THE LAST " | ", NOT THE FIRST "|". A UniProt header already
+    has pipes in it, so splitting on the first one made the protein id
+    "sp" and the topology class "SYN0001" -- for every protein in the
+    file. These records go into a dict keyed by that id, so a run over
+    twenty-five proteins came back with one, and the worker then deleted
+    the .3line it had just read. " | " with its spaces is the separator
+    DeepTMHMM writes and the one thing a FASTA id does not contain.
+    """
     data = {}
     lines = content.splitlines()
     i = 0
     while i < len(lines):
         line = lines[i].strip()
         if line.startswith(">"):
-            header_parts = line[1:].split('|')
-            pid = header_parts[0].strip()
-            pclass = header_parts[1].strip() if len(header_parts) > 1 else "UNKNOWN"
-            
-            seq = lines[i+1].strip()
-            topo = lines[i+2].strip()
-            
+            header = line[1:].strip()
+            if " | " in header:
+                pid, _, pclass = header.rpartition(" | ")
+                pid, pclass = pid.strip(), pclass.strip()
+            else:
+                # No class appended: the whole header is the id. Cutting
+                # it at one of its own pipes would invent a protein.
+                pid, pclass = header, "UNKNOWN"
+
+            seq = lines[i + 1].strip() if i + 1 < len(lines) else ""
+            topo = lines[i + 2].strip() if i + 2 < len(lines) else ""
+
             data[pid] = {
                 "class": pclass,
                 "sequence": seq,
-                "topology": topo
+                "topology": topo,
             }
             i += 3
         else:
@@ -273,11 +292,16 @@ def main():
                     json.dump(final_json, f, indent=2)
                 log(f"✅ JSON saved to {files_map['json'].name}")
 
-                log("⚙️ Removing raw files...")
-                for k in ["gff", "md", "3line"]:
-                    if files_map[k].exists():
-                        files_map[k].unlink()
-                log("✅ Cleanup complete.")
+                # THE RAW FILES STAY. They used to be deleted here, the
+                # moment result.json was written -- and result.json drops
+                # the per-residue detail on purpose, so between them the
+                # two decisions threw away the only copy. Step 13 names
+                # them in its own description ("topology class per
+                # protein; .gff3/.3line keep the detail"), which was a
+                # promise about files this line had removed. They are a
+                # few kilobytes.
+                log("✅ Kept TMRs.gff3, predicted_topologies.3line and "
+                    "deeptmhmm_results.md beside result.json.")
                 
         except Exception as e:
             log(f"⚠️ Worker: Encoding/Cleanup failed: {e}")

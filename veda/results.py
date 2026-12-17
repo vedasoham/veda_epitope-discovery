@@ -72,7 +72,17 @@ def _load_deeptmhmm_json(path):
         blob = json.load(f)
     rows = blob.get("proteins", blob) if isinstance(blob, dict) else blob
     df = pd.DataFrame(rows)
-    return df.drop(columns=[c for c in ("gff_entries", "sequence") if c in df.columns])
+    df = df.drop(columns=[c for c in ("gff_entries", "sequence")
+                          if c in df.columns])
+    # Reading order, not the order the worker's dict happened to be built
+    # in -- which put a 350-character topology string in column two and
+    # the protein's name in column four. Anything the file has that is not
+    # named here keeps its place at the end rather than being dropped.
+    front = [c for c in ("id", "class", "length", "num_tmrs")
+             if c in df.columns]
+    rest = [c for c in df.columns if c not in front and c != "topology"]
+    tail = ["topology"] if "topology" in df.columns else []
+    return df[front + rest + tail]
 
 
 # GibbsCluster .ds.out columns, by position. Every line begins with a literal
@@ -172,7 +182,14 @@ TOOL_RESULTS = [
                _load_csv,
                note="subcellular localisation per protein"),
     ToolResult(6, "deeptmhmm", "DeepTMHMM", "06_deeptmhmm.csv",
-               ["deeptmhmm/result.json", "deeptmhmm/*.json"],
+               # The doubled folder first, because that is where the worker
+               # writes: `pipeline.run_deeptmhmm` derives its own output
+               # directory inside the step folder. Listing only the shallow
+               # paths meant a finished thirty-eight-minute run was reported
+               # as "not run" and left out of the workbook and the zip. The
+               # shallow ones stay for a project written by an older build.
+               ["deeptmhmm/deeptmhmm/result.json", "deeptmhmm/result.json",
+                "deeptmhmm/deeptmhmm/*.json", "deeptmhmm/*.json"],
                _load_deeptmhmm_json,
                note="topology class per protein; .gff3/.3line keep the detail"),
     ToolResult(7, "vaxign", "Vaxign-ML", "07_vaxign_ml.csv",
