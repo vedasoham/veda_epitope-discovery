@@ -20,6 +20,69 @@ def _log_to_file(log_file_path, message):
         with open(log_file_path, "a") as f:
             f.write(f"{datetime.now().strftime('%Y-%m-%d %H:%M:%S')} - {message}\n")
 
+#: The one column a FragPipe export must have by name. Compared
+#: case-insensitively, so "Peptide Sequence" and "peptide sequence" are the
+#: same column, but the words themselves have to match.
+REQUIRED_COLUMNS = ("peptide sequence",)
+
+#: The protein identifier is matched loosely instead, because FragPipe
+#: calls it "Protein" in one export and "Protein ID" in another. Any column
+#: whose name contains this word will do; an exact "protein" is preferred
+#: when there is one, because that is the one carrying the species tag.
+PROTEIN_COLUMN_HINT = "protein"
+
+#: Optional, but checked when present: one standard amino acid or "-".
+AMINO_ACID_COLUMNS = ("prev aa", "next aa")
+
+#: Optional, but checked when present: digits, with ".,: -" allowed so a
+#: multi-charge cell like "2, 3" passes.
+NUMERIC_COLUMNS = ("start", "end", "peptide length", "charges")
+
+#: The shortest peptide the pipeline will carry. Shorter rows are dropped
+#: by `load_and_filter_fragpipe`, not refused -- an export is allowed to
+#: contain them, it just loses them.
+MIN_PEPTIDE_LENGTH = 8
+
+
+def fragpipe_column_rules():
+    """The schema contract, as data, for a client that wants to show it.
+
+    Read out of the same constants `validate_fragpipe_file` enforces. A
+    panel listing the columns by hand would be a second copy of this rule
+    and would drift from the first the day either changes.
+    """
+    return {
+        "required": [
+            {"name": "Peptide Sequence",
+             "match": "exact",
+             "note": "The peptide, in standard one-letter amino acid "
+                     f"codes. Rows shorter than {MIN_PEPTIDE_LENGTH} are "
+                     "dropped."},
+            {"name": "Protein",
+             "match": "contains",
+             "note": "\"Protein ID\" is fine. An exact \"Protein\" is "
+                     "preferred: it carries the species tag the keyword "
+                     "filter reads."},
+        ],
+        "optional": [
+            {"name": "Prev AA", "match": "exact",
+             "note": "One amino acid, or \"-\"."},
+            {"name": "Next AA", "match": "exact",
+             "note": "One amino acid, or \"-\"."},
+            {"name": "Start", "match": "exact", "note": "A number."},
+            {"name": "End", "match": "exact", "note": "A number."},
+            {"name": "Peptide Length", "match": "exact", "note": "A number."},
+            {"name": "Charges", "match": "exact",
+             "note": "A number, or several: \"2, 3\" is fine."},
+        ],
+        "notes": [
+            "Capitalisation is ignored; the words are not. A column named "
+            "something else has to be renamed to the name here.",
+            "Any other column is carried along and left alone.",
+        ],
+    }
+
+
 def validate_fragpipe_file(df):
     """
     Validates that the DataFrame has the required columns for the pipeline.
@@ -31,10 +94,6 @@ def validate_fragpipe_file(df):
         return False, ["❌ Validation Error: The uploaded file is empty or could not be read correctly."]
 
     # --- 1. Check for required columns (case-insensitive) ---
-    REQUIRED_COLUMNS = [
-        'peptide sequence',
-        # Other columns are optional for the core pipeline
-    ]
     df_columns_lower = [c.lower() for c in df.columns]
     missing_cols = [col for col in REQUIRED_COLUMNS if col not in df_columns_lower]
     
@@ -42,7 +101,8 @@ def validate_fragpipe_file(df):
         error_logs.append(f"❌ Schema Error: The file is missing required columns: **{', '.join(missing_cols)}**.")
 
     # --- 2. Flexibly check for at least one protein identifier column ---
-    protein_col_found = any('protein' in col for col in df_columns_lower)
+    protein_col_found = any(PROTEIN_COLUMN_HINT in col
+                            for col in df_columns_lower)
     if not protein_col_found:
         error_logs.append("❌ Schema Error: A 'Protein' or 'Protein ID' column is required but was not found.")
 
@@ -74,12 +134,12 @@ def validate_fragpipe_file(df):
             )
             
         # Check if ALL sequences are too short
-        if not sequences_to_check.empty and (sequences_to_check.str.strip().str.len() < 8).all():
-            error_logs.append(f"❌ Data Error: All peptides in column '{peptide_col_name}' are shorter than 8 amino acids. The pipeline requires peptides >= 8 AAs.")
+        if not sequences_to_check.empty and (sequences_to_check.str.strip().str.len() < MIN_PEPTIDE_LENGTH).all():
+            error_logs.append(f"❌ Data Error: All peptides in column '{peptide_col_name}' are shorter than {MIN_PEPTIDE_LENGTH} amino acids. The pipeline requires peptides >= {MIN_PEPTIDE_LENGTH} AAs.")
 
     # --- 4. Check other specific column data types ---
     # Amino Acid or '-' columns
-    aa_cols_to_check = ['prev aa', 'next aa']
+    aa_cols_to_check = AMINO_ACID_COLUMNS
     aa_regex = r'[^ACDEFGHIKLMNPQRSTVWYU-]'
     for col_name_lower in aa_cols_to_check:
         col_name = next((c for c in df.columns if c.lower() == col_name_lower), None)
@@ -97,7 +157,7 @@ def validate_fragpipe_file(df):
                 )
 
     # Numeric or '-' columns
-    numeric_cols_to_check = ['start', 'end', 'peptide length', 'charges']
+    numeric_cols_to_check = NUMERIC_COLUMNS
     numeric_regex = r'[^0-9.,: -]'
     for col_name_lower in numeric_cols_to_check:
         col_name = next((c for c in df.columns if c.lower() == col_name_lower), None)
@@ -194,10 +254,12 @@ def load_and_filter_fragpipe(file_path, selected_keywords, log_file_path=None):
     peptide_col_name = next((c for c in df.columns if 'peptide' in c and 'seq' in c), None)
     if peptide_col_name:
         n_before_len = len(df)
-        df = df[df[peptide_col_name].astype(str).str.strip().str.len() >= 8].copy()
+        df = df[df[peptide_col_name].astype(str).str.strip().str.len()
+                >= MIN_PEPTIDE_LENGTH].copy()
         n_after_len = len(df)
         if n_before_len > n_after_len:
-            msg = f"ℹ️ Filtered out {n_before_len - n_after_len} peptides shorter than 8 amino acids."
+            msg = (f"ℹ️ Filtered out {n_before_len - n_after_len} peptides "
+                   f"shorter than {MIN_PEPTIDE_LENGTH} amino acids.")
             log.append(msg)
             _log_to_file(log_file_path, msg)
         
@@ -577,9 +639,44 @@ def generate_peptide_fasta(file_path, output_path, selected_keywords=None):
 _PEP_HEADER_SUFFIX = re.compile(r"pep\d+$")
 
 
+#: UniProt's documented FASTA-header suffixes. The description ends at the
+#: first of them; `GN=` is the gene, which exists in no other source when
+#: the project was started from a protein FASTA rather than a workbook.
+_UNIPROT_TAGS = re.compile(r"\s+(OS|OX|GN|PE|SV)=")
+_UNIPROT_GENE = re.compile(r"\bGN=(\S+)")
+
+
+def uniprot_fields(description):
+    """('Outer membrane protein A OS=... GN=ompA PE=1') -> (desc, gene).
+
+    A header that carries none of the tags is not a UniProt one, and comes
+    back whole with no gene -- which is what a plain FASTA header should
+    do.
+    """
+    description = (description or "").strip()
+    if not description:
+        return "", ""
+    gene = _UNIPROT_GENE.search(description)
+    cut = _UNIPROT_TAGS.search(description)
+    text = description[:cut.start()].strip() if cut else description
+    return text, (gene.group(1) if gene else "")
+
+
 def split_fragpipe_header(header):
-    """'sp|O75822|EIF3J_HUMANpep1' -> ('sp|O75822|EIF3J_HUMAN', 'O75822', 'EIF3J_HUMAN')."""
-    protein = _PEP_HEADER_SUFFIX.sub("", str(header).strip())
+    """'sp|O75822|EIF3J_HUMANpep1' -> ('sp|O75822|EIF3J_HUMAN', 'O75822', 'EIF3J_HUMAN').
+
+    Returns (protein, accession, entry_name, description).
+
+    The identifier ends at the first space. A FragPipe peptide header has
+    no space in it, so this changes nothing there -- but a protein FASTA's
+    header is `sp|P0A910|OMPA_ECOLI Outer membrane protein A OS=... GN=...`,
+    and without the cut the whole sentence became the entry name. The rest
+    is the description, which is the one thing a project with no workbook
+    otherwise has no source for at all.
+    """
+    text = _PEP_HEADER_SUFFIX.sub("", str(header).strip())
+    protein, _, description = text.partition(" ")
+    description = description.strip()
     accession, entry = "", ""
     parts = protein.split("|")
     if len(parts) >= 3:
@@ -588,7 +685,7 @@ def split_fragpipe_header(header):
         accession = parts[1].strip()
     else:
         accession = protein
-    return protein, accession, entry
+    return protein, accession, entry, description
 
 
 def build_peptide_protein_index(pep_fasta, workbook=None, keywords=None, wanted=None):
@@ -608,28 +705,66 @@ def build_peptide_protein_index(pep_fasta, workbook=None, keywords=None, wanted=
     pep_fasta = Path(pep_fasta)
     index = {}
 
+    def _attach(sequence, header):
+        protein, accession, entry, tail = split_fragpipe_header(header)
+        description, gene = uniprot_fields(tail)
+        rec = index.setdefault(sequence, {"headers": [], "proteins": [],
+                                          "accessions": [], "entries": [],
+                                          "genes": [], "descriptions": [],
+                                          "uniprot_ids": []})
+        if header not in rec["headers"]:
+            rec["headers"].append(header)
+        for key, val in (("proteins", protein),
+                         ("accessions", accession),
+                         ("entries", entry),
+                         ("descriptions", description),
+                         ("genes", gene)):
+            if val and val not in rec[key]:
+                rec[key].append(val)
+
+    records = []
     if pep_fasta.exists():
-        header = None
+        header, lines = None, []
         with open(pep_fasta, "r") as f:
             for line in f:
                 line = line.strip()
                 if line.startswith(">"):
-                    header = line[1:]
-                elif line and header:
-                    if wanted is not None and line not in wanted:
-                        continue
-                    protein, accession, entry = split_fragpipe_header(header)
-                    rec = index.setdefault(line, {"headers": [], "proteins": [],
-                                                  "accessions": [], "entries": [],
-                                                  "genes": [], "descriptions": [],
-                                                  "uniprot_ids": []})
-                    if header not in rec["headers"]:
-                        rec["headers"].append(header)
-                    for key, val in (("proteins", protein),
-                                     ("accessions", accession),
-                                     ("entries", entry)):
-                        if val and val not in rec[key]:
-                            rec[key].append(val)
+                    if header is not None:
+                        records.append((header, lines))
+                    header, lines = line[1:], []
+                elif line and header is not None:
+                    lines.append(line)
+                    if wanted is None or line in wanted:
+                        _attach(line, header)
+        if header is not None:
+            records.append((header, lines))
+
+    # A peptide that is not a whole record of its own is still in there.
+    #
+    # In FragPipe mode `peptide.fasta` holds one peptide per record and the
+    # pass above finds every one of them. In FASTA mode it is a byte copy of
+    # the uploaded proteome, so its records are whole proteins and NetMHC's
+    # peptides are windows cut out of them -- no line ever equals a peptide,
+    # the index came back empty, and `mhc_filtered_summary.csv` published six
+    # blank provenance columns and `N_Source_Proteins: 0` for every row. The
+    # protein each peptide came from was in the file the whole time.
+    #
+    # Scanned by length rather than searched per peptide: the peptides are
+    # all one of a handful of lengths, so one sweep of each protein answers
+    # for all of them at once. Searching each peptide separately is
+    # len(wanted) passes over the proteome.
+    missing = {seq for seq in (wanted or ()) if seq not in index}
+    if missing and records:
+        by_length = {}
+        for seq in missing:
+            by_length.setdefault(len(seq), set()).add(seq)
+        for header, lines in records:
+            sequence = "".join(lines)
+            for size, seqs in by_length.items():
+                for start in range(len(sequence) - size + 1):
+                    window = sequence[start:start + size]
+                    if window in seqs:
+                        _attach(window, header)
 
     # Optional enrichment: gene and description live only in the workbook.
     # Annotation is a bonus, so a failure here must never take the caller's

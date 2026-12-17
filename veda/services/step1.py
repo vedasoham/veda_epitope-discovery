@@ -90,6 +90,17 @@ def candidates(project_dir):
     return [p.name for p in found]
 
 
+def column_rules():
+    """What a FragPipe export has to contain, for a client to show.
+
+    Straight through from `proteins`, which owns the rule. Here because
+    this is the module the step 1 endpoints talk to, and a router reaching
+    past its service into `proteins` for one call would be the start of
+    two ways to ask the same question.
+    """
+    return proteins.fragpipe_column_rules()
+
+
 def species_choices():
     """The species keywords step 1 offers, as (value, label)."""
     return [(code, label)
