@@ -37,6 +37,10 @@ import { Tooltip } from "./Tooltip";
 const INSTITUTE_LOGO = "/logo.png";
 const LAB_LOGOS = [
   { src: "/iel.png", alt: "Immuno Engineering Lab", help: HELP.banner.iel },
+  // The dark-background variant of the lab's mark, of the two the lab
+  // supplies. The banner is teal: the light variant's navy letters sink
+  // into it, and the dark variant's white ones match the IEL mark beside
+  // it. Alpha-cropped and downscaled to 288px like the others.
   { src: "/cxbl.png", alt: "CxBL", help: HELP.banner.cxbl },
 ];
 
@@ -56,11 +60,36 @@ const SUBTITLE = "Vaccine Epitope Discovery & Analysis";
  * masthead wants. Naming the serif stack is what the screenshots actually
  * show; "Orbitron" in the stack was a font that was never there.
  *
+ * Noto Serif Display leads the stack, and it is the same family one cut
+ * further on: a display cut has thinner hairlines and sharper, finer
+ * serifs than the text cut, because it is drawn to be set large. At the
+ * size this name is set, the text cut reads slightly blunt and overweight
+ * -- the contrast it carries is the contrast a paragraph needs, not a
+ * masthead. It is installed on this machine, so no font is fetched; Noto
+ * Serif behind it is the same letterforms if it ever is not.
+ *
+ * Weight 700, not 900: this family ships Regular and Bold only, so 900
+ * asks the browser to synthesise the difference, and a smeared outline at
+ * 68px is worse than the real Bold.
+ *
  * The subtitle keeps Lato, which IS installed and IS what the screenshots
  * render -- the one line of the old banner that got the face it asked for.
  */
-const TITLE_FACE = "'Noto Serif', Georgia, 'Times New Roman', serif";
+const TITLE_FACE =
+  "'Noto Serif Display', 'Noto Serif', Georgia, 'Times New Roman', serif";
 const SUBTITLE_FACE = "Lato, 'Segoe UI', sans-serif";
+
+/**
+ * Tracking, and the indent that pays for it.
+ *
+ * Letter-spacing is added *after* every letter, the last one included, so
+ * a centred line carries half a letter's worth of empty space on its
+ * right and sits visibly left of the axis it is meant to be on. The crest
+ * and the lab marks flank it, which is exactly the arrangement that makes
+ * the drift obvious. An indent of the same size puts it back.
+ */
+const TITLE_TRACKING = "0.17em";
+const SUBTITLE_TRACKING = "0.12em";
 
 interface Props {
   title?: string;
@@ -134,12 +163,17 @@ export function Banner({
           style={{
             margin: 0,
             fontFamily: TITLE_FACE,
-            fontWeight: 900,
-            fontSize: "clamp(1.45rem, 2.6vw, 3rem)",
-            letterSpacing: "6px",
+            fontWeight: 700,
+            fontSize: "clamp(2.1rem, 4.2vw, 4.25rem)",
+            letterSpacing: TITLE_TRACKING,
+            textIndent: TITLE_TRACKING,
             color: "#ffffff",
-            lineHeight: 1.05,
-            textShadow: "0 4px 12px rgb(0 0 0 / 0.4)",
+            lineHeight: 1.02,
+            // Two shadows, not one. The tight dark pass is what holds the
+            // hairlines of a display cut against the lighter end of the
+            // gradient; the wide soft pass is the lift off the surface.
+            textShadow:
+              "0 1px 2px rgb(0 0 0 / 0.35), 0 6px 20px rgb(0 0 0 / 0.38)",
           }}
         >
           {title}
@@ -154,7 +188,7 @@ export function Banner({
               aria-hidden="true"
               style={{
                 height: 1,
-                margin: "0.5rem auto",
+                margin: "0.62rem auto",
                 background:
                   "linear-gradient(90deg, rgb(255 255 255 / 0), "
                   + "rgb(255 255 255 / 0.55), rgb(255 255 255 / 0))",
@@ -164,13 +198,18 @@ export function Banner({
               style={{
                 margin: 0,
                 fontFamily: SUBTITLE_FACE,
-                fontWeight: 500,
-                fontSize: "clamp(0.8rem, 1.45vw, 1.75rem)",
+                fontWeight: 600,
+                // Capped below the name's own ceiling on purpose. The
+                // ratio is what says which line is the title: at the old
+                // 1.75rem against a 3rem name the two lines were close
+                // enough in size to read as one block of shouting.
+                fontSize: "clamp(0.95rem, 1.75vw, 1.6rem)",
                 textTransform: "uppercase",
-                letterSpacing: "1px",
+                letterSpacing: SUBTITLE_TRACKING,
+                textIndent: SUBTITLE_TRACKING,
                 color: "#e0f2f1",
-                lineHeight: 1.25,
-                textShadow: "0 2px 4px rgb(0 0 0 / 0.2)",
+                lineHeight: 1.3,
+                textShadow: "0 2px 5px rgb(0 0 0 / 0.25)",
               }}
             >
               {subtitle}
