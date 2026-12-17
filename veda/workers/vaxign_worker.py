@@ -9,6 +9,35 @@ import re
 import datetime
 import time
 
+#: The organism types that do not go through the bacterial pipeline.
+#:
+#: Vaxign-ML's non-bacterial path scores on SPAAN, TMHMM, immunogenicity
+#: and the molecular descriptors. It leaves out PSORTb and SignalP, which
+#: are the two bacterial predictors: PSORTb is a bacterial localisation
+#: predictor and SignalP is run here with a gram+/gram- model. Both return
+#: a number for a Plasmodium or a Candida protein, which is the problem --
+#: the number means nothing and the classifier would weigh it anyway.
+#:
+#: The tool spells that path "virus", because the stock virus model was
+#: the only non-bacterial one it shipped. That is why -t below is "virus"
+#: for a Plasmodium protein: it names the feature set, not the organism.
+#:
+#: The stock virus model is deliberately not offered. It loads and runs --
+#: pass no -s and VaxignML.py reads VaxignML_virus.sav out of the image --
+#: but nobody here has validated it, and on a four-protein smoke test it
+#: missed HBsAg, which is the hepatitis B vaccine antigen. Offering it
+#: would be offering a number we cannot vouch for. Bringing it back means
+#: restoring the option in steps.py and letting -s be omitted for it.
+#:
+#: Values are the subdirectory of config.VAXIGN_MODEL_DIR that holds the
+#: model.
+NON_BACTERIAL = {"parasite": "parasite", "fungus": "fungus"}
+
+#: The two that go through VaxignML.sh, which takes the organism as its
+#: third argument and turns it into the model's Gram flag.
+BACTERIAL = ("g+", "g-")
+
+
 def log(msg, log_file=None):
     timestamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     entry = f"[{timestamp}] {msg}"
@@ -23,9 +52,12 @@ def run(fasta_path, output_dir, organism_type="g+", sudo_password=None, progress
     Args:
         fasta_path: Path to input FASTA
         output_dir: Folder to save results
-        organism_type: 'g+', 'g-', or 'virus'
+        organism_type: 'g+' or 'g-' for the bacterial model, or one
+            of the keys of NON_BACTERIAL above -- 'parasite', 'fungus'.
         sudo_password: Optional sudo password for elevated permissions
-        progress_callback: Function(percent, message) to update UI
+        progress_callback: the job manager's, called as
+            (phase, completed, total, parts). Not (percent,
+            message): see the note at the call site.
         threads: Number of CPU threads to use (sets OMP_NUM_THREADS etc)
         stop_file: If this appears, the job and everything it started are
             signalled and the call returns False.
@@ -70,36 +102,84 @@ def run(fasta_path, output_dir, organism_type="g+", sudo_password=None, progress
     # Vaxign-ML runs out of a bind-mounted host directory. When that directory
     # is absent, Docker silently creates it empty instead of failing, so the
     # container starts in an empty working directory and the only symptom is
-    # "python3.6: can't open file 'virus_predict.py'" -- which looks like a
-    # container problem and is really a missing install. Check it here, where
-    # the message can say what actually went wrong.
-    entry = "virus_predict.py" if organism_type == "virus" else config.VAXIGN_SCRIPT
-    entry_path = config.VAXIGN_DIR / entry if organism_type == "virus" else Path(str(entry))
-    if not config.VAXIGN_DIR.is_dir() or not entry_path.is_file():
-        log(f"\u274c Vaxign-ML is not installed: {entry_path} not found.", log_file)
+    # a "can't open file" line -- which looks like a container problem and is
+    # really a missing install. Check it here, where the message can say what
+    # actually went wrong.
+    if not config.VAXIGN_DIR.is_dir():
+        log(f"\u274c Vaxign-ML is not installed: {config.VAXIGN_DIR} not found.", log_file)
         log("   The tools stage fetches it from github.com/VIOLINet/Vaxign-ML-docker.", log_file)
         log("   Re-run it and watch for a 'Vaxign-ML -- download failed' line:", log_file)
         log("     ./install.sh --only tools", log_file)
         return False
 
+    # Anything that is neither bacterial nor in the table above would
+    # otherwise fall through to the wrapper script and be handed to it as
+    # though it were a Gram flag, which it would pass to the bacterial
+    # model without complaint. The API refuses an organism outside the
+    # step's option list before it ever gets here, so this guard is for
+    # the worker's other callers and for a future option added in one
+    # place and not the other.
+    if organism_type not in BACTERIAL and organism_type not in NON_BACTERIAL:
+        log(f"\u274c Unknown organism type {organism_type!r}.", log_file)
+        offered = ", ".join(BACTERIAL + tuple(NON_BACTERIAL))
+        log(f"   Vaxign-ML is run here for: {offered}.", log_file)
+        return False
+
     cmd = []
-    if organism_type == "virus":
+    if organism_type in NON_BACTERIAL:
+        # This branch used to run a `virus_predict.py` out of the install
+        # directory. That file is not in the image, and it is not anywhere
+        # in the upstream repository's history either. VaxignML.py's own
+        # -t virus does the job, and writes {stem}.result.tsv, which is
+        # the name the result handling below already expects.
+        model_dir = config.VAXIGN_MODEL_DIR / NON_BACTERIAL[organism_type]
+        if not (model_dir / "VaxignML.sav").is_file():
+            log(f"\u274c No {organism_type} model at {model_dir}.", log_file)
+            log("   Unlike the bacterial model, this one is not in the", log_file)
+            log("   image: it is trained locally. Rebuild it with", log_file)
+            log(f"     {config.VAXIGN_DIR}/eukaryote-training/retrain.sh", log_file)
+            log("   then copy the three files into the directory above.", log_file)
+            return False
+
         if sudo_password:
             cmd.extend(["sudo", "-S"])
         cmd.extend([
             "docker", "run", "--rm",
             "-e", "PYTHONIOENCODING=utf-8",
-            "-v", f"{config.VAXIGN_DIR}:{config.VAXIGN_DIR}",
-            "-v", f"{fasta_path.parent}:{fasta_path.parent}",
-            "-v", f"{output_dir}:{output_dir}",
-            "-w", str(config.VAXIGN_DIR),
-            "e4ong1031/vaxign-ml:latest",
-            "python3.6",
-            "virus_predict.py",
-            str(fasta_path),
-            str(output_dir),
-            str(config.VAXIGN_DIR / "model")
+            # The threads slider was read into a log line and then dropped
+            # on the floor: nothing was ever set from it. Docker does not
+            # pass the host environment through, so it has to be given to
+            # the container explicitly to have any effect at all.
+            "-e", f"OMP_NUM_THREADS={threads}",
+            "-e", f"MKL_NUM_THREADS={threads}",
+            "-e", f"OPENBLAS_NUM_THREADS={threads}",
         ])
+        # Three paths have to be visible inside the container, and two of
+        # them are usually the same folder: the worker sanitises the input
+        # into the output directory before running. Docker tolerates the
+        # repeat, but a command that mounts one path twice reads like a
+        # mistake in a log somebody is debugging from.
+        for host in dict.fromkeys(
+                [config.VAXIGN_DIR, fasta_path.parent, output_dir]):
+            cmd.extend(["-v", f"{host}:{host}"])
+        cmd.extend([
+            # /app is where the image keeps VaxignML.py and the stock
+            # models it insists on finding. Running the image's copy rather
+            # than the one in the install directory keeps the two from
+            # drifting apart.
+            "-w", "/app",
+            config.VAXIGN_IMAGE,
+            "python3.6", "/app/VaxignML.py",
+            "-i", str(fasta_path),
+            "-o", str(output_dir),
+            "-t", "virus",
+        ])
+        # -s only reads the unsuffixed Scaler.sav/VaxignML.sav/
+        # VaxignML.scores when it points somewhere other than the image's
+        # own model directory, which is exactly what this is. Pointing it
+        # at /app/model instead would load the stock virus model -- see
+        # the note on NON_BACTERIAL for why that is not on offer.
+        cmd.extend(["-s", str(model_dir)])
     else:
         if sudo_password:
             cmd.extend(["sudo", "-S"])
@@ -108,7 +188,7 @@ def run(fasta_path, output_dir, organism_type="g+", sudo_password=None, progress
         cmd.append(str(fasta_path))
         cmd.append(str(output_dir))
         cmd.append(organism_type)
-    
+
     # Steps for progress bar estimation
     steps = [
         "moving files", "standardization", "filteration", "annotation", 
@@ -172,9 +252,17 @@ def run(fasta_path, output_dir, organism_type="g+", sudo_password=None, progress
                 if not matched:
                     current_step_idx += 1
                 
-                pct = min(current_step_idx / (total_steps + 1), 0.95)
+                # The job manager's protocol is
+                # (phase, completed, total, parts) -- not Streamlit's
+                # (percent, message), which is what this called for its
+                # first year and which put a float where the phase goes.
+                # That float reached the status-file writer and came back
+                # as "data must be str, not float": the tool had finished
+                # and written its predictions, and the step was marked
+                # failed on the way out.
                 if progress_callback:
-                    progress_callback(pct, f"Vaxign-ML: {msg}")
+                    progress_callback(msg, min(current_step_idx, total_steps),
+                                      total_steps, 1)
 
         # The read loop above ends when the child closes its output, which
         # can be well before it exits; the stop file is honoured here too so
@@ -197,11 +285,26 @@ def run(fasta_path, output_dir, organism_type="g+", sudo_password=None, progress
                 tsvs = list(output_dir.glob("*.tsv"))
                 if len(tsvs) == 1:
                     shutil.move(str(tsvs[0]), str(expected_result))
-                    
+
+            # A zero exit is not evidence that anything was predicted.
+            # VaxignML.py wraps its whole main() in a bare `except:` that
+            # prints the exception and returns normally, so a bad argument,
+            # a missing model or a crash mid-run all come back as success
+            # with no output. Without this check the step went green and
+            # the failure surfaced several steps later, as a missing file
+            # with nothing to say about why.
+            if not expected_result.exists():
+                log(f"❌ Vaxign-ML exited 0 but wrote no {expected_result.name}.",
+                    log_file)
+                log("   The tool reports success for an error it swallowed;", log_file)
+                log("   the stream above is the only account of what failed.", log_file)
+                return False
+
             end_time = time.time()
             elapsed = end_time - start_time
             log(f"✅ Vaxign-ML finished. Output in {output_dir}. Elapsed: {elapsed:.2f}s", log_file)
-            if progress_callback: progress_callback(1.0, "Vaxign-ML Completed")
+            if progress_callback:
+                progress_callback("writing results", total_steps, total_steps, 1)
             return True
         else:
             end_time = time.time()
