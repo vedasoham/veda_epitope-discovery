@@ -34,15 +34,52 @@ _TABLES = {
 }
 
 
+def _every(mhc_class):
+    """The whole offered list, in its own order."""
+    return (config.NETMHCPAN_ALLELES if mhc_class == "mhc1"
+            else config.NETMHCIIPAN_ALLELES)
+
+
+def _table(mhc_class):
+    """Which allele belongs to which species.
+
+    Read straight out of `config`, which derives it by name prefix --
+    `HLA-` human, `Mamu-` monkey, `Patr-` chimpanzee, `BoLA-` bovine,
+    `SLA-` pig, `H-2-` mouse, `DLA-` dog, `Eqca-` horse, `Gogo-` gorilla.
+    Nothing re-derives it here or in the client: the whole run is decided
+    by which alleles were ticked, so there is exactly one definition of
+    which ones belong to a species and it is that dictionary.
+    """
+    return (config.NETMHCPAN_SPECIES_ALLELES if mhc_class == "mhc1"
+            else config.NETMHCIIPAN_SPECIES_ALLELES)
+
+
 def offered(mhc_class, species=None):
-    """The alleles VEDA offers, optionally for one species."""
+    """The alleles VEDA offers, optionally narrowed to some species.
+
+    `species` is one name or several, and several means the union -- the
+    picker is tick boxes, so asking for mouse *and* bovine is the ordinary
+    case rather than a special one.
+
+    The answer keeps the offered list's own order, not the order the names
+    arrived in: ticking Mouse before Human must not shuffle the list
+    somebody is reading down.
+
+    A name the table does not have contributes nothing instead of raising.
+    The names come from this same endpoint, so an unknown one means a
+    client holding a stale catalogue, and "no alleles for that" is more
+    use to them than a 500.
+    """
     _check(mhc_class)
-    table = (config.NETMHCPAN_SPECIES_ALLELES if mhc_class == "mhc1"
-             else config.NETMHCIIPAN_SPECIES_ALLELES)
-    if species:
-        return list(table.get(species, ()))
-    return list(config.NETMHCPAN_ALLELES if mhc_class == "mhc1"
-                else config.NETMHCIIPAN_ALLELES)
+    every = list(_every(mhc_class))
+    if not species:
+        return every
+    names = [species] if isinstance(species, str) else list(species)
+    table = _table(mhc_class)
+    wanted = set()
+    for name in names:
+        wanted.update(table.get(name, ()))
+    return [a for a in every if a in wanted]
 
 
 def species_counts(mhc_class):
@@ -52,9 +89,7 @@ def species_counts(mhc_class):
     user looking for a mouse allele among 3,586 needs to know there are six.
     """
     _check(mhc_class)
-    table = (config.NETMHCPAN_SPECIES_ALLELES if mhc_class == "mhc1"
-             else config.NETMHCIIPAN_SPECIES_ALLELES)
-    counts = [(name, len(members)) for name, members in table.items()]
+    counts = [(name, len(members)) for name, members in _table(mhc_class).items()]
     return sorted(counts, key=lambda pair: (-pair[1], pair[0]))
 
 
@@ -91,12 +126,30 @@ def gap_note(mhc_class):
     mine = config.NETMHCIIPAN_ALLELES
     if any("DQ" in a or "DP" in a for a in mine):
         return None
-    if total is None:
-        return ("Only DR alleles are offered, so this run cannot find a DQ "
-                "or DP binder.")
-    return (f"Only DR alleles are offered: {len(mine):,} of the "
-            f"{total:,} NetMHCIIpan knows. A DQ or DP binder cannot be "
-            "found by this run, however the peptides score.")
+    # "Only DR alleles are offered" was not true: eight mouse H-2-IA and
+    # H-2-IE alleles are in the list, and I-A is the mouse's DQ rather
+    # than its DR. The sentence is worth getting right -- somebody
+    # reading it while four H-2-IA alleles sit ticked above learns to
+    # distrust the panel. Say what is actually missing, which is the
+    # thing a run can be planned around.
+    table = _table("mhc2")
+    non_dr = {name for name, members in table.items()
+              if any("DR" not in a for a in members)}
+    extra = (" plus " + _join(sorted(non_dr)) + " H-2" if non_dr else "")
+    counted = (f"{len(mine):,} of the {total:,} NetMHCIIpan knows"
+               if total is not None else f"{len(mine):,}")
+    return (f"No DQ or DP allele is offered: the list is DR{extra}, "
+            f"{counted}. A DQ or DP binder cannot be found by this run, "
+            "however the peptides score.")
+
+
+def _join(names):
+    """"a", "a and b", "a, b and c" -- lower-cased, because the sentence
+    they land in is prose rather than a list of labels."""
+    names = [n.lower() for n in names]
+    if len(names) < 2:
+        return "".join(names)
+    return ", ".join(names[:-1]) + " and " + names[-1]
 
 
 def search(mhc_class, query=None, species=None, limit=None):
@@ -110,6 +163,16 @@ def search(mhc_class, query=None, species=None, limit=None):
     if query:
         needle = query.strip().lower()
         found = [a for a in found if needle in a.lower()]
+    # `config` lists five of the class II DRB1s twice, so Human is 907
+    # entries and 902 alleles. Two rows for one allele is a picker that
+    # looks broken, and a `matched` of 907 makes the picker's own "Select
+    # all 907" hand back 902 -- a promise its answer does not keep.
+    #
+    # `offered` deliberately still counts the raw list. 1,280 is what this
+    # build lists, and the gap note's arithmetic against the 11,069 the
+    # tool knows is about that list rather than about distinct names;
+    # changing it would quietly restate a number Part II 24.2 asks for.
+    found = list(dict.fromkeys(found))
     return found[:limit] if limit else found
 
 
