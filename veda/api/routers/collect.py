@@ -139,9 +139,19 @@ async def collect(project: ProjectDep):
         sheets, skipped = tool_results.write_workbook(
             directory, collected / WORKBOOK_NAME)
         archive = collected / ZIP_NAME
-        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as bundle:
-            for _tool, path, _rows in written:
-                bundle.write(path, path.name)
+        if written:
+            with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as bundle:
+                for _tool, path, _rows in written:
+                    bundle.write(path, path.name)
+        else:
+            # Nothing to put in it. Built unconditionally, this left a
+            # 22-byte archive holding nothing -- and `_on_disk` reads the
+            # folder rather than this response, so the page then offered
+            # it for download while the response said there was none.
+            # Deleting rather than skipping, because a previous collect's
+            # archive no longer describes a project whose results have
+            # since been removed.
+            archive.unlink(missing_ok=True)
         return written, sheets, skipped, archive
 
     try:

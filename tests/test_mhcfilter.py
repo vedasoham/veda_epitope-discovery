@@ -293,3 +293,133 @@ def test_a_recorded_upload_cannot_name_a_file_outside_the_project(project):
         {"uploaded_filename": "../../../etc/passwd.xlsx"}))
     workbook, _ = mhcfilter._workbook(project)
     assert workbook is None or project in workbook.parents
+
+
+def test_a_fasta_project_still_traces_each_peptide_to_its_protein(tmp_path):
+    """The summary's provenance columns were blank for every FASTA project.
+
+    `peptide.fasta` is a byte copy of the uploaded proteome in FASTA mode,
+    so its records are whole proteins and no line ever equals one of
+    NetMHC's peptides. The index came back empty and
+    `mhc_filtered_summary.csv` published `UniProt_ID`, `Entry_Name`,
+    `Gene`, `Protein_Description`, `FASTA_Header` blank and
+    `N_Source_Proteins: 0` on every row -- for peptides cut out of proteins
+    sitting in the same file.
+    """
+    d = tmp_path / "proj"
+    for tool, records in (("netmhcpan", CLASS_I), ("netmhciipan", CLASS_II)):
+        (d / tool).mkdir(parents=True)
+        (d / tool / "netmhc_results.json").write_text(json.dumps(records))
+    proteome = "".join(f">{h}\n{s}\n" for h, s in PROTEINS.items())
+    (d / "master_proteins.fasta").write_text(proteome)
+    (d / "peptide.fasta").write_text(proteome)   # FASTA mode: a byte copy
+
+    mhcfilter.build(d, ["NetMHCpan"], ALL_LEVELS)
+    page = mhcfilter.summary_page(d, limit=10)
+    rows = {r["Peptide"]: r for r in page["rows"]}
+
+    assert rows["AAAAAAAAA"]["UniProt_ID"] == "P1"
+    assert rows["AAAAAAAAA"]["Entry_Name"] == "ONE_TEST"
+    assert rows["AAAAAAAAA"]["Protein_Description"] == "First test protein"
+    assert rows["AAAAAAAAA"]["N_Source_Proteins"] == 1
+    assert rows["DDDDDDDDD"]["UniProt_ID"] == "P2"
+
+
+def test_a_peptide_in_no_protein_is_left_blank_rather_than_guessed(tmp_path):
+    """The scan reports what it finds. A peptide that is in none of the
+    proteins gets no origin, not the nearest one."""
+    d = tmp_path / "proj"
+    (d / "netmhcpan").mkdir(parents=True)
+    (d / "netmhcpan" / "netmhc_results.json").write_text(json.dumps(
+        hits(("P9", "WWWWWWWWW", "HLA-A01:01", 12.5, 0.10, "SB"))))
+    proteome = "".join(f">{h}\n{s}\n" for h, s in PROTEINS.items())
+    (d / "master_proteins.fasta").write_text(proteome)
+    (d / "peptide.fasta").write_text(proteome)
+
+    mhcfilter.build(d, ["NetMHCpan"], ["SB"])
+    row = mhcfilter.summary_page(d, limit=10)["rows"][0]
+    assert row["Peptide"] == "WWWWWWWWW"
+    # Empty, which the CSV round-trip hands back as a missing value. The
+    # API serialises that as null; what matters here is that it is not an
+    # accession.
+    assert not isinstance(row["UniProt_ID"], str) or row["UniProt_ID"] == ""
+    assert row["N_Source_Proteins"] == 0
+
+
+def test_a_peptide_shared_by_two_proteins_names_both(tmp_path):
+    """Every provenance field is a list for a reason."""
+    d = tmp_path / "proj"
+    (d / "netmhcpan").mkdir(parents=True)
+    (d / "netmhcpan" / "netmhc_results.json").write_text(json.dumps(
+        hits(("P1", "AAAAAAAAA", "HLA-A01:01", 12.5, 0.10, "SB"))))
+    shared = {
+        "sp|P1|ONE_TEST First test protein": "MKAAAAAAAAAGG",
+        "sp|P3|THREE_TEST Third test protein": "QQAAAAAAAAAQQ",
+    }
+    proteome = "".join(f">{h}\n{s}\n" for h, s in shared.items())
+    (d / "master_proteins.fasta").write_text(proteome)
+    (d / "peptide.fasta").write_text(proteome)
+
+    mhcfilter.build(d, ["NetMHCpan"], ["SB"])
+    row = mhcfilter.summary_page(d, limit=10)["rows"][0]
+    assert row["N_Source_Proteins"] == 2
+    assert set(row["UniProt_ID"].split("; ")) == {"P1", "P3"}
+
+
+def test_a_wrapped_fasta_does_not_hide_a_peptide_across_the_line_break(
+        tmp_path):
+    """A protein FASTA wraps at 60 or 80 columns. Scanning line by line
+    misses every peptide that straddles a wrap, which is most of them."""
+    d = tmp_path / "proj"
+    (d / "netmhcpan").mkdir(parents=True)
+    (d / "netmhcpan" / "netmhc_results.json").write_text(json.dumps(
+        hits(("P4", "GGGGGAAAA", "HLA-A01:01", 12.5, 0.10, "SB"))))
+    wrapped = ">sp|P4|FOUR_TEST Fourth test protein\nMKQQQGGGGG\nAAAAQQQ\n"
+    (d / "master_proteins.fasta").write_text(wrapped)
+    (d / "peptide.fasta").write_text(wrapped)
+
+    mhcfilter.build(d, ["NetMHCpan"], ["SB"])
+    row = mhcfilter.summary_page(d, limit=10)["rows"][0]
+    assert row["UniProt_ID"] == "P4", "the peptide straddles the wrap"
+
+
+def test_a_uniprot_header_gives_up_its_gene_and_a_clean_description(tmp_path):
+    """`sp|P0A910|OMPA_ECOLI Outer membrane protein A OS=... GN=ompA ...`
+
+    The whole tail went into Protein_Description, metadata tags and all,
+    and Gene stayed blank -- for a header that names the gene. The tags are
+    UniProt's documented suffixes, and the description is what comes before
+    the first one.
+    """
+    d = tmp_path / "proj"
+    (d / "netmhcpan").mkdir(parents=True)
+    (d / "netmhcpan" / "netmhc_results.json").write_text(json.dumps(
+        hits(("P5", "AAAAAAAAA", "HLA-A01:01", 12.5, 0.10, "SB"))))
+    header = (">sp|P5|OMPA_TEST Outer membrane protein A "
+              "OS=Synthetica tester OX=999999 GN=ompA PE=1 SV=1")
+    proteome = f"{header}\nMKAAAAAAAAAGG\n"
+    (d / "master_proteins.fasta").write_text(proteome)
+    (d / "peptide.fasta").write_text(proteome)
+
+    mhcfilter.build(d, ["NetMHCpan"], ["SB"])
+    row = mhcfilter.summary_page(d, limit=10)["rows"][0]
+    assert row["Gene"] == "ompA"
+    assert row["Protein_Description"] == "Outer membrane protein A"
+    # The untouched header is still there, for anyone who wants the rest.
+    assert row["FASTA_Header"] == header[1:]
+
+
+def test_a_header_with_no_uniprot_tags_keeps_its_whole_description(tmp_path):
+    """A plain FASTA header is not a UniProt one. Nothing to strip."""
+    d = tmp_path / "proj"
+    (d / "netmhcpan").mkdir(parents=True)
+    (d / "netmhcpan" / "netmhc_results.json").write_text(json.dumps(
+        hits(("P6", "AAAAAAAAA", "HLA-A01:01", 12.5, 0.10, "SB"))))
+    proteome = ">sp|P6|SIX_TEST a protein we made up\nMKAAAAAAAAAGG\n"
+    (d / "master_proteins.fasta").write_text(proteome)
+    (d / "peptide.fasta").write_text(proteome)
+
+    mhcfilter.build(d, ["NetMHCpan"], ["SB"])
+    row = mhcfilter.summary_page(d, limit=10)["rows"][0]
+    assert row["Protein_Description"] == "a protein we made up"
+    assert not isinstance(row["Gene"], str) or row["Gene"] == ""

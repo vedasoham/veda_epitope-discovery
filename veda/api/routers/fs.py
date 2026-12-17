@@ -92,11 +92,17 @@ def quick_locations():
         out.append({"label": "VEDA projects", "path": str(mine),
                     "kind": "folder"})
         seen.add(str(mine))
+    # Scanned once and handed to every lookup below. `remote_mount_for`
+    # will read the mount table itself if it is not given one, and it was
+    # being called once per shortcut -- twelve scans a request here, each
+    # of them listing the GVFS directory, which on a live SFTP share is a
+    # network round trip.
+    mounts = projects.remote_mounts()
     for label, path in projects.quick_locations():
         if str(path) in seen:
             continue
         seen.add(str(path))
-        remote = projects.remote_mount_for(path)
+        remote = projects.remote_mount_for(path, mounts=mounts)
         out.append({"label": label, "path": str(path),
                     "kind": "remote" if remote else "folder"})
     return out

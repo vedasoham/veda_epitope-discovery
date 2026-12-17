@@ -601,3 +601,98 @@ def test_the_detail_never_reaches_the_status_file(paths, workdir):
     parsed = runstatus.parse(line)
     assert parsed["phase"] == runstatus.RUNNING
     assert parsed["done"] == 3 and parsed["total"] == 10
+
+
+# --- DeepTMHMM's progress, read back out of its own log ----------------------
+
+from veda import pipeline
+
+
+def test_the_newest_count_is_the_one_reported(tmp_path):
+    """DeepTMHMM rewrites one line with a carriage return, so the log
+    holds every version of it. The last is the current one."""
+    log = tmp_path / "deeptmhmm.log"
+    log.write_text(
+        "Step 3/4 | Predicting topologies for sequences in batches of 1...\n"
+        "Topology prediction:   0% 0/25 [00:00<?, ?seq/s]"
+        "\rTopology prediction:   4% 1/25 [01:50<44:02, 110.12s/seq]"
+        "\rTopology prediction:   8% 2/25 [03:46<43:42, 114.01s/seq]")
+    assert pipeline._deeptmhmm_progress(log) == (
+        "predicting topologies", 2, 25)
+
+
+def test_the_phase_is_reported_before_the_count_exists(tmp_path):
+    """The first minutes are set-up, with no per-sequence line yet. A
+    phase is still better than the word "running" on its own."""
+    log = tmp_path / "deeptmhmm.log"
+    log.write_text("Step 1/4 | Loading model...\n"
+                   "Step 2/4 | Reading the FASTA...\n")
+    assert pipeline._deeptmhmm_progress(log) == ("Reading the FASTA", None, None)
+
+
+def test_a_log_with_nothing_to_report_reports_nothing(tmp_path):
+    log = tmp_path / "deeptmhmm.log"
+    log.write_text("Executing: /some/python -u worker.py\n")
+    assert pipeline._deeptmhmm_progress(log) is None
+
+
+def test_a_log_that_is_not_there_is_not_a_crash(tmp_path):
+    """Progress is a courtesy. It must never be the thing that fails a
+    run that is otherwise going fine."""
+    assert pipeline._deeptmhmm_progress(tmp_path / "never.log") is None
+
+
+def test_only_the_tail_is_read(tmp_path):
+    """A local run's log is large. Reading all of it every two seconds,
+    for an hour, to find one line is not a courtesy."""
+    log = tmp_path / "deeptmhmm.log"
+    log.write_text("x" * 2_000_000
+                   + "\rTopology prediction:  40% 10/25 [18:00<27:00, 110s/seq]")
+    assert pipeline._deeptmhmm_progress(log, tail_bytes=256) == (
+        "predicting topologies", 10, 25)
+
+
+def test_a_runner_calling_the_old_progress_protocol_is_named(tmp_path):
+    """Streamlit's callback was (percent, message); this one is
+    (phase, completed, total, parts, detail).
+
+    Swapped, a float lands where the phase goes and reaches the status
+    file, which surfaced as `data must be str, not float` -- a message
+    naming neither the step nor the protocol, raised from a run whose tool
+    had already succeeded. Refused here instead, with the step's name in
+    it, so the next one takes minutes to find rather than an afternoon.
+    """
+    from veda.services import jobs
+
+    class Handle:
+        step_key = "vaxign_ml"
+        status = "running"
+        progress = None
+
+    manager = jobs.JobManager.__new__(jobs.JobManager)
+    with pytest.raises(TypeError) as caught:
+        manager._progress(Handle(), 0.33, "Vaxign-ML: moving files")
+
+    assert "vaxign_ml" in str(caught.value)
+    assert "percent" in str(caught.value)
+
+
+def test_a_phase_that_is_a_string_still_goes_through(tmp_path):
+    from veda.services import jobs
+
+    class Handle:
+        step_key = "deeptmhmm"
+        status = "running"
+        progress = None
+        stop_file = tmp_path / "STOP"
+        status_path = tmp_path / "status.txt"
+        job_id = "abc123"
+        subscribers = ()
+
+    manager = jobs.JobManager.__new__(jobs.JobManager)
+    manager._publish = lambda *a, **k: None
+    handle = Handle()
+    manager._progress(handle, "predicting topologies", 3, 25, 1)
+    assert handle.progress["phase"] == "predicting topologies"
+    assert handle.progress["completed"] == 3
+    assert handle.progress["pct"] == 12.0

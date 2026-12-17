@@ -251,8 +251,57 @@ async def test_steps_come_back_in_sidebar_order(client, project_dir):
     labels = [s["label"] for s in r.json()]
     assert labels[0].startswith("1.")
     assert len(labels) == 14
-    assert all(s["status"] in ("done", "active", "pending", "view")
+    assert all(s["status"] in ("done", "running", "active", "pending",
+                              "view")
                for s in r.json())
+
+
+async def test_a_running_step_is_not_reported_as_next_to_run(
+        client, app, project_dir):
+    """The sidebar said "next to run" about a step that was running.
+
+    `statuses_for` reads the folder, and a DeepTMHMM run holds the machine
+    for the better part of an hour while leaving the folder looking
+    exactly like a step nobody has started. Away from that step's own
+    page, there was nothing anywhere saying a run was going.
+    """
+    import types
+
+    created = await make_project(client, project_dir)
+    manager = app.state.jobs
+    handle = types.SimpleNamespace(project_id=created["id"],
+                                   step_key="deeptmhmm")
+    manager._jobs[(created["id"], "deeptmhmm")] = handle
+    try:
+        body = (await client.get(
+            f"/api/projects/{created['id']}/steps")).json()
+    finally:
+        manager._jobs.pop((created["id"], "deeptmhmm"), None)
+
+    by_label = {s["label"]: s["status"] for s in body}
+    assert by_label["6. DeepTMHMM"] == "running"
+    # And nothing else moved: the disk reading still answers for the rest.
+    assert by_label["1. Upload & Filter"] == "active"
+
+
+async def test_another_project_s_run_does_not_light_up_this_one(
+        client, app, project_dir):
+    """`active_jobs` is asked for this project. A sidebar that showed any
+    machine-wide run would be wrong in every other tab."""
+    import types
+
+    created = await make_project(client, project_dir)
+    manager = app.state.jobs
+    manager._jobs[("somewhere-else", "deeptmhmm")] = types.SimpleNamespace(
+        project_id="somewhere-else", step_key="deeptmhmm")
+    try:
+        body = (await client.get(
+            f"/api/projects/{created['id']}/steps")).json()
+    finally:
+        manager._jobs.pop(("somewhere-else", "deeptmhmm"), None)
+
+    by_label = {s["label"]: s["status"] for s in body}
+    assert by_label["6. DeepTMHMM"] != "running"
 
 
 async def test_a_second_session_is_told_the_project_is_held(

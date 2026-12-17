@@ -28,6 +28,7 @@ from fastapi import APIRouter, HTTPException, Query, status
 
 from veda import config
 from veda import projects as registry_mod
+from veda import steps as step_registry
 from veda.api import schemas
 from veda.api.deps import JobsDep, ProjectDep, RegistryDep, SessionDep
 
@@ -300,14 +301,27 @@ def delete_project(project_id: str, registry: RegistryDep, jobs: JobsDep,
 # --- steps and locks ----------------------------------------------------------
 
 @router.get("/{project_id}/steps", response_model=list[schemas.StepState])
-def project_steps(project: ProjectDep):
-    """Every step and where it stands, in sidebar order."""
+def project_steps(project: ProjectDep, jobs: JobsDep):
+    """Every step and where it stands, in sidebar order.
+
+    `statuses_for` reads the folder and nothing else, which is right: it
+    answers "what output is on disk". It cannot answer "what is happening
+    now", and the sidebar needs both -- a DeepTMHMM run takes the better
+    part of an hour, during which the folder holds no output and the
+    sidebar said "next to run" about the step that was running. So the
+    live jobs are laid over the disk reading here, where both are to hand,
+    rather than inside a function whose whole contract is the filesystem.
+    """
     directory = Path(project.get("directory", ""))
     if registry_mod.moved_away(project):
         return [{"label": label, "status": "pending"}
                 for label in registry_mod.STEP_LABELS]
     statuses = registry_mod.statuses_for(directory)
-    return [{"label": label, "status": statuses.get(label, "pending")}
+    running = {job.step_key for job in jobs.active_jobs(project["id"])}
+    live = {step.label for step in step_registry.ALL if step.key in running}
+    return [{"label": label,
+             "status": "running" if label in live
+                       else statuses.get(label, "pending")}
             for label in registry_mod.STEP_LABELS]
 
 

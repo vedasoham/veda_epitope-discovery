@@ -367,13 +367,69 @@ async def test_the_folder_browser_offers_the_projects_folder(client, data_root):
     able to find where the rest went.
     """
     before = (await client.get("/api/fs/quick-locations")).json()
-    assert not any(q["label"] == "VEDA projects" for q in before)
+    # Both assertions carry the list they read. The rest of this endpoint's
+    # answer is the machine's own mount table, which changes under a test
+    # run -- a share mounted or dropped between two requests is a normal
+    # Tuesday on the machine this is developed on. This one failed once,
+    # unreproducibly, and a bare `assert not any(...)` said nothing at all
+    # about which of the two branches had gone wrong or what was in the
+    # list at the time. If it ever happens again, the log will say.
+    assert not any(q["label"] == "VEDA projects" for q in before), before
 
     await create(client)
     after = (await client.get("/api/fs/quick-locations")).json()
     assert after[0] == {"label": "VEDA projects",
                         "path": str(data_root / "projects"),
-                        "kind": "folder"}
+                        "kind": "folder"}, after
+
+
+async def test_the_shortcut_list_reads_the_mount_table_once(client,
+                                                            monkeypatch):
+    """Not once per shortcut.
+
+    `remote_mount_for` reads the mount table when it is not given one, and
+    it was called for every entry in the list: twelve scans for one
+    request on the development machine. Each scan lists the GVFS
+    directory, which for a live SFTP share is a network round trip -- 219
+    ms cold for the twelve against 0.1 ms for one warm -- and for a share
+    that is mounted but not answering it is twelve FUSE timeouts in a row
+    instead of one.
+    """
+    from veda import projects as projects_mod
+
+    real = projects_mod.remote_mounts
+    scans = []
+
+    def counted():
+        scans.append(1)
+        return real()
+
+    monkeypatch.setattr(projects_mod, "remote_mounts", counted)
+    r = await client.get("/api/fs/quick-locations")
+    assert r.status_code == 200, r.text
+    # One for `quick_locations`'s own listing, one for the endpoint's
+    # lookups. Not one per entry.
+    assert len(scans) <= 2, f"{len(scans)} scans for {len(r.json())} entries"
+
+
+async def test_a_mounted_share_is_still_marked_remote(client, monkeypatch,
+                                                      tmp_path):
+    """The point of the scan, kept while the number of scans comes down.
+
+    A shortcut on another machine is drawn differently, and warned about
+    before a run is pointed at it: the pipeline is thousands of small
+    writes, and over a dropped link that is fatal to the run.
+    """
+    from veda import projects as projects_mod
+
+    share = tmp_path / "share"
+    (share / "data").mkdir(parents=True)
+    monkeypatch.setattr(projects_mod, "remote_mounts",
+                        lambda: [("SFTP elsewhere", share)])
+    monkeypatch.setattr(projects_mod, "quick_locations",
+                        lambda extra=(): [("data", share / "data")])
+    body = (await client.get("/api/fs/quick-locations")).json()
+    assert [(q["label"], q["kind"]) for q in body] == [("data", "remote")]
 
 
 async def test_a_project_folder_is_recognised_when_browsed_to(client,

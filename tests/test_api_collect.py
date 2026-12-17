@@ -239,3 +239,113 @@ async def test_a_name_cannot_reach_outside_the_results_folder(
     assert r.status_code == 404
     assert b"project_data" not in r.content
     assert b"root:" not in r.content
+
+
+async def test_the_deeptmhmm_result_is_found_where_its_worker_writes_it(
+        client, project_dir):
+    """`<project>/deeptmhmm/deeptmhmm/result.json`, one level deeper.
+
+    `pipeline.run_deeptmhmm` derives its own output directory inside the
+    step folder, which the step page has always known -- its Result JSON
+    row points at the right file. The collector's patterns were relative
+    to the project and stopped one level short, so a DeepTMHMM run that
+    took thirty-eight minutes and finished was reported as "not run" on
+    the Results page and left out of the workbook and the zip.
+    """
+    created = await make_project(client, project_dir)
+    out = project_dir / "deeptmhmm" / "deeptmhmm"
+    out.mkdir(parents=True)
+    (out / "result.json").write_text(json.dumps({
+        "summary": {"protein_types": {"TM": 1, "GLOB": 1}},
+        "proteins": [
+            {"class": "SYN0001", "sequence": "MKA", "topology": "III"},
+            {"class": "SYN0002", "sequence": "MKB", "topology": "OOO"},
+        ],
+    }))
+
+    body = (await client.get(f"/api/projects/{created['id']}/results")).json()
+    row = next(r for r in body["rows"] if r["tool"] == "DeepTMHMM")
+    assert row["rows"] == 2
+    assert row["source"].endswith("deeptmhmm/deeptmhmm/result.json")
+
+
+async def test_the_deeptmhmm_table_opens_with_the_protein_s_name(
+        client, project_dir):
+    """Not with a 350-character topology string in column two.
+
+    The columns came out in whatever order the worker's dict was built in:
+    class, topology, id, length, num_tmrs. Opening the CSV showed a wall
+    of I's before it showed which protein they belonged to.
+    """
+    created = await make_project(client, project_dir)
+    out = project_dir / "deeptmhmm" / "deeptmhmm"
+    out.mkdir(parents=True)
+    (out / "result.json").write_text(json.dumps({"proteins": [
+        {"class": "GLOB", "sequence": "MKA", "topology": "III",
+         "id": "sp|SYN0001|OMPA_SYNTH", "length": 3, "num_tmrs": 0},
+    ]}))
+
+    r = await client.post(f"/api/projects/{created['id']}/results/collect",
+                          json={})
+    assert r.status_code == 200, r.text
+    text = (project_dir / "results" / "06_deeptmhmm.csv").read_text()
+    header = text.splitlines()[0]
+    assert header == "id,class,length,num_tmrs,topology"
+    # And the sequence is still left out: it makes the table unreadable
+    # and predicted_topologies.3line has it.
+    assert "sequence" not in header
+
+
+# --- an archive that matches what is in it ------------------------------------
+# Collecting always built the zip, even with nothing to put in it. The
+# collect response knew better and returned `archive: None`, but the file
+# was on disk by then, so the results page -- which reads the folder, not
+# the response -- offered a "Zip of CSVs" download of a 22-byte archive
+# holding nothing. The two endpoints contradicted each other about the
+# same project.
+
+async def test_an_empty_collect_leaves_no_archive_to_offer(client,
+                                                           project_dir):
+    created = await make_project(client, project_dir)
+    r = await client.post(f"/api/projects/{created['id']}/results/collect")
+    assert r.json()["archive"] is None
+    assert not (project_dir / "results" / "veda_results.zip").exists()
+
+    body = (await client.get(
+        f"/api/projects/{created['id']}/results")).json()
+    assert body["on_disk"] is None or body["on_disk"]["archive"] is None
+
+
+async def test_a_stale_archive_does_not_outlive_the_results_it_held(
+        client, project_dir):
+    """Collect, delete the tools' output, collect again.
+
+    The second collect finds nothing, so the first collect's zip no longer
+    describes this project. Left behind it is a download of results that
+    are not there any more.
+    """
+    import shutil
+    created = await make_project(client, project_dir)
+    a_few_results(project_dir)
+    await client.post(f"/api/projects/{created['id']}/results/collect")
+    archive = project_dir / "results" / "veda_results.zip"
+    assert archive.exists()
+
+    for sub in ("algpred", "toxinpred", "deeploc2", "netmhcpan"):
+        shutil.rmtree(project_dir / sub, ignore_errors=True)
+    r = await client.post(f"/api/projects/{created['id']}/results/collect")
+    assert r.json()["files"] == []
+    assert not archive.exists()
+
+
+async def test_an_archive_that_is_offered_is_never_empty(client, project_dir):
+    """The property, stated directly against the file."""
+    created = await make_project(client, project_dir)
+    a_few_results(project_dir)
+    await client.post(f"/api/projects/{created['id']}/results/collect")
+    body = (await client.get(
+        f"/api/projects/{created['id']}/results")).json()
+    name = body["on_disk"]["archive"]
+    assert name is not None
+    with zipfile.ZipFile(project_dir / "results" / name) as bundle:
+        assert bundle.namelist()

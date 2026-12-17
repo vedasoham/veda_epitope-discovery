@@ -123,8 +123,15 @@ class ValidateResponse(BaseModel):
 # --- projects ----------------------------------------------------------------
 
 class StepState(BaseModel):
+    """One step as the sidebar draws it.
+
+    "running" is the only one of the five that does not come from the
+    folder: it is laid over the others from the job manager, because a run
+    that takes an hour leaves the folder looking exactly like a step that
+    has not started.
+    """
     label: str
-    status: Literal["done", "active", "pending", "view"]
+    status: Literal["done", "running", "active", "pending", "view"]
 
 
 ProjectStatus = Literal["ongoing", "finished", "archived"]
@@ -296,6 +303,12 @@ class StartJobRequest(BaseModel):
 
 # --- steps --------------------------------------------------------------------
 
+class ParamCondition(BaseModel):
+    """The other parameter a `shown_when` depends on, and its values."""
+    name: str
+    values: list[Any]
+
+
 class ParamSpec(BaseModel):
     """One parameter of one step: enough to draw it and to check it.
 
@@ -316,6 +329,24 @@ class ParamSpec(BaseModel):
         False,
         description="Never echoed back and never logged. The default of a "
                     "secret parameter is always null.")
+    required_reason: Optional[str] = Field(
+        None,
+        description="The sentence to disable Run with while this parameter "
+                    "is empty, or null for one that may be left alone. The "
+                    "step state is asked for without parameters -- a client "
+                    "holds them until the run -- so this is how the same "
+                    "sentence the server would refuse with can be shown "
+                    "before the request is made.")
+    shown_when: Optional[ParamCondition] = Field(
+        None,
+        description="This parameter only applies when another one holds one "
+                    "of these values; null means it always applies. A client "
+                    "should neither draw it nor send it otherwise, and the "
+                    "server pins it back to its default if it arrives "
+                    "anyway. Not decoration: IFNEpitope's scan window is "
+                    "also this step's minimum peptide length, so a value "
+                    "carried over from a mode that does not use it changes "
+                    "which peptides are scored at all.")
 
 
 class StepInfo(BaseModel):
@@ -361,6 +392,24 @@ class StepFile(BaseModel):
     modified: Optional[str] = None
 
 
+class StepTally(BaseModel):
+    """The headline count from a step's result table.
+
+    The sentence is composed on the server because the template lives
+    there, beside the column and value it counts -- `steps.py` owns what
+    "a hit" means for each tool, and a client that rebuilt the wording
+    would be a second copy of that judgement.
+    """
+
+    matching: int = Field(
+        description="Rows whose verdict column holds the value this step "
+                    "counts as a hit.")
+    total: int = Field(description="Rows in the result table.")
+    sentence: str = Field(
+        description="The step's own wording for the two numbers above, "
+                    "ready to show.")
+
+
 class StepDetail(StepInfo):
     """A step as it stands in one project."""
     project_id: str
@@ -375,11 +424,31 @@ class StepDetail(StepInfo):
                     "rather than an empty string, because an empty string "
                     "reads as a path and a client would render it as one.")
     chosen_input_exists: bool
+    last_input: Optional[str] = Field(
+        None,
+        description="The input the last recorded run of this step was "
+                    "actually given, as a relative name matching `inputs`. "
+                    "Null until the step has run. This is provenance and "
+                    "not a suggestion: `chosen_input` is what a run started "
+                    "now would be handed, which is a different question and "
+                    "a different file the moment anything but the first "
+                    "choice was picked.")
+    last_parameters: dict[str, Any] = Field(
+        {},
+        description="The parameters the last recorded run was given, keyed "
+                    "by this step's parameter names. Empty until it has "
+                    "run. Provenance, like `last_input`: a finished step "
+                    "drawn with the registry defaults describes a run that "
+                    "did not happen.")
     files: list[StepFile] = []
     length_report: Optional[dict[str, int]] = Field(
         None,
         description="What this step's length filter would drop. Null for a "
                     "step that does not filter.")
+    tally: Optional[StepTally] = Field(
+        None,
+        description="What the finished result says, in one line. Null for a "
+                    "step with no per-row verdict, or before it has run.")
     state: JobState
     defaults: dict[str, Any] = {}
 
@@ -433,6 +502,29 @@ class ProbeResponse(BaseModel):
     counts: dict[str, int] = {}
 
 
+class ColumnRule(BaseModel):
+    """One column a FragPipe export is expected to carry."""
+    name: str = Field(description="The column's name, spelled as it should "
+                                  "appear in the file.")
+    match: str = Field(description="'exact' -- the words must match, though "
+                                   "capitalisation is ignored. 'contains' -- "
+                                   "any column whose name contains this word "
+                                   "will do.")
+    note: str = Field("", description="What goes in it, for the panel.")
+
+
+class ColumnRules(BaseModel):
+    """The schema a FragPipe export has to meet, as data.
+
+    Sent so a client can show it beside the file picker rather than let the
+    user find out at Run. Derived from the constants the validator itself
+    reads, so the panel cannot describe a rule that is not enforced.
+    """
+    required: list[ColumnRule] = []
+    optional: list[ColumnRule] = []
+    notes: list[str] = []
+
+
 class Step1Options(BaseModel):
     """What step 1 offers: the files it can see and the species it knows.
 
@@ -443,6 +535,11 @@ class Step1Options(BaseModel):
     candidates: list[str] = []
     suffixes: list[str] = []
     species: list[SpeciesTag] = []
+    column_rules: ColumnRules = Field(
+        default_factory=ColumnRules,
+        description="What a FragPipe export must contain. Fixed for the "
+                    "build rather than per project, but sent here because "
+                    "this is the request a client makes to draw step 1.")
 
 
 class ResultFacet(BaseModel):
@@ -520,6 +617,17 @@ class Solution(BaseModel):
     """
     name: str
     groups: Optional[int] = None
+    kld: Optional[float] = Field(
+        None,
+        description="The sum of this solution's clusters' Kullback-Leibler "
+                    "distances, from the table the run wrote. Null when the "
+                    "run left no table. Higher is a sharper motif.")
+    best: bool = Field(
+        False,
+        description="True for the solution with the highest `kld` -- the "
+                    "one GibbsCluster itself would nominate. A label, not a "
+                    "filter: every solution is still listed, because "
+                    "comparing them is the work.")
 
 
 class SolutionList(BaseModel):
@@ -890,6 +998,12 @@ class AlleleCatalogue(BaseModel):
     alleles: list[str] = []
     total: int
     offered: int
+    #: How many the filter matched, before `limit` cut the list down, and
+    #: whether it did. Both were computed and then dropped on the way out
+    #: for want of a field here, which left a picker that could show 300 of
+    #: 2,915 alleles with nothing on screen saying so.
+    matched: int = 0
+    truncated: bool = False
     gap_note: Optional[str] = None
 
 

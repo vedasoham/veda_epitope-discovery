@@ -40,16 +40,19 @@ def get_step(step_key: str):
 @router.get("/alleles/{mhc_class}", response_model=schemas.AlleleCatalogue)
 def allele_catalogue(
     mhc_class: str,
-    species: str | None = Query(None, description="One species name, as "
-                                                 "/alleles returns them"),
+    species: list[str] | None = Query(
+        None, description="Species names, spelled as /alleles returns "
+                          "them. Repeat the parameter for several and they "
+                          "union; omit it for every species."),
     q: str | None = Query(None, description="Case-insensitive substring"),
     limit: int = Query(500, ge=1, le=20000),
 ):
     """The alleles a binding predictor can be asked for.
 
     `total` and `offered` are different numbers and both are returned. The
-    class II list is DR-only -- 1,280 of the 11,069 NetMHCIIpan knows, with
-    no DQ and no DP -- so a class II run cannot find a DQ or DP binder.
+    class II list is 1,280 of the 11,069 NetMHCIIpan knows: human and
+    bovine DR, and the eight mouse H-2-IA/IE alleles, with no DQ and no DP
+    -- so a class II run cannot find a DQ or DP binder.
     Reporting only what VEDA offers would hide that completely, since an
     allele that is never offered looks exactly like one the tool does not
     support. `gap_note` says it in a sentence.

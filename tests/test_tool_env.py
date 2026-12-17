@@ -162,3 +162,36 @@ def test_the_spawn_passes_the_environment_it_built(relative):
         if not any(kw.arg == "env" for kw in node.keywords):
             missing.append(f"line {node.lineno}: {func.attr}()")
     assert missing == [], f"{relative}: {missing}"
+
+
+# --- what the diagnostic reports ---------------------------------------------
+
+def test_the_diagnostic_does_not_warn_about_a_folder_nothing_uses(capsys):
+    """`check_paths` warned about APP_DIR on every run, for ever.
+
+    `BASE_DIR / "app"` was the Streamlit layout's package of pages. The
+    React client builds to web/dist/, so the folder has never existed in
+    this tree -- the line printed it and then warned it was missing, which
+    teaches a reader to skip the warnings underneath it, and those ones
+    are about tools that really are absent.
+    """
+    from veda import config
+
+    assert not hasattr(config, "APP_DIR")
+    config.check_paths()
+    printed = capsys.readouterr().out
+    assert "APP_DIR" not in printed
+    # The app root it does name is the checkout, which is where the
+    # launcher, veda-doctor and veda_paths.json all mean by "app dir".
+    assert str(config.PROJECT_ROOT) in printed
+
+
+def test_the_diagnostic_checks_the_thing_that_is_actually_served(capsys):
+    """WEB_DIST is read at run time to serve the client, and an unbuilt
+    bundle is a real fault with a one-line fix. That is worth a warning;
+    a folder from a layout three rewrites ago is not."""
+    from veda import config
+
+    source = (Path(config.__file__)).read_text()
+    assert "the built client is not at" in source
+    assert "npm run build" in source

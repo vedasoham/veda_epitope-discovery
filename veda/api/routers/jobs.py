@@ -59,6 +59,11 @@ def step1_options(project: ProjectDep):
         "suffixes": list(step1_svc.accepted_suffixes()),
         "species": [{"code": c, "label": l}
                     for c, l in step1_svc.species_choices()],
+        # The same rule the validator enforces, so the panel can say what
+        # a FragPipe export needs before the user picks one. Sent from
+        # here rather than hard-coded in the client: a second copy of a
+        # schema is a copy that drifts.
+        "column_rules": step1_svc.column_rules(),
     }
 
 
@@ -164,9 +169,28 @@ def step_detail(project: ProjectDep, step_key: str, jobs: JobsDep,
     except ValueError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc))
 
+    # What the last run was actually given, which is not what `resolve_input`
+    # would hand a run started now. The File Status rows describe a finished
+    # run whenever there is one, so they follow this rather than the
+    # fallback -- a step run on `WB_peptides.fasta` reported `SB` for ever,
+    # because `SB` sorts first in the list and the row was built from the
+    # guess. A caller that named a file is asking about that file, so its
+    # choice still wins.
+    ran_on = step_registry.last_input(step, directory)
+    shown = chosen
+    if input is None and ran_on is not None:
+        shown = directory / ran_on
+
     state = jobs.state_of(project["id"], step_key, paths["status"])
+    # No parameters, deliberately. This used to pass `defaults(step)` on the
+    # grounds that the panel opens on them -- true for one render, and
+    # wrong from the first click after it. The parameters live in the
+    # client until Run, and this answer is never recomputed when one
+    # changes, so judging them here reported "Choose at least one allele."
+    # however many were chosen and left Run dead on both MHC steps and on
+    # DeepTMHMM. The client shows the parameter's own `required_reason`;
+    # the run itself is still refused with the same sentence.
     state["gate_reason"] = _gate_reason(project, step_key,
-                                        step_registry.defaults(step),
                                         input_path=chosen)
 
     report = None
@@ -189,12 +213,49 @@ def step_detail(project: ProjectDep, step_key: str, jobs: JobsDep,
         # as a path and a client would render it as one.
         "chosen_input": str(chosen) if chosen else None,
         "chosen_input_exists": bool(chosen and chosen.exists()),
-        "files": _files(step, directory, chosen, paths),
+        "last_input": ran_on,
+        "last_parameters": step_registry.last_parameters(step, directory),
+        "files": _files(step, directory, shown, paths),
         "length_report": report,
+        "tally": _tally(step, directory, shown),
         "state": state,
         "defaults": step_registry.defaults(step),
     })
     return detail
+
+
+def _tally(step, directory, shown):
+    """The one-line count of what this step's result says, or None.
+
+    Every step whose output is a verdict per row declares a `tally` --
+    which column, which value counts, and the sentence to say about it.
+    The count was already being read here for the provenance record; the
+    sentence beside it had no reader at all, so five steps finished with a
+    file size and nothing about what they found, while Vaxign-ML next door
+    showed "19 of 25 candidates scored as protective antigens".
+
+    None when there is nothing honest to say: no tally, no result yet, or
+    a result that would not parse as a table. A step that found nothing is
+    not that case -- "0 of 29" is the answer, and a silent panel would
+    leave somebody wondering whether the run had worked.
+    """
+    if not step.tally:
+        return None
+    try:
+        result = step_registry.result_path(step, directory, shown)
+    except ValueError:
+        return None
+    if not result.exists():
+        return None
+    column, value, sentence, _pkey = step.tally
+    matching, total = tabular.count_rows_where(result, column, value)
+    if matching is None:
+        return None
+    return {
+        "matching": matching,
+        "total": total,
+        "sentence": sentence.format(n=matching, total=total),
+    }
 
 
 def _files(step, directory, chosen, paths):

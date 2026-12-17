@@ -115,12 +115,79 @@ async def test_a_fresh_project_is_gated_on_its_missing_input(client, project_dir
 
 
 async def test_the_gate_clears_once_the_input_is_there(client, project_dir):
+    """And does not then invent a reason about a parameter nobody sent.
+
+    This asserted the opposite until 2026-12-10, and the assertion was the
+    bug: `/state` is asked without parameters -- they are held in the
+    client until Run -- so a gate that judged them reported "Choose at
+    least one allele." however many were chosen. Both MHC steps and
+    DeepTMHMM had a Run button that could never enable.
+    """
     created = await make_project(client, project_dir)
     (project_dir / "peptide.fasta").write_text(">p1\nSIINFEKLGG\n")
-    # Still gated: an MHC step with no allele has nothing to score against.
     body = (await client.get(
         f"/api/projects/{created['id']}/steps/netmhcpan/state")).json()
-    assert body["gate_reason"] == "Choose at least one allele."
+    assert body["gate_reason"] is None
+
+
+async def test_the_state_never_guesses_at_a_parameter(client, project_dir):
+    """DeepTMHMM had the same dead button, for the same reason.
+
+    This asserts the symptom is gone, not the mechanism: the state is
+    answered without parameters, so neither the consent box nor the mode it
+    depends on is known and nothing about either is reported.
+    """
+    created = await make_project(client, project_dir)
+    (project_dir / "master_proteins.fasta").write_text(">p1\n" + "A" * 40 + "\n")
+    body = (await client.get(
+        f"/api/projects/{created['id']}/steps/deeptmhmm/state")).json()
+    assert body["gate_reason"] is None
+
+
+async def test_a_cloud_run_is_refused_without_consent_even_if_unasked(
+        client, project_dir):
+    """The one gate that protects something other than a wasted run.
+
+    Cloud mode uploads the sequences to BioLib. Consent is now declared on
+    the parameter rather than hand-written into the gate, and it only
+    applies in cloud mode -- so this runs the case where a caller sends no
+    parameters at all and relies on `coerce` filling `machine` with its
+    "cloud" default. If that ever stopped happening, the consent check
+    would be skipped rather than failed, which is the quiet direction.
+    """
+    created = await make_project(client, project_dir)
+    (project_dir / "master_proteins.fasta").write_text(">p1\n" + "A" * 40 + "\n")
+    r = await client.post(
+        f"/api/projects/{created['id']}/steps/deeptmhmm/run",
+        json={"input": "master_proteins.fasta", "params": {}})
+    assert r.status_code == 422
+    assert "sends these sequences to BioLib" in r.json()["detail"]
+
+
+async def test_a_run_without_its_required_parameter_is_still_refused(
+        client, project_dir):
+    """The half that matters. The button is a courtesy; this is the rule."""
+    created = await make_project(client, project_dir)
+    (project_dir / "peptide.fasta").write_text(">p1\nSIINFEKLGG\n")
+    r = await client.post(
+        f"/api/projects/{created['id']}/steps/netmhcpan/run",
+        json={"input": "peptide.fasta", "params": {"alleles": []}})
+    assert r.status_code == 422
+    assert "Choose at least one allele." in r.json()["detail"]
+
+
+async def test_the_sentence_the_button_uses_is_the_one_the_run_refuses_with(
+        client):
+    """One string, not two that drifted.
+
+    The client cannot ask the server to judge its parameters, so it shows
+    `required_reason` itself. That only stays honest while the refusal
+    quotes the same object.
+    """
+    body = (await client.get("/api/steps")).json()
+    step = next(s for s in body if s["key"] == "netmhcpan")
+    alleles = next(p for p in step["params"] if p["name"] == "alleles")
+    assert alleles["required_reason"] == "Choose at least one allele."
 
 
 async def test_stopping_a_step_that_is_not_running_is_not_an_error(

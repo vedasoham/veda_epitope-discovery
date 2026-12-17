@@ -276,6 +276,23 @@ class JobManager:
         twenty-minute UniProt fetch needs and which nothing on disk should
         try to remember.
         """
+        # Checked, and named, because the two protocols look alike enough
+        # to swap by accident. Streamlit's was (percent, message); this one
+        # is (phase, completed, total, parts, detail). Vaxign-ML's worker
+        # was still calling the old one, so a float arrived here as the
+        # phase, travelled into the status-file writer, and surfaced as
+        # "data must be str, not float" -- from a tool that had finished
+        # and written its predictions. A step marked failed on its way out
+        # of a successful run is the worst reading this file can produce,
+        # so the mistake is refused here, where the message can name the
+        # step that made it.
+        if not isinstance(phase, str):
+            raise TypeError(
+                f"{handle.step_key} reported progress with "
+                f"{phase!r} as the phase. The callback is "
+                "(phase, completed, total, parts, detail); a number here "
+                "means the runner is calling Streamlit's (percent, "
+                "message) instead.")
         handle.status = phase if phase in runstatus.ACTIVE_PHASES else handle.status
         pct = runstatus.percent({"done": completed, "total": total})
         handle.progress = {"phase": phase, "completed": completed,

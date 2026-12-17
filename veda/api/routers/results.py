@@ -98,6 +98,27 @@ async def _index(results_json, cache_dir):
     The build runs in a worker thread and is remembered by path, so a client
     that polls does not start a second build of the same file, and two
     browser tabs looking at one project share the one.
+
+    WHAT A FINISHED BUILD IS AND IS NOT EVIDENCE OF
+    -----------------------------------------------
+    Reaching the remembered task at all means `current_path` just found no
+    index current for this file. A task that finished long ago does not
+    change that: it describes the file as it was when it ran. Running the
+    step again is enough to invalidate it, and that is not a rare case --
+    it is Start Fresh, and it is any second run with a different allele
+    selection.
+
+    Handed back unchecked, as it used to be, that path was either a file
+    the tool's own cleanup pass had since swept away -- the index is not
+    among the files it keeps, so the table answered 500 under a run that
+    had just succeeded -- or, if it survived, the *previous* run's rows
+    under the new run's heading, with nothing on screen to say so. The
+    second is the worse one and the reason this is checked rather than
+    merely caught.
+
+    So the task is consulted for the one thing on-disk state cannot report,
+    which is that the build *failed*, and its path is used only while it is
+    still the index for this file.
     """
     ready = resultsdb.current_path(results_json, fallback_dir=cache_dir)
     if ready is not None:
@@ -105,16 +126,27 @@ async def _index(results_json, cache_dir):
 
     key = str(Path(results_json).resolve())
     task = _BUILDS.get(key)
+
+    if task is not None and task.done():
+        # Popped before the result is read, so a build that failed is
+        # retried on the next request rather than returning the same error
+        # forever.
+        _BUILDS.pop(key, None)
+        built = _finished(task, results_json)
+        if resultsdb.is_current(results_json, built):
+            return built
+        # Stale, or gone. Fall through to a build of what is there now.
+        task = None
+
     if task is None:
         task = asyncio.create_task(asyncio.to_thread(
             resultsdb.ensure, results_json, None, None, cache_dir))
         _BUILDS[key] = task
-    if not task.done():
-        return None
+    return None
 
-    # Popped before the result is read, so a build that failed is retried on
-    # the next request rather than returning the same error forever.
-    _BUILDS.pop(key, None)
+
+def _finished(task, results_json):
+    """What the build produced, or the failure as an HTTP answer."""
     try:
         return task.result()
     except OSError as exc:
@@ -229,7 +261,8 @@ async def gibbs_solutions(project: ProjectDep, step_key: str):
     step, folder = _gibbs_folder(project, step_key)
     found = await asyncio.to_thread(gibbs.solutions, folder)
     return schemas.SolutionList(
-        solutions=[schemas.Solution(name=s["name"], groups=s["groups"])
+        solutions=[schemas.Solution(name=s["name"], groups=s["groups"],
+                                    kld=s["kld"], best=s["best"])
                    for s in found])
 
 

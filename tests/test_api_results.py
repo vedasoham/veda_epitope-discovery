@@ -159,6 +159,114 @@ async def test_polling_does_not_start_a_second_build_of_the_same_file(
     assert len(builds) == 1
 
 
+async def test_a_rerun_is_not_served_the_previous_runs_rows(
+        client, project_dir):
+    """Run the step again and the table must show the new run.
+
+    The index is remembered by result path, and a finished build used to be
+    handed back whenever no current index was found -- which is precisely
+    the state a re-run leaves behind. The rows that came back were the
+    previous run's, under the new run's heading: a different allele
+    selection, the same table, nothing on screen saying so. That is the
+    failure this file exists to make impossible, so it is pinned here and
+    not left to the one in the router.
+    """
+    project = await make_project(client, project_dir)
+    folder = write_netmhc(project_dir)
+    url = f"/api/projects/{project['id']}/steps/netmhcpan/results"
+    first = await settled(client, url)
+    assert [row["peptide"] for row in first.json()["rows"]][:1] == ["AAAAAAAAA"]
+
+    # The step runs again over a different allele selection. A real re-run
+    # rewrites the result file; the size changes, so the index is stale.
+    again = hits(("P9", "WWWWWWWWW", "H-2-Kd", 9.0, 0.05, "SB"))
+    (folder / "netmhc_results.json").write_text(json.dumps(again))
+
+    rows = (await settled(client, url)).json()["rows"]
+    assert [row["peptide"] for row in rows] == ["WWWWWWWWW"]
+    assert [row["allele"] for row in rows] == ["H-2-Kd"]
+
+
+async def test_a_rerun_that_cleaned_up_its_index_is_not_a_500(
+        client, project_dir):
+    """The same re-run, with the index deleted rather than outdated.
+
+    NetMHCpan's own cleanup pass keeps the tool's output -- the JSON, the
+    stats, the log -- and sweeps the rest of the folder, and the index is
+    not one of the files it keeps. So this is what a re-run actually looks
+    like on disk, and handing back the remembered path meant opening a file
+    that was no longer there: `sqlite3.OperationalError: unable to open
+    database file`, surfacing in the panel as a bare 500 under a run that
+    had just succeeded.
+    """
+    project = await make_project(client, project_dir)
+    folder = write_netmhc(project_dir)
+    url = f"/api/projects/{project['id']}/steps/netmhcpan/results"
+    await settled(client, url)
+
+    again = hits(("P9", "YYYYYYYYY", "H-2-Db", 7.0, 0.07, "SB"))
+    (folder / "netmhc_results.json").write_text(json.dumps(again))
+    (folder / "netmhc_results.sqlite").unlink()
+
+    answer = await settled(client, url)
+    assert answer.status_code == 200, answer.text
+    assert [row["peptide"] for row in answer.json()["rows"]] == ["YYYYYYYYY"]
+
+
+async def test_an_index_that_cannot_be_written_says_the_results_are_safe(
+        client, project_dir, monkeypatch):
+    """A full disk is about the cache, not about the run.
+
+    507 and not 500, and the sentence says the results are still on disk,
+    because the thing that failed is derived state the user can delete and
+    rebuild -- and because somebody reading "could not index" after an
+    overnight run needs to know in the same breath that the run survived.
+    """
+    project = await make_project(client, project_dir)
+    write_netmhc(project_dir)
+
+    def full(*args, **kwargs):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(resultsdb, "ensure", full)
+    url = f"/api/projects/{project['id']}/steps/netmhcpan/results"
+    answer = await settled(client, url)
+    assert answer.status_code == 507
+    detail = answer.json()["detail"]
+    assert "netmhc_results.json" in detail
+    assert "still on disk" in detail
+
+
+async def test_a_failed_build_is_retried_rather_than_remembered(
+        client, project_dir, monkeypatch):
+    """The failure is not cached. A file that fails once is tried again.
+
+    The remembered task is popped before its result is read, so a transient
+    failure -- a disk that was full for a minute -- does not leave the
+    table permanently broken for the life of the server process.
+    """
+    project = await make_project(client, project_dir)
+    write_netmhc(project_dir)
+    calls = []
+    real = resultsdb.ensure
+
+    def once(*args, **kwargs):
+        calls.append(args[0])
+        if len(calls) == 1:
+            raise ValueError("a half-written file")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(resultsdb, "ensure", once)
+    url = f"/api/projects/{project['id']}/steps/netmhcpan/results"
+    first = await settled(client, url)
+    assert first.status_code == 500
+    assert "a half-written file" in first.json()["detail"]
+
+    rows = (await settled(client, url)).json()["rows"]
+    assert [row["peptide"] for row in rows][:1] == ["AAAAAAAAA"]
+    assert len(calls) == 2
+
+
 async def test_the_index_lands_beside_the_results_not_in_the_app_dir(
         client, project_dir, app_dir):
     project = await make_project(client, project_dir)
