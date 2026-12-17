@@ -93,16 +93,73 @@ def solutions(folder):
     root = run_root(folder)
     if root is None:
         return []
+    totals = kld_by_groups(folder)
+    best = max(totals, key=totals.get) if totals else None
     found = []
     for path in root.rglob("*.ds.out"):
         match = _GROUPS.search(path.name)
+        groups = int(match.group(1)) if match else None
         found.append({
             "name": path.name,
             "path": str(path),
-            "groups": int(match.group(1)) if match else None,
+            "groups": groups,
+            # The tool's own score for this solution, and whether it is the
+            # one the tool would pick. Carried, not acted on: the list is
+            # still every solution, in group order. See the docstring.
+            "kld": totals.get(groups),
+            "best": groups is not None and groups == best,
         })
     return sorted(found, key=lambda s: (s["groups"] is None,
                                         s["groups"] or 0, s["name"]))
+
+
+#: GibbsCluster's own ranking of its solutions, written by the run.
+KLD_TABLE = "images/gibbs.KLDvsClusters.tab"
+
+
+def kld_by_groups(folder):
+    """Each solution's total KLD, from the table the run already wrote.
+
+    The file is a matrix: one row per group count, one column per cluster
+    within it, zero-padded to the widest row.
+
+            1       2       3
+        1   5.078   0       0
+        2   2.772   2.357   0
+        3   1.553   1.731   1.333
+
+    GibbsCluster ranks a solution by the *sum* of its clusters' Kullback-
+    Leibler distances -- how far each cluster's motif is from background --
+    so the best solution here is two clusters at 5.129, not the one cluster
+    at 5.078 that happens to be listed first.
+
+    Returned as {groups: total}. Empty when the run wrote no table, which
+    an older run or an interrupted one may not have: the caller offers
+    every solution either way, so a missing ranking costs the user the
+    suggestion and nothing else.
+    """
+    root = run_root(folder)
+    if root is None:
+        return {}
+    path = root / KLD_TABLE
+    totals = {}
+    try:
+        with open(path) as handle:
+            for line in handle:
+                parts = line.split()
+                if len(parts) < 2:
+                    continue
+                try:
+                    groups = int(parts[0])
+                    values = [float(v) for v in parts[1:]]
+                except ValueError:
+                    # The header row names the cluster columns, not a
+                    # solution. Skipped rather than guessed at.
+                    continue
+                totals[groups] = sum(values)
+    except OSError:
+        return {}
+    return totals
 
 
 def read_solution(path):

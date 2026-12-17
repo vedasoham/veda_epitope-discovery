@@ -252,3 +252,113 @@ def test_a_name_cannot_climb_out_of_the_logos_folder(run, name):
     """The name arrives in a URL, so it is reduced to a basename and the
     result checked to be inside the folder before anything is opened."""
     assert gibbs.logo_path(run, name) is None
+
+
+# --- clearing the last run without clearing the job manager -------------------
+
+from veda.workers.gibbscluster_worker import _clear_previous_output
+
+
+def test_the_previous_run_goes_but_the_status_file_stays(tmp_path):
+    """The worker used to `rmtree` its whole output folder.
+
+    That folder is the step's folder: `status.txt` is in it, and the job
+    manager is writing that file while the worker runs -- it is how a
+    client knows the run is going and, afterwards, how it knows the run
+    finished. Deleting it mid-run left the panel reading a status file
+    that no longer existed.
+    """
+    folder = tmp_path / "gibbscluster"
+    (folder / "2836411" / "res").mkdir(parents=True)
+    (folder / "2836411" / "res" / "gibbs.1g.ds.out").write_text("old\n")
+    (folder / "gibbscluster.log").write_text("the last run\n")
+    (folder / "status.txt").write_text("running:4242")
+
+    _clear_previous_output(folder, keep={"gibbscluster.log", "status.txt",
+                                         "STOP"})
+
+    assert (folder / "status.txt").read_text() == "running:4242"
+    assert (folder / "gibbscluster.log").exists()
+    assert not (folder / "2836411").exists()
+
+
+def test_an_input_filtered_into_the_folder_is_not_deleted(tmp_path):
+    """Several steps have their input filtered into their own folder.
+
+    `steps.prepare_input` writes `input_filtered.fasta` there before the
+    runner is called, so a blanket delete of the folder takes the file the
+    runner is about to read -- and the tool fails on a missing input, for a
+    reason nothing on screen could explain.
+    """
+    folder = tmp_path / "gibbscluster"
+    folder.mkdir(parents=True)
+    prepared = folder / "input_filtered.fasta"
+    prepared.write_text(">p\nACDEFGHIK\n")
+    (folder / "stale_output.txt").write_text("from the last run")
+
+    _clear_previous_output(folder, keep={"status.txt"},
+                           keep_paths={prepared})
+
+    assert prepared.read_text() == ">p\nACDEFGHIK\n"
+    assert not (folder / "stale_output.txt").exists()
+
+
+def test_a_folder_that_was_never_there_is_not_an_error(tmp_path):
+    _clear_previous_output(tmp_path / "never", keep={"status.txt"})
+
+
+# --- the tool's own ranking ---------------------------------------------------
+
+def kld(run, text):
+    """Write the KLD table a real run leaves in `images/`."""
+    images = gibbs.run_root(run) / "images"
+    images.mkdir(exist_ok=True)
+    (images / "gibbs.KLDvsClusters.tab").write_text(text)
+
+
+def test_a_solution_is_scored_by_the_sum_of_its_clusters(run):
+    """One cluster at 5.078 looks like the winner until the two-cluster
+    solution's 2.772 and 2.357 are added up. The matrix is zero-padded to
+    the widest row, so the zeros have to be harmless."""
+    kld(run, "\t1\t2\t3\n"
+             "1\t5.077758\t0\t0\n"
+             "2\t2.77199848652695\t2.35735051347305\t0\n"
+             "3\t1.55277369345238\t1.731411375\t1.33291193154762\n")
+    totals = gibbs.kld_by_groups(run)
+    assert round(totals[1], 3) == 5.078
+    assert round(totals[2], 3) == 5.129
+    assert round(totals[3], 3) == 4.617
+
+
+def test_the_best_solution_is_labelled_and_the_rest_are_still_offered(run):
+    """A label, not a filter. Comparing the solutions is the work."""
+    kld(run, "\t1\t2\n1\t5.077758\t0\n2\t2.772\t2.358\n")
+    found = gibbs.solutions(run)
+    assert [s["name"] for s in found][:3] == [
+        "gibbs.1g.ds.out", "gibbs.2g.ds.out", "gibbs.3g.ds.out"]
+    best = [s["groups"] for s in found if s["best"]]
+    assert best == [2]
+
+
+def test_a_solution_the_table_does_not_mention_has_no_score(run):
+    kld(run, "\t1\n1\t5.077758\n")
+    by_groups = {s["groups"]: s for s in gibbs.solutions(run)}
+    assert by_groups[1]["kld"] is not None
+    assert by_groups[10]["kld"] is None
+    assert by_groups[10]["best"] is False
+
+
+def test_a_run_that_left_no_table_still_offers_every_solution(run):
+    """An older run, or one interrupted before it wrote `images/`. Losing
+    the suggestion must not lose the solutions."""
+    found = gibbs.solutions(run)
+    assert len(found) == 6
+    assert all(s["kld"] is None for s in found)
+    assert not any(s["best"] for s in found)
+
+
+def test_the_header_row_of_the_table_is_not_read_as_a_solution(run):
+    """Its first field is a cluster number, not a group count, and the
+    rest are cluster numbers rather than distances."""
+    kld(run, "\t1\t2\n1\t5.0\t0\n2\t2.0\t2.5\n")
+    assert set(gibbs.kld_by_groups(run)) == {1, 2}
