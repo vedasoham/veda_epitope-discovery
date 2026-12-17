@@ -41,9 +41,22 @@ BASE_DIR = Path(__file__).parent.resolve()
 PROJECT_ROOT = BASE_DIR.parent
 
 # --- UI Resources ---
-# Kept because the installer and doctor still read it. The React client's
-# built files go to web/dist/, not here.
-APP_DIR = BASE_DIR / "app" 
+#
+# There was an APP_DIR here, `BASE_DIR / "app"`, left over from the
+# Streamlit layout where the pages lived in a package of that name. The
+# React client builds to web/dist/ instead, so the folder has not existed
+# for the whole life of this tree: `check_paths` printed it and then
+# warned that it was missing, every single time it ran.
+#
+# Its comment claimed the installer and veda-doctor read it. They do not.
+# They read the shell variable VEDA_APP_DIR, which the launcher sets to
+# the checkout root, and `app_dir` in veda_paths.json, which means the
+# same thing. Neither has ever been this constant, and nothing in Python
+# imported it.
+#
+# What is worth checking at this point is WEB_DIST, below: that one is
+# read at run time to serve the client, and an unbuilt bundle is a real
+# and recoverable fault.
 
 # Where `npm run build` leaves the client. The API serves it in production,
 # which is what makes the client's API base the string "/api" in development
@@ -410,15 +423,25 @@ TOOLS_ROOT = _resolve_tools_root()
 
 # [Vaxign-ML]
 # The Docker image, as recorded by the installer (it pulls this same tag).
-# NOTE: veda/workers/vaxign_worker.py still hardcodes an image name of its own
-# -- see the install notes. proteins.py used to hardcode a second, different
-# one ("teambbb/vaxign-ml"), inside the dead Experiment class now deleted.
+# vaxign_worker.py reads this constant now; it used to carry a second copy of
+# the tag, so changing the image here moved the bacterial path and left the
+# other one behind. proteins.py had a third, different one
+# ("teambbb/vaxign-ml"), inside the dead Experiment class now deleted.
+# VaxignML.sh, which the bacterial path still goes through, holds a fourth:
+# it lives in the installed tools directory rather than in this tree.
 VAXIGN_IMAGE = (VEDA_PATHS.get("docker") or {}).get("vaxign_image") or "e4ong1031/vaxign-ml:latest"
 DOCKER_AVAILABLE = bool((VEDA_PATHS.get("docker") or {}).get("available", False))
 # Local installation paths
 VAXIGN_DIR = TOOLS_ROOT / "Vaxign-ML-docker"
 VAXIGN_SCRIPT = VAXIGN_DIR / "VaxignML.sh"
 VAXIGN_PY = VAXIGN_DIR / "VaxignML.py"
+# Where a model that did not ship inside the image lives. The stock
+# bacteria and virus models are baked into the image at /app/model and are
+# selected by name; anything trained here is a subdirectory of this one and
+# is selected by passing the path to VaxignML.py's -s. The parasite and
+# fungal models are the two that exist so far -- see
+# <VAXIGN_DIR>/eukaryote-training/README.md for how they were built.
+VAXIGN_MODEL_DIR = VAXIGN_DIR / "model"
 
 # [NetMHCpan]
 # Local installation paths
@@ -1152,15 +1175,16 @@ def check_paths():
     """Report the resolved configuration and warn about anything missing."""
     print("✅ Configuration Loaded.")
     print(f"   Base: {BASE_DIR}")
-    print(f"   App:  {APP_DIR}")
+    print(f"   App:  {PROJECT_ROOT}")
     if VEDA_PATHS_SOURCE:
         print(f"   Paths from: {VEDA_PATHS_SOURCE}")
     else:
         print("   Paths: auto-detected (no veda_paths.json found)")
         print("   -> Run ./install.sh to generate it, or ./install.sh --only configure")
 
-    if not APP_DIR.exists():
-        print(f"⚠️ WARNING: APP_DIR not found at {APP_DIR}")
+    if not (WEB_DIST / "index.html").exists():
+        print(f"⚠️ WARNING: the built client is not at {WEB_DIST}")
+        print("   -> Build it with: cd web && npm ci && npm run build")
 
     interpreters = [
         ("UI (streamlit)", UI_PYTHON),

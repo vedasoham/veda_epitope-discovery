@@ -1,5 +1,30 @@
+"""The step runners that are not a worker module of their own.
+
+WHY EVERY RUNNER HERE TAKES A `progress_callback` IT DOES NOT CALL
+------------------------------------------------------------------
+`JobManager._run` sets `progress_callback` on the kwargs of whatever the
+registry names as a step's runner, for all of them, before calling it. A
+runner that does not accept the argument does not merely go without
+progress: the call raises TypeError before the tool is reached, the job is
+marked failed inside a second, and the reason is lost with the handle, so
+the panel shows a step that greys out and comes back saying nothing.
+
+That is what had happened to eight of the twelve runnable steps -- these
+six, plus GibbsCluster and DeepLoc2 -- which were ported with the
+signatures the Streamlit app called them with. Streamlit had no live
+progress, so nothing in those signatures ever needed one, and nothing
+caught it until a step was run from the rebuilt interface.
+
+So the parameter is part of the contract, not an optional extra, and
+`tests/test_steps.py::test_every_runner_accepts_what_the_job_manager_passes`
+holds the whole registry to it. These six have no interior progress worth
+reporting -- each is one subprocess over one file -- so they accept it and
+do not call it. Deleting it would stop the step dead.
+"""
+
 from pathlib import Path
 from typing import List
+import re
 import subprocess
 import shutil
 import os
@@ -13,6 +38,45 @@ from . import veda_log
 from .workers import netmhc_worker, algpred_worker, toxinpred_worker, il2pred_worker, il4pred_worker, ifnepitope_worker
 from .services import cancel
 from . import parsers
+
+#: DeepTMHMM's own progress line. It rewrites it in place with a carriage
+#: return, so the log holds every version of it and the last one is the
+#: newest: "Topology prediction:   8% 2/25 [03:46<43:42, 114.01s/seq]".
+_TMHMM_COUNT = re.compile(r"Topology prediction:\s*\d+%\s*(\d+)/(\d+)")
+
+#: Its coarser phases, for before the per-sequence loop starts.
+_TMHMM_STEP = re.compile(r"Step \d+/\d+ \| ([^\n\r]+)")
+
+
+def _deeptmhmm_progress(log_file, tail_bytes=8192):
+    """The newest progress DeepTMHMM has printed, or None.
+
+    Read from the log rather than taken off a pipe: the child's stdout
+    already goes straight to that file, and intercepting it would mean
+    holding a long run's whole output in this process to re-emit it.
+
+    This matters more here than anywhere else in the pipeline. Local mode
+    is minutes per sequence -- measured at 110 s on this machine's CPU, so
+    about 104 minutes for a small proteome -- and without it the panel
+    says "running" for that entire time with no way to tell a working job
+    from a wedged one.
+    """
+    try:
+        with open(log_file, "rb") as handle:
+            handle.seek(0, os.SEEK_END)
+            handle.seek(max(0, handle.tell() - tail_bytes))
+            tail = handle.read().decode("utf-8", "replace")
+    except OSError:
+        return None
+    counts = _TMHMM_COUNT.findall(tail)
+    if counts:
+        done, total = counts[-1]
+        return "predicting topologies", int(done), int(total)
+    steps = _TMHMM_STEP.findall(tail)
+    if steps:
+        return steps[-1].strip().rstrip("."), None, None
+    return None
+
 
 def _log(file_path: Path, message: str):
     """Writes a timestamped message to a log file."""
@@ -73,7 +137,7 @@ _TMHMM_TIMEOUTS = {"cloud": 7200, "local": 28800}
 
 
 def run_deeptmhmm(fasta_file: Path, stop_file: Path = None, timeout: int = None,
-                  machine: str = "cloud") -> bool:
+                  machine: str = "cloud", progress_callback=None) -> bool:
     """Predict transmembrane topology with DeepTMHMM.
 
     machine="cloud" (the default) runs the prediction on BioLib's hardware,
@@ -185,6 +249,7 @@ def run_deeptmhmm(fasta_file: Path, stop_file: Path = None, timeout: int = None,
             proc = subprocess.Popen(cmd, stdout=lf, stderr=subprocess.STDOUT,
                                     env=env, start_new_session=True)
 
+        last_seen = None
         while True:
             rc = proc.poll()
             if rc is not None:
@@ -197,6 +262,12 @@ def run_deeptmhmm(fasta_file: Path, stop_file: Path = None, timeout: int = None,
                 _log(log_file, f"❌ Timed out after {timeout}s waiting for DeepTMHMM.")
                 _terminate(proc)
                 return False
+            if progress_callback:
+                seen = _deeptmhmm_progress(log_file)
+                if seen is not None and seen != last_seen:
+                    phase, done, total = seen
+                    progress_callback(phase, done, total, 1)
+                    last_seen = seen
             # Interruptible, so Stop is acted on at once rather than at the
             # end of whichever two-second nap it landed in.
             cancel.sleep(2, stop_file=stop_file)
@@ -352,7 +423,7 @@ def process_netmhc_results(output_dir: Path, txt_file: Path = None) -> bool:
     return False
 
 def run_algpred(fasta_file: Path, threshold: float = 0.3, model: int = 2,
-                stop_file: Path = None) -> bool:
+                stop_file: Path = None, progress_callback=None) -> bool:
     print(f"BACKEND: Running AlgPred 2.0 on {fasta_file.name}")
     output_dir = fasta_file.parent / "algpred"
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -371,7 +442,7 @@ def run_algpred(fasta_file: Path, threshold: float = 0.3, model: int = 2,
     return success
 
 def run_toxinpred(fasta_file: Path, threshold: float = 0.6, model: int = 1,
-                  stop_file: Path = None) -> bool:
+                  stop_file: Path = None, progress_callback=None) -> bool:
     print(f"BACKEND: Running ToxinPred on {fasta_file.name} with threshold {threshold}")
     output_dir = fasta_file.parent / "toxinpred"
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -390,7 +461,7 @@ def run_toxinpred(fasta_file: Path, threshold: float = 0.6, model: int = 1,
     return success
 
 def run_il2pred(fasta_file: Path, threshold: float = 0.38, job: int = 1, model: int = 1,
-                stop_file: Path = None) -> bool:
+                stop_file: Path = None, progress_callback=None) -> bool:
     print(f"BACKEND: Running IL2Pred on {fasta_file.name}")
     output_dir = fasta_file.parent / "il2pred"
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -410,7 +481,7 @@ def run_il2pred(fasta_file: Path, threshold: float = 0.38, job: int = 1, model: 
     return success
 
 def run_il4pred(fasta_file: Path, threshold: float = 0.5, host: int = 1, job: int = 1,
-                stop_file: Path = None) -> bool:
+                stop_file: Path = None, progress_callback=None) -> bool:
     """Run IL4Pred 2.0 on a FASTA of peptides.
 
     host: 1 = human, 2 = mouse.  job: 1 = main model, 2/3 = the alternates.
@@ -438,7 +509,7 @@ def run_il4pred(fasta_file: Path, threshold: float = 0.5, host: int = 1, job: in
     return success
 
 def run_ifnepitope(fasta_file: Path, threshold: float = 0.49, host: int = 1, job: int = 1, window: int = 8,
-                   stop_file: Path = None) -> bool:
+                   stop_file: Path = None, progress_callback=None) -> bool:
     print(f"BACKEND: Running IFNEpitope on {fasta_file.name}")
     output_dir = fasta_file.parent / "ifnepitope"
     output_dir.mkdir(parents=True, exist_ok=True)

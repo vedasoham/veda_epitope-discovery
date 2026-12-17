@@ -1295,20 +1295,29 @@ def remote_mounts():
     return out
 
 
-def remote_mount_for(path):
+def remote_mount_for(path, mounts=None):
     """The (label, mountpoint) this path sits on, if it is on another machine.
 
     Used to warn before a run is pointed at one: the pipeline is not a few
     big reads, it is thousands of small writes -- NetMHCpan alone writes a
     file per batch per allele -- and over a network mount that is slow and,
     if the link drops mid-run, fatal to it.
+
+    `mounts` is the answer `remote_mounts()` already gave, for a caller
+    asking about several paths at once. Without it the quick-locations
+    endpoint scanned the mount table once per shortcut -- twelve times a
+    request on this machine -- and each scan lists the GVFS directory,
+    which for a live SFTP share is a network round trip. Measured here:
+    219 ms cold for the twelve, against one scan's 0.1 ms warm. The worse
+    case is a share that is mounted but not answering, where every one of
+    those listings waits out the FUSE timeout in turn.
     """
     try:
         target = Path(path).expanduser().resolve()
     except (OSError, RuntimeError):
         return None
     best = None
-    for label, mount in remote_mounts():
+    for label, mount in (remote_mounts() if mounts is None else mounts):
         try:
             mount_resolved = mount.resolve()
         except (OSError, RuntimeError):
